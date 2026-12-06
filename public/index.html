@@ -89,7 +89,7 @@
       <button class="nav-item" data-tab="tab-pos" onclick="switchTab('tab-pos')">
         <div class="nav-item-content">
           <i class="fa-solid fa-cash-register"></i>
-          <span>Ventes & Comptoir</span>
+          <span>Vente</span>
         </div>
       </button>
 
@@ -217,7 +217,7 @@
         <button id="btnBurger" class="btn-burger" onclick="toggleMobileSidebar()" aria-label="Menu latéral">
           <i class="fa-solid fa-bars"></i>
         </button>
-        <div class="top-bar-title" id="topBarTitle">Ventes & Comptoir</div>
+        <div class="top-bar-title" id="topBarTitle">Vente</div>
       </div>
       <div class="top-bar-actions">
         <button class="btn btn-sm btn-secondary" onclick="exportData('sales')" title="Exporter les ventes en Excel">
@@ -1275,11 +1275,11 @@
 
       <!-- Raccourcis Actions Rapides Caisse du Jour -->
       <div class="caisse-shortcuts-grid">
-        <div class="shortcut-action-card primary" onclick="openQuickSaleFromCash()" title="Ouvrir immédiatement le comptoir de vente pour servir un client">
+        <div class="shortcut-action-card primary" onclick="openQuickSaleFromCash()" title="Ouvrir immédiatement la page Vente pour servir un client">
           <div class="shortcut-icon"><i class="fa-solid fa-cart-plus"></i></div>
           <div class="shortcut-body">
             <div class="shortcut-header-row">
-              <span class="shortcut-title">Vente au Comptoir</span>
+              <span class="shortcut-title">Nouvelle Vente</span>
               <span class="shortcut-badge">IMMÉDIAT</span>
             </div>
             <div class="shortcut-desc">Servir un client immédiatement</div>
@@ -1411,7 +1411,7 @@
           </div>
           <div style="display:flex; gap:8px;">
             <button class="btn btn-sm btn-primary" onclick="switchTab('tab-pos')">
-              <i class="fa-solid fa-cart-plus"></i> + Nouvelle Vente Comptoir
+              <i class="fa-solid fa-cart-plus"></i> + Nouvelle Vente
             </button>
           </div>
         </div>
@@ -1609,7 +1609,7 @@
           </div>
           <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
             <button class="btn btn-primary btn-sm" onclick="openSaleForClientFromDetail()">
-              <i class="fa-solid fa-cart-plus"></i> 🛒 Nouvelle Vente au Comptoir
+              <i class="fa-solid fa-cart-plus"></i> 🛒 Nouvelle Vente
             </button>
             <button class="btn btn-success btn-sm" id="btnPageClientPromoteCommercial" onclick="promoteActiveClientToCommercial()" title="Activer ce client comme Ambassadeur / Commercial avec code promo personnel (1%)">
               <i class="fa-solid fa-star"></i> ⭐ Devenir Commercial / Parrain (1%)
@@ -1909,7 +1909,7 @@
       <div class="card" style="padding:14px; margin-bottom:16px; background:#eff6ff; border-color:#bfdbfe;">
         <div style="font-size:13px; color:#1e40af; line-height:1.6;">
           <strong><i class="fa-solid fa-circle-info"></i> Interface Unifiée Vente & Devis :</strong><br>
-          1. Cliquez sur <strong>« + Nouveau Devis / Facture Proforma »</strong> pour ouvrir l'écran <strong>Vente & Comptoir</strong> en mode Devis (même catalogue, recherche, scanner code-barres, calculateur chantier, prestations et saisie manuelle du prix négocié).<br>
+          1. Cliquez sur <strong>« + Nouveau Devis / Facture Proforma »</strong> pour ouvrir la page <strong>Vente</strong> en mode Devis (même catalogue, recherche, scanner code-barres, calculateur chantier, prestations et saisie manuelle du prix négocié).<br>
           2. Cliquez sur <strong>« 💾 En Devis »</strong> dans le panier, précisez la validité (15 jours par défaut) puis imprimez la Proforma officielle.<br>
           3. Dès que le client confirme et revient payer, cliquez sur <strong>« Convertir en Vente »</strong> ou <strong>« Convertir en Commande »</strong> directement depuis la liste ci-dessous.
         </div>

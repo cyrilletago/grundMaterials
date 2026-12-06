@@ -184,7 +184,7 @@ const ROLE_PREVIEW_OPTIONS = [
   { role: '', label: 'Vue Globale (Super Admin)', sub: 'Accès complet, administration & gouvernance', icon: 'fa-shield-halved', color: '#dc2626' },
   { role: 'partenaire', label: 'Vue Actionnaire / Partenaire', sub: 'Finances, Actionnariat, Audit & Gestion équipe', icon: 'fa-crown', color: '#7c3aed' },
   { role: 'directeur', label: 'Vue Directeur Boutique', sub: 'Tableau de bord, Stock, Devis, Clients & Société', icon: 'fa-briefcase', color: '#1d4ed8' },
-  { role: 'employe', label: 'Vue Employé(e) Boutique', sub: 'Caisse, Vente comptoir, Commandes, Stock & Clients', icon: 'fa-cart-shopping', color: '#0284c7' },
+  { role: 'employe', label: 'Vue Employé(e) Boutique', sub: 'Caisse, Vente, Commandes, Stock & Clients', icon: 'fa-cart-shopping', color: '#0284c7' },
   { role: 'commercial', label: 'Vue Commercial / Apporteur', sub: 'Espace personnel, Code promo & Commissions', icon: 'fa-handshake', color: '#059669' }
 ];
 
@@ -1983,7 +1983,7 @@ function switchTab(tabId) {
 
   const isComm = currentUser && effectiveRole === 'commercial';
   const titles = {
-    'tab-pos': '⚡ Ventes & Comptoir (Stock & Commandes)',
+    'tab-pos': '⚡ Vente (Stock & Commandes)',
     'tab-orders': '🚚 Commandes Fournisseurs & Approvisionnements',
     'tab-commerciaux': isComm ? '🤝 Mon Espace Commercial & Commissions' : '🤝 Commerciaux & Apporteurs d\'Affaires',
     'tab-quotes': '📜 Devis & Factures Proformas',
@@ -2801,7 +2801,7 @@ function describeUserRolesAccess(roles) {
   if (roles.includes('super_admin')) return "Accès global complet : gouvernance plateforme, actionnariat, comptabilité, audit, gestion complète des utilisateurs et aperçu des vues par rôle.";
   if (roles.includes('partenaire')) return "Accès Direction & Associés : Actionnariat, Dépenses, Comptabilité générale, Audit, Tableau de bord et gestion Directeur/Employés/Commerciaux.";
   if (roles.includes('directeur')) return "Accès Direction Boutique : Caisse, Ventes, Commandes, Stock, Devis, Clients, Tableau de bord, Identité société et Catégories.";
-  if (roles.includes('employe')) return "Accès Opérations Boutique : Caisse du jour, Vente comptoir, Commandes, Clients, Stock, Devis et Historique des ventes.";
+  if (roles.includes('employe')) return "Accès Opérations Boutique : Caisse du jour, Vente, Commandes, Clients, Stock, Devis et Historique des ventes.";
   if (roles.includes('commercial')) return "Accès Espace Commercial : Code promo personnel, suivi des ventes apportées anonymisées, commissions et carte digitale.";
   return "Accès standard.";
 }
@@ -4158,7 +4158,7 @@ function clearPosCart() {
 
 function startQuoteInPos() {
   isPosQuoteMode = true;
-  switchTab('pos');
+  switchTab('tab-pos');
 
   const banner = document.getElementById('posQuoteModeBanner');
   if (banner) banner.style.display = 'block';
@@ -4632,9 +4632,9 @@ async function executeDirectSale() {
   const change = (mode === 'especes') ? Math.max(0, received - totalNet) : 0;
   const commCode = document.getElementById('posCommercialCodeInput')?.value.trim();
 
-  // Confirmation avant d'enregistrer la vente comptoir
+  // Confirmation avant d'enregistrer la vente
   showTransactionConfirmModal({
-    title: "Confirmation d'Encaissement Vente Comptoir",
+    title: "Confirmation d'Encaissement Vente",
     opBadge: "Vente Directe Boutique",
     amount: totalNet,
     details: [
@@ -8436,7 +8436,7 @@ const FEATURE_GUIDES = {
       </div>
       <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-plus-circle"></i> Deux méthodes pour créer un devis :</h4>
       <ol style="margin:4px 0 10px 20px;">
-        <li><strong>Depuis la Vente Comptoir :</strong> Remplissez le panier, puis cliquez sur <em>[ 💾 Sauvegarder ce Panier en Devis ]</em>.</li>
+        <li><strong>Depuis la page Vente :</strong> Remplissez le panier, puis cliquez sur <em>[ 💾 En Devis ]</em>.</li>
         <li><strong>Depuis cet écran Devis :</strong> Cliquez sur le bouton <em>[ + Nouveau Devis / Facture Proforma ]</em> pour composer votre devis ligne par ligne.</li>
       </ol>
       <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-arrow-right-arrow-left"></i> Conversion sans ressaisie :</h4>
