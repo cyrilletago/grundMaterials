@@ -7,13 +7,16 @@ const registerApiRoutes = require('./src/api-routes');
 const app = express();
 const PORT = process.env.PORT || 4000;
 
-app.use(cors());
+app.use(cors({ origin: true, credentials: true }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 // Enregistrer toutes les routes API (même code que le Worker Cloudflare)
-registerApiRoutes(app, DB);
+registerApiRoutes(app, DB, {
+  sessionSecret: process.env.SESSION_SECRET || null,
+  environment: process.env.APP_ENV || 'local'
+});
 
 // SPA Fallback
 app.use((req, res) => {

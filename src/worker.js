@@ -2,11 +2,18 @@
 import registerApiRoutes from './api-routes.js';
 import { createD1Store } from './d1-store.js';
 
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-user-id'
-};
+function getCorsHeaders(request) {
+  const origin = request.headers.get('origin');
+  const headers = {
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization'
+  };
+  if (origin) {
+    headers['Access-Control-Allow-Origin'] = origin;
+    headers['Access-Control-Allow-Credentials'] = 'true';
+  }
+  return headers;
+}
 
 function compilePattern(pattern) {
   const keys = [];
@@ -20,6 +27,7 @@ function compilePattern(pattern) {
 }
 
 function createMiniExpressApp() {
+  const middlewares = [];
   const routes = [];
 
   function addRoute(method, pathPattern, handler) {
@@ -28,11 +36,13 @@ function createMiniExpressApp() {
   }
 
   return {
+    use: (fn) => middlewares.push(fn),
     get: (p, h) => addRoute('GET', p, h),
     post: (p, h) => addRoute('POST', p, h),
     put: (p, h) => addRoute('PUT', p, h),
     patch: (p, h) => addRoute('PATCH', p, h),
     delete: (p, h) => addRoute('DELETE', p, h),
+    middlewares,
     match(method, pathname) {
       for (const r of routes) {
         if (r.method !== method) continue;
@@ -84,10 +94,11 @@ export default {
   async fetch(request, env, _ctx) {
     const url = new URL(request.url);
     const method = request.method.toUpperCase();
+    const corsHeaders = getCorsHeaders(request);
 
     // 1. Préflight CORS
     if (method === 'OPTIONS') {
-      return new Response(null, { status: 204, headers: CORS_HEADERS });
+      return new Response(null, { status: 204, headers: corsHeaders });
     }
 
     // 2. Routes API -> Cloudflare D1
@@ -96,7 +107,10 @@ export default {
       try {
         const { DB, flush } = await createD1Store(env.DB);
         const miniApp = createMiniExpressApp();
-        registerApiRoutes(miniApp, DB);
+        registerApiRoutes(miniApp, DB, {
+          sessionSecret: env.SESSION_SECRET || null,
+          environment: env.APP_ENV || 'production'
+        });
 
         const matched = miniApp.match(method, url.pathname);
         if (!matched) {
@@ -104,7 +118,7 @@ export default {
             JSON.stringify({ success: false, message: `Route API introuvable : ${method} ${url.pathname}` }),
             {
               status: 404,
-              headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS }
+              headers: { 'Content-Type': 'application/json; charset=utf-8', ...corsHeaders }
             }
           );
         }
@@ -120,6 +134,7 @@ export default {
         }
 
         const bodyObj = await parseRequestBody(request);
+        const isHttps = url.protocol === 'https:' || headersObj['x-forwarded-proto'] === 'https';
 
         const req = {
           method,
@@ -128,11 +143,13 @@ export default {
           headers: headersObj,
           query: queryObj,
           params: matched.params,
-          body: bodyObj
+          body: bodyObj,
+          secure: isHttps,
+          protocol: isHttps ? 'https' : 'http'
         };
 
         let statusCode = 200;
-        const responseHeaders = { ...CORS_HEADERS };
+        const responseHeaders = new Headers(corsHeaders);
         let responseBody = null;
         let sent = false;
 
@@ -142,12 +159,16 @@ export default {
             return res;
           },
           setHeader(key, value) {
-            responseHeaders[key] = value;
+            if (key.toLowerCase() === 'set-cookie') {
+              responseHeaders.append(key, value);
+            } else {
+              responseHeaders.set(key, value);
+            }
             return res;
           },
           json(payload) {
-            if (!responseHeaders['Content-Type']) {
-              responseHeaders['Content-Type'] = 'application/json; charset=utf-8';
+            if (!responseHeaders.has('Content-Type')) {
+              responseHeaders.set('Content-Type', 'application/json; charset=utf-8');
             }
             responseBody = JSON.stringify(payload);
             sent = true;
@@ -157,8 +178,8 @@ export default {
             if (typeof payload === 'object' && payload !== null) {
               return res.json(payload);
             }
-            if (!responseHeaders['Content-Type']) {
-              responseHeaders['Content-Type'] = 'text/plain; charset=utf-8';
+            if (!responseHeaders.has('Content-Type')) {
+              responseHeaders.set('Content-Type', 'text/plain; charset=utf-8');
             }
             responseBody = payload === undefined || payload === null ? '' : String(payload);
             sent = true;
@@ -166,13 +187,25 @@ export default {
           }
         };
 
-        await matched.handler(req, res);
+        // Exécuter les middlewares (authentification / session signée)
+        for (const mw of miniApp.middlewares) {
+          let nextCalled = false;
+          await mw(req, res, () => {
+            nextCalled = true;
+          });
+          if (sent || !nextCalled) break;
+        }
+
+        if (!sent) {
+          await matched.handler(req, res);
+        }
 
         // Persister de manière atomique dans Cloudflare D1 avant de répondre
         await flush();
 
         console.log(JSON.stringify({
           event: 'api_request',
+          env: env.APP_ENV || 'production',
           method,
           path: url.pathname,
           status: statusCode,
@@ -186,6 +219,7 @@ export default {
       } catch (err) {
         console.error(JSON.stringify({
           event: 'api_error',
+          env: env.APP_ENV || 'production',
           method,
           path: url.pathname,
           error: err instanceof Error ? err.message : String(err)
@@ -198,7 +232,7 @@ export default {
           }),
           {
             status: 500,
-            headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS }
+            headers: { 'Content-Type': 'application/json; charset=utf-8', ...corsHeaders }
           }
         );
       }

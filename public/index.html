@@ -7,7 +7,57 @@
   <link rel="stylesheet" href="css/style.css">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 </head>
-<body>
+<body class="auth-locked">
+
+  <!-- ====================================================================
+       ÉCRAN DE CONNEXION SÉCURISÉ (THÈME LANGUAGEFLOW)
+       ==================================================================== -->
+  <div id="authLoginScreen" class="auth-login-screen">
+    <div class="auth-login-card">
+      <div class="auth-login-brand">
+        <div class="auth-login-logo">
+          <i class="fa-solid fa-cubes"></i>
+        </div>
+        <h1 id="loginCompanyName">GRUND MATERIALS</h1>
+        <p id="loginCompanySlogan">Gestion Boutique, Stocks, Actionnariat & Comptabilité</p>
+        <span id="loginEnvBadge" class="status-pill amber" style="display:none; margin-top:8px;">ENVIRONNEMENT TEST</span>
+      </div>
+
+      <form id="loginForm" onsubmit="submitLoginForm(event)" autocomplete="on">
+        <div id="loginErrorAlert" class="auth-login-error" style="display:none;">
+          <i class="fa-solid fa-circle-exclamation"></i>
+          <span id="loginErrorText">Identifiant ou mot de passe incorrect.</span>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="loginUsernameInput">Identifiant de connexion</label>
+          <div class="auth-input-wrap">
+            <i class="fa-solid fa-user"></i>
+            <input type="text" id="loginUsernameInput" class="form-control" placeholder="Ex: admin, partenaire1, employe..." required autocomplete="username">
+          </div>
+        </div>
+
+        <div class="form-group" style="margin-bottom:18px;">
+          <label class="form-label" for="loginPasswordInput">Mot de passe</label>
+          <div class="auth-input-wrap">
+            <i class="fa-solid fa-lock"></i>
+            <input type="password" id="loginPasswordInput" class="form-control" placeholder="Votre mot de passe" required autocomplete="current-password">
+            <button type="button" class="auth-eye-btn" onclick="toggleLoginPasswordVisibility()" title="Afficher / Masquer">
+              <i class="fa-solid fa-eye" id="loginEyeIcon"></i>
+            </button>
+          </div>
+        </div>
+
+        <button type="submit" id="btnLoginSubmit" class="btn btn-primary btn-lg btn-block" style="border-radius:12px; padding:12px 20px; font-size:15px;">
+          <i class="fa-solid fa-right-to-bracket"></i> Se connecter
+        </button>
+      </form>
+
+      <div class="auth-login-footer">
+        <i class="fa-solid fa-shield-halved"></i> Accès protégé par session chiffrée • Chaque utilisateur dispose de ses droits propres
+      </div>
+    </div>
+  </div>
 
   <!-- ====================================================================
        SIDEBAR GAUCHE (ACCÈS MODULAIRE PAR RÔLE)
@@ -146,7 +196,10 @@
 
     <div class="sidebar-footer">
       <div id="sidebarFooterCompany">GRUND MATERIALS • Douala</div>
-      <div style="font-size:10px; opacity:0.8; margin-top:2px;">Carreaux & Tôles Bac Alu</div>
+      <div style="font-size:10px; opacity:0.8; margin-top:2px; margin-bottom:10px;">Carreaux & Tôles Bac Alu</div>
+      <button type="button" class="btn btn-danger btn-sm btn-block" onclick="logoutCurrentUser()" style="border-radius:10px; padding:8px 12px; justify-content:center;">
+        <i class="fa-solid fa-right-from-bracket"></i> Déconnexion
+      </button>
     </div>
   </aside>
 
@@ -222,21 +275,39 @@
             </div>
             <button class="popover-action-btn" onclick="openProfileEditModal()" style="margin-bottom:8px;">
               <i class="fa-solid fa-pen-to-square text-primary"></i>
-              <span>Modifier mon nom, tél ou PIN</span>
+              <span>Modifier mon profil & mot de passe</span>
             </button>
 
-            <div class="popover-divider"></div>
+            <!-- Bascule de profil : STRICTEMENT RÉSERVÉ AU SUPER ADMIN -->
+            <div id="popoverSwitchProfileSection" style="display:none;">
+              <div class="popover-divider"></div>
+              <div class="popover-section-title">
+                <i class="fa-solid fa-user-shield text-primary"></i> Basculer de profil (Super Admin) :
+              </div>
+              <div class="popover-users-list" id="popoverUsersList">
+                <!-- Rempli dynamiquement uniquement pour le Super Admin -->
+              </div>
+            </div>
 
-            <div class="popover-section-title">
-              <i class="fa-solid fa-users"></i> Changer rapidement de compte :
-            </div>
-            <div class="popover-users-list" id="popoverUsersList">
-              <!-- Rempli dynamiquement -->
-            </div>
+            <div class="popover-divider"></div>
+            <button class="btn btn-danger btn-sm btn-block" onclick="logoutCurrentUser()" style="border-radius:10px;">
+              <i class="fa-solid fa-right-from-bracket"></i> Déconnexion
+            </button>
           </div>
         </div>
       </div>
     </header>
+
+    <!-- BANNIÈRE MODE APERÇU / SWITCH PROFIL (VISIBLE UNIQUEMENT QUAND LE SUPER ADMIN SIMULE UN AUTRE PROFIL) -->
+    <div id="impersonationBanner" class="impersonation-banner" style="display:none;">
+      <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+        <i class="fa-solid fa-user-secret" style="font-size:16px;"></i>
+        <span id="impersonationBannerText">Mode Aperçu Super Admin actif.</span>
+      </div>
+      <button type="button" class="btn btn-sm btn-warning" onclick="stopImpersonation()" style="border-radius:8px; font-weight:700;">
+        <i class="fa-solid fa-rotate-left"></i> Revenir en Super Admin
+      </button>
+    </div>
 
     <!-- BANNIÈRE D'ALERTE STOCK CRITIQUE (VISIBLE POUR TOUS SAUF LES COMMERCIAUX) -->
     <div id="globalStockAlertBanner" class="stock-alert-banner" style="display:none;">
@@ -2396,9 +2467,19 @@
               <input type="text" id="newUserUsernameInput" class="form-control" placeholder="Ex: paul.directeur">
             </div>
             <div>
+              <label class="form-label" style="font-size:11px;">Mot de passe * (min. 6 car.)</label>
+              <input type="password" id="newUserPasswordInput" class="form-control" placeholder="Mot de passe initial">
+            </div>
+            <div>
               <label class="form-label" style="font-size:11px;">Rôle *</label>
               <select id="newUserRoleSelect" class="form-control" style="font-weight:700;">
                 <!-- Rempli dynamiquement selon le rôle connecté (super_admin vs partenaire) -->
+              </select>
+            </div>
+            <div id="newUserPartnerWrap" style="display:none;">
+              <label class="form-label" style="font-size:11px;">Lier à un actionnaire (optionnel)</label>
+              <select id="newUserPartnerSelect" class="form-control">
+                <option value="">-- Aucun lien actionnaire --</option>
               </select>
             </div>
             <div>
@@ -2406,7 +2487,7 @@
               <input type="text" id="newUserPhoneInput" class="form-control" placeholder="+237 6...">
             </div>
             <div>
-              <label class="form-label" style="font-size:11px;">Code PIN (4 chiffres)</label>
+              <label class="form-label" style="font-size:11px;">Code PIN (caisse)</label>
               <input type="text" id="newUserPinInput" class="form-control" placeholder="Ex: 4545" maxlength="6">
             </div>
             <div>
@@ -3489,6 +3570,36 @@
           </div>
         </div>
 
+        <!-- Accès plateforme optionnel : aucun compte, lier à un compte existant (y compris Super Admin), ou créer un compte -->
+        <div style="margin-top:14px; padding:12px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:12px;">
+          <div style="font-size:12px; font-weight:800; color:#1e40af; margin-bottom:8px;">
+            <i class="fa-solid fa-key"></i> Compte d'accès à la plateforme (optionnel) :
+          </div>
+          <select id="addPartnerAccountMode" class="form-control" onchange="onPartnerAccountModeChange()">
+            <option value="none">👤 Aucun compte d'accès (Actionnaire suivi sans connexion)</option>
+            <option value="existing">🔗 Lier à un compte existant (ex: Super Admin ou autre utilisateur)</option>
+            <option value="create">🔑 Créer un nouveau compte Partenaire (Identifiant + Mot de passe)</option>
+          </select>
+
+          <div id="addPartnerExistingUserWrap" style="display:none; margin-top:10px;">
+            <label class="form-label" style="font-size:11px;">Compte utilisateur à associer (être Admin n'empêche pas d'être Actionnaire) :</label>
+            <select id="addPartnerLinkedUserSelect" class="form-control"></select>
+          </div>
+
+          <div id="addPartnerCreateUserWrap" style="display:none; margin-top:10px;">
+            <div class="form-row">
+              <div>
+                <label class="form-label" style="font-size:11px;">Identifiant de connexion :</label>
+                <input type="text" id="addPartnerAccUsernameInput" class="form-control" placeholder="Ex: samuel.partenaire">
+              </div>
+              <div>
+                <label class="form-label" style="font-size:11px;">Mot de passe initial * (min. 6 car.) :</label>
+                <input type="password" id="addPartnerAccPasswordInput" class="form-control" placeholder="Mot de passe sécurisé">
+              </div>
+            </div>
+          </div>
+        </div>
+
         <!-- Contribution initiale facultative (affichée uniquement à la création) -->
         <div id="addPartnerInitialContribBox" style="margin-top:14px; padding:12px; background:#f0fdf4; border:1px solid #bbf7d0; border-radius:8px;">
           <div style="font-size:12px; font-weight:800; color:#166534; margin-bottom:8px;">
@@ -4169,6 +4280,19 @@
             <small style="color:#64748b; font-size:11px; display:block; margin-top:4px;">
               <i class="fa-solid fa-circle-info"></i> Utilisé pour valider les opérations de caisse et remises.
             </small>
+          </div>
+          <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:10px 12px; margin-bottom:14px;">
+            <div style="font-size:11.5px; font-weight:700; color:#1e3a8a; margin-bottom:8px;">
+              <i class="fa-solid fa-lock"></i> Changer mon mot de passe (optionnel)
+            </div>
+            <div class="form-group" style="margin-bottom:8px;">
+              <label style="font-size:11px; font-weight:600;">Mot de passe actuel :</label>
+              <input type="password" id="inputProfileCurPass" class="form-control" placeholder="Saisir le mot de passe actuel">
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label style="font-size:11px; font-weight:600;">Nouveau mot de passe (min. 6 caractères) :</label>
+              <input type="password" id="inputProfileNewPass" class="form-control" placeholder="Nouveau mot de passe">
+            </div>
           </div>
           <div id="commercialProfileDetails" style="display:none; background:#f0f9ff; border:1px solid #bae6fd; border-radius:8px; padding:10px; margin-bottom:14px;">
             <div style="font-size:11px; font-weight:700; color:#0369a1; text-transform:uppercase;">Code Parrainage Commercial :</div>

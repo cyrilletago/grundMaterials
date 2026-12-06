@@ -4,6 +4,9 @@
   "main": "src/worker.js",
   "compatibility_date": "2026-04-01",
   "compatibility_flags": ["nodejs_compat"],
+  "vars": {
+    "APP_ENV": "production"
+  },
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
@@ -25,6 +28,31 @@
     "traces": {
       "enabled": true,
       "head_sampling_rate": 0.1
+    }
+  },
+  "env": {
+    "test": {
+      "name": "grund-materials-test",
+      "vars": {
+        "APP_ENV": "test"
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "grund-materials-db-test"
+        }
+      ],
+      "observability": {
+        "enabled": true,
+        "logs": {
+          "enabled": true,
+          "head_sampling_rate": 1
+        },
+        "traces": {
+          "enabled": true,
+          "head_sampling_rate": 0.1
+        }
+      }
     }
   }
 }

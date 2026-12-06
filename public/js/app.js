@@ -6,6 +6,10 @@
 
 // Global State
 let currentUser = null;
+let realUser = null;
+let isImpersonating = false;
+let canSwitchProfile = false;
+let appEnvironment = 'production';
 let usersList = [];
 let companySettings = null;
 let productsList = [];
@@ -21,24 +25,189 @@ let modalOrderItems = [];
 let activeOrderForAction = null;
 let activeOrderForInstallment = null;
 
-// Initialize
+// Initialize : vérifier la session authentifiée avant de charger l'application
 document.addEventListener('DOMContentLoaded', async () => {
-  await loadCompany();
-  await loadUsers();
-  await loadInitialData();
+  await bootstrapSession();
 });
 
-// API Helper
+async function bootstrapSession() {
+  try {
+    const res = await fetch('/api/auth/me', { credentials: 'same-origin' });
+    const data = await res.json();
+
+    if (data && data.company) {
+      const loginTitle = document.getElementById('loginCompanyName');
+      const loginSlogan = document.getElementById('loginCompanySlogan');
+      if (loginTitle && data.company.name) loginTitle.innerText = data.company.name;
+      if (loginSlogan && data.company.slogan) loginSlogan.innerText = data.company.slogan;
+      document.title = `${data.company.name || 'GRUND MATERIALS'} — Gestion Boutique & Matériaux`;
+    }
+
+    appEnvironment = (data && data.environment) ? data.environment : 'production';
+    const envBadge = document.getElementById('loginEnvBadge');
+    if (envBadge) {
+      envBadge.style.display = appEnvironment === 'test' ? 'inline-flex' : 'none';
+    }
+
+    if (data && data.authenticated && data.user) {
+      currentUser = data.user;
+      realUser = data.realUser || data.user;
+      isImpersonating = Boolean(data.isImpersonating);
+      canSwitchProfile = Boolean(data.canSwitchProfile);
+      document.body.classList.remove('auth-locked');
+      updateImpersonationBanner();
+      await loadCompany();
+      await loadUsers();
+      await loadInitialData();
+      return;
+    }
+  } catch (err) {
+    console.error('Bootstrap session error:', err);
+  }
+
+  // Non authentifié : afficher l'écran de connexion sécurisé
+  showLoginScreen();
+}
+
+function showLoginScreen(errorMsg = '') {
+  currentUser = null;
+  realUser = null;
+  isImpersonating = false;
+  canSwitchProfile = false;
+  usersList = [];
+  document.body.classList.add('auth-locked');
+  updateImpersonationBanner();
+
+  const errBox = document.getElementById('loginErrorAlert');
+  const errTxt = document.getElementById('loginErrorText');
+  if (errBox && errTxt) {
+    if (errorMsg) {
+      errTxt.innerText = errorMsg;
+      errBox.style.display = 'flex';
+    } else {
+      errBox.style.display = 'none';
+    }
+  }
+  const userInput = document.getElementById('loginUsernameInput');
+  if (userInput) setTimeout(() => userInput.focus(), 50);
+}
+
+function toggleLoginPasswordVisibility() {
+  const input = document.getElementById('loginPasswordInput');
+  const icon = document.getElementById('loginEyeIcon');
+  if (!input) return;
+  const isPass = input.type === 'password';
+  input.type = isPass ? 'text' : 'password';
+  if (icon) icon.className = isPass ? 'fa-solid fa-eye-slash' : 'fa-solid fa-eye';
+}
+
+async function submitLoginForm(e) {
+  if (e) e.preventDefault();
+  const username = (document.getElementById('loginUsernameInput')?.value || '').trim();
+  const password = document.getElementById('loginPasswordInput')?.value || '';
+  const errBox = document.getElementById('loginErrorAlert');
+  const errTxt = document.getElementById('loginErrorText');
+  const btn = document.getElementById('btnLoginSubmit');
+
+  if (!username || !password) {
+    if (errBox && errTxt) {
+      errTxt.innerText = "Veuillez saisir votre identifiant et votre mot de passe.";
+      errBox.style.display = 'flex';
+    }
+    return;
+  }
+
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Connexion en cours...';
+  }
+  if (errBox) errBox.style.display = 'none';
+
+  try {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password })
+    });
+    const data = await res.json();
+
+    if (res.ok && data.success && data.user) {
+      currentUser = data.user;
+      realUser = data.realUser || data.user;
+      isImpersonating = Boolean(data.isImpersonating);
+      canSwitchProfile = Boolean(data.canSwitchProfile);
+      document.getElementById('loginPasswordInput').value = '';
+      document.body.classList.remove('auth-locked');
+      updateImpersonationBanner();
+      await loadCompany();
+      await loadUsers();
+      await loadInitialData();
+      showAppToast("Connexion réussie", `Bienvenue ${currentUser.name} !`, "success", 3500);
+    } else {
+      if (errBox && errTxt) {
+        errTxt.innerText = data.message || "Identifiant ou mot de passe incorrect.";
+        errBox.style.display = 'flex';
+      }
+    }
+  } catch (err) {
+    if (errBox && errTxt) {
+      errTxt.innerText = "Impossible de joindre le serveur. Vérifiez votre connexion.";
+      errBox.style.display = 'flex';
+    }
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = '<i class="fa-solid fa-right-to-bracket"></i> Se connecter';
+    }
+  }
+}
+
+async function logoutCurrentUser() {
+  try {
+    await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+  } catch (_e) {}
+  const popover = document.getElementById('profileDropdownPopover');
+  if (popover) popover.style.display = 'none';
+  localStorage.removeItem('bati_user_id');
+  showLoginScreen();
+}
+
+function updateImpersonationBanner() {
+  const banner = document.getElementById('impersonationBanner');
+  const textEl = document.getElementById('impersonationBannerText');
+  if (!banner) return;
+  if (isImpersonating && currentUser && realUser) {
+    const meta = getRoleDisplayMeta(currentUser.role);
+    if (textEl) {
+      textEl.innerHTML = `<strong>Mode Aperçu Super Admin :</strong> vous naviguez actuellement en tant que <strong>${currentUser.name}</strong> (${meta.label}).`;
+    }
+    banner.style.display = 'flex';
+  } else {
+    banner.style.display = 'none';
+  }
+}
+
+async function stopImpersonation() {
+  if (!realUser) return;
+  await switchActiveUser(realUser.id);
+}
+
+// API Helper (Session sécurisée via Cookie HttpOnly signé)
 async function api(endpoint, method = 'GET', data = null) {
   const headers = { 'Content-Type': 'application/json' };
-  if (currentUser) headers['x-user-id'] = currentUser.id;
-
-  const opt = { method, headers };
-  if (data && (method === 'POST' || method === 'PUT')) opt.body = JSON.stringify(data);
+  const opt = { method, headers, credentials: 'same-origin' };
+  if (data && (method === 'POST' || method === 'PUT' || method === 'PATCH')) {
+    opt.body = JSON.stringify(data);
+  }
 
   try {
     const res = await fetch(endpoint, opt);
-    return await res.json();
+    const json = await res.json();
+    if (res.status === 401 && json && json.code === 'AUTH_REQUIRED') {
+      showLoginScreen("Votre session a expiré. Veuillez vous reconnecter.");
+    }
+    return json;
   } catch (err) {
     console.error(`API Error on ${endpoint}:`, err);
     return { success: false, message: "Erreur réseau ou serveur indisponible" };
@@ -882,10 +1051,11 @@ async function loadUsers() {
   const res = await api('/api/users');
   if (res.success && res.users) {
     usersList = res.users;
-
-    const savedId = localStorage.getItem('bati_user_id');
-    currentUser = usersList.find(u => u.id === savedId) || usersList[0];
-
+    // Rafraîchir les infos du currentUser sans jamais l'écraser par un autre utilisateur
+    if (currentUser) {
+      const refreshed = usersList.find(u => u.id === currentUser.id);
+      if (refreshed) currentUser = { ...currentUser, ...refreshed };
+    }
     updateUserSelectDropdowns();
     applyRolePermissions();
   }
@@ -954,9 +1124,13 @@ function updateUserSelectDropdowns() {
     if (commBanner) commBanner.style.display = 'none';
   }
 
-  // Liste des utilisateurs pour bascule rapide dans le popover
+  // Liste des utilisateurs pour bascule rapide : STRICTEMENT RÉSERVÉE AU SUPER ADMIN AUTHENTIFIÉ
+  const switchSection = document.getElementById('popoverSwitchProfileSection');
   const listContainer = document.getElementById('popoverUsersList');
-  if (listContainer) {
+  if (switchSection) {
+    switchSection.style.display = canSwitchProfile ? 'block' : 'none';
+  }
+  if (listContainer && canSwitchProfile) {
     listContainer.innerHTML = '';
     usersList.forEach(u => {
       if (u.active === false) return;
@@ -988,6 +1162,8 @@ function updateUserSelectDropdowns() {
       `;
       listContainer.appendChild(item);
     });
+  } else if (listContainer) {
+    listContainer.innerHTML = '';
   }
 
   // Support rétrocompatible pour d'anciens sélecteurs si présents
@@ -1043,6 +1219,10 @@ function openProfileEditModal() {
   document.getElementById('inputProfileName').value = currentUser.name || '';
   document.getElementById('inputProfilePhone').value = currentUser.phone || '';
   document.getElementById('inputProfilePin').value = currentUser.pin || '';
+  const curPassEl = document.getElementById('inputProfileCurPass');
+  const newPassEl = document.getElementById('inputProfileNewPass');
+  if (curPassEl) curPassEl.value = '';
+  if (newPassEl) newPassEl.value = '';
 
   const commBox = document.getElementById('commercialProfileDetails');
   const commCodeDisplay = document.getElementById('profileCodePromoDisplay');
@@ -1067,82 +1247,85 @@ async function saveUserProfile(e) {
   const name = document.getElementById('inputProfileName').value.trim();
   const phone = document.getElementById('inputProfilePhone').value.trim();
   const pin = document.getElementById('inputProfilePin').value.trim();
+  const current_password = document.getElementById('inputProfileCurPass')?.value || '';
+  const new_password = (document.getElementById('inputProfileNewPass')?.value || '').trim();
 
   if (!name) {
-    alert("Le nom est obligatoire.");
+    showAppToast("Champ requis", "Le nom est obligatoire.", "warning");
+    return;
+  }
+  if (new_password && new_password.length < 6) {
+    showAppToast("Mot de passe trop court", "Le nouveau mot de passe doit contenir au moins 6 caractères.", "warning");
     return;
   }
 
-  const res = await api('/api/users/profile', {
-    method: 'PUT',
-    body: JSON.stringify({ name, phone, pin })
-  });
+  const payload = { name, phone, pin };
+  if (new_password) {
+    payload.current_password = current_password;
+    payload.new_password = new_password;
+  }
+
+  const res = await api('/api/users/profile', 'PUT', payload);
 
   if (res.success && res.user) {
     currentUser = { ...currentUser, ...res.user };
+    if (realUser && realUser.id === currentUser.id) {
+      realUser = { ...realUser, ...res.user };
+    }
     const uIdx = usersList.findIndex(u => u.id === currentUser.id);
     if (uIdx !== -1) usersList[uIdx] = { ...usersList[uIdx], ...res.user };
 
-    // Si commercial, rafraîchir la liste des commerciaux
     if (currentUser.role === 'commercial') {
       await loadCommerciaux();
     }
 
     updateUserSelectDropdowns();
     closeProfileEditModal();
-    showCustomConfirmModal({
-      title: "Profil Mis à Jour",
-      iconClass: "fa-solid fa-circle-check text-success",
-      message: "Vos informations personnelles ont été enregistrées avec succès.",
-      confirmText: "Parfait",
-      hideCancel: true
-    });
+    showAppToast("Profil Mis à Jour", new_password ? "Profil et mot de passe enregistrés avec succès." : "Vos informations personnelles ont été enregistrées.", "success", 4000);
   } else {
-    alert(res.message || "Erreur lors de la mise à jour du profil");
+    showAppToast("Erreur", res.message || "Erreur lors de la mise à jour du profil.", "error", 4500);
   }
 }
 
-function switchActiveUser(userId) {
-  if (!usersList || usersList.length === 0) {
-    api('/api/users').then(res => {
-      if (res.success && res.users) {
-        usersList = res.users;
-        doSwitch(userId);
-      }
-    });
-  } else {
-    doSwitch(userId);
+async function switchActiveUser(userId) {
+  if (!canSwitchProfile) {
+    showAppToast("Accès réservé", "Seul l'Administrateur de Plateforme peut basculer de profil.", "error", 3500);
+    return;
   }
 
-  function doSwitch(id) {
-    const target = usersList.find(u => u.id === id);
-    if (target) {
-      currentUser = target;
-      stockAlertDismissed = false;
-      localStorage.setItem('bati_user_id', currentUser.id);
-      updateUserSelectDropdowns();
-      applyRolePermissions();
+  const res = await api('/api/auth/impersonate', 'POST', { target_user_id: userId });
+  if (!res.success || !res.user) {
+    showAppToast("Bascule refusée", res.message || "Impossible de basculer vers ce profil.", "error", 4000);
+    return;
+  }
 
-      showUserSwitchToast(currentUser);
+  currentUser = res.user;
+  realUser = res.realUser || realUser;
+  isImpersonating = Boolean(res.isImpersonating);
+  canSwitchProfile = Boolean(res.canSwitchProfile);
+  stockAlertDismissed = false;
 
-      // Redirection / rafraîchissement automatique par profil
-      const activePane = document.querySelector('.tab-pane.active');
-      const activeTabId = activePane ? activePane.id : '';
-      if (currentUser.role === 'employe') {
-        switchTab('tab-caisse');
-      } else if (currentUser.role === 'commercial') {
-        switchTab('tab-commerciaux');
-      } else if (currentUser.role === 'directeur') {
-        if (['tab-actionnariat', 'tab-depenses', 'tab-comptabilite', 'tab-audit'].includes(activeTabId)) {
-          switchTab('tab-dashboard');
-        }
-      } else if (isPartnerOrHigherUser()) {
-        if (activeTabId === 'tab-actionnariat') loadActionnariatTab();
-        if (activeTabId === 'tab-depenses') loadExpensesTab();
-        if (activeTabId === 'tab-comptabilite') loadAccounting();
-        if (activeTabId === 'tab-settings') renderUsersManagementSection();
-      }
+  updateImpersonationBanner();
+  updateUserSelectDropdowns();
+  applyRolePermissions();
+  showUserSwitchToast(currentUser);
+
+  // Redirection / rafraîchissement automatique par profil
+  const activePane = document.querySelector('.tab-pane.active');
+  const activeTabId = activePane ? activePane.id : '';
+  if (currentUser.role === 'employe') {
+    switchTab('tab-caisse');
+  } else if (currentUser.role === 'commercial') {
+    switchTab('tab-commerciaux');
+  } else if (currentUser.role === 'directeur') {
+    if (['tab-actionnariat', 'tab-depenses', 'tab-comptabilite', 'tab-audit'].includes(activeTabId)) {
+      switchTab('tab-dashboard');
     }
+  } else if (isPartnerOrHigherUser()) {
+    if (activeTabId === 'tab-actionnariat') loadActionnariatTab();
+    if (activeTabId === 'tab-depenses') loadExpensesTab();
+    if (activeTabId === 'tab-comptabilite') loadAccounting();
+    if (activeTabId === 'tab-settings') renderUsersManagementSection();
   }
 }
 
@@ -1381,16 +1564,37 @@ function renderUsersManagementSection() {
     if (prev && roleOptions.some(o => o.value === prev)) roleSel.value = prev;
   }
 
+  // Option Super Admin : lier le nouveau compte à un actionnaire existant
+  const partnerWrap = document.getElementById('newUserPartnerWrap');
+  const partnerSel = document.getElementById('newUserPartnerSelect');
+  if (partnerWrap) partnerWrap.style.display = isSuperAdmin ? 'block' : 'none';
+  if (partnerSel && isSuperAdmin) {
+    const partners = (partnersAccountingData && partnersAccountingData.partners)
+      ? partnersAccountingData.partners
+      : ((companySettings && Array.isArray(companySettings.partners)) ? companySettings.partners : []);
+    const prevP = partnerSel.value;
+    partnerSel.innerHTML = '<option value="">-- Aucun lien actionnaire --</option>' +
+      partners.map(p => `<option value="${p.id}">🤝 ${p.name} (${p.share_percent || 0}%)</option>`).join('');
+    if (prevP) partnerSel.value = prevP;
+  }
+
   const countBadge = document.getElementById('usersActiveCountBadge');
   if (countBadge) countBadge.innerText = `${(usersList || []).length} compte(s)`;
 
   const tbody = document.getElementById('tbodyUsersManagement');
   if (!tbody) return;
 
+  const partnersAll = (partnersAccountingData && partnersAccountingData.partners)
+    ? partnersAccountingData.partners
+    : ((companySettings && Array.isArray(companySettings.partners)) ? companySettings.partners : []);
+
   tbody.innerHTML = (usersList || []).map(u => {
     const m = getRoleDisplayMeta(u.role);
     const isSelf = currentUser && u.id === currentUser.id;
-    const canToggle = !isSelf && (isSuperAdmin || ['directeur', 'employe', 'commercial'].includes(u.role));
+    const canManage = isSuperAdmin || ['directeur', 'employe', 'commercial'].includes(u.role);
+    const canToggle = !isSelf && canManage;
+    const linkedPartner = partnersAll.find(p => p.user_id === u.id || p.id === u.partner_id);
+    const safeName = String(u.name || '').replace(/'/g, "\\'");
     return `
       <tr>
         <td>
@@ -1400,55 +1604,89 @@ function renderUsersManagementSection() {
         <td><code style="font-size:12px; color:#0f172a;">${u.username || '-'}</code></td>
         <td>
           <span class="status-pill ${m.badgeClass}" style="font-size:11px; font-weight:700;">${m.label}</span>
+          ${linkedPartner ? `<div style="font-size:10.5px; color:#1d4ed8; font-weight:600; margin-top:2px;"><i class="fa-solid fa-handshake"></i> Actionnaire : ${linkedPartner.name}</div>` : ''}
           ${u.code_promo ? `<div style="font-size:10px; color:#b45309; font-family:monospace;">Code: ${u.code_promo}</div>` : ''}
         </td>
-        <td style="text-align:center; font-family:monospace; font-weight:700;">${u.pin || '----'}</td>
+        <td style="text-align:center; font-family:monospace; font-weight:700;">${u.pin || '••••'}</td>
         <td style="text-align:center;">
           <span class="status-pill ${u.active !== false ? 'green' : 'red'}">${u.active !== false ? 'Actif' : 'Désactivé'}</span>
         </td>
         <td style="text-align:center;">
-          ${canToggle ? `
-            <button type="button" class="btn btn-sm ${u.active !== false ? 'btn-warning' : 'btn-success'}" style="padding:2px 8px; font-size:11px;" onclick="toggleUserActiveStatus('${u.id}', ${u.active === false ? 'true' : 'false'})">
-              <i class="fa-solid ${u.active !== false ? 'fa-user-slash' : 'fa-user-check'}"></i> ${u.active !== false ? 'Désactiver' : 'Réactiver'}
-            </button>
-          ` : `<span style="font-size:11px; color:#94a3b8;">${isSelf ? 'Compte actif' : '🔒 Protégé'}</span>`}
+          <div style="display:flex; gap:5px; justify-content:center; flex-wrap:wrap;">
+            ${canManage ? `
+              <button type="button" class="btn btn-sm btn-outline-primary" style="padding:3px 8px; font-size:11px;" onclick="resetUserPassword('${u.id}', '${safeName}')" title="Définir un nouveau mot de passe">
+                <i class="fa-solid fa-key"></i> MDP
+              </button>
+            ` : ''}
+            ${canToggle ? `
+              <button type="button" class="btn btn-sm ${u.active !== false ? 'btn-warning' : 'btn-success'}" style="padding:3px 8px; font-size:11px;" onclick="toggleUserActiveStatus('${u.id}', ${u.active === false ? 'true' : 'false'})">
+                <i class="fa-solid ${u.active !== false ? 'fa-user-slash' : 'fa-user-check'}"></i> ${u.active !== false ? 'Désactiver' : 'Réactiver'}
+              </button>
+            ` : `<span style="font-size:11px; color:#94a3b8; align-self:center;">${isSelf ? 'Compte actif' : '🔒 Protégé'}</span>`}
+          </div>
         </td>
       </tr>
     `;
   }).join('');
 }
 
+async function resetUserPassword(userId, userName) {
+  const nextPass = prompt(`Définir un nouveau mot de passe pour "${userName}" (minimum 6 caractères) :`);
+  if (nextPass === null) return;
+  if (nextPass.trim().length < 6) {
+    showAppToast("Mot de passe trop court", "Le mot de passe doit contenir au moins 6 caractères.", "warning");
+    return;
+  }
+  const res = await api(`/api/users/${userId}/password`, 'PUT', { new_password: nextPass.trim() });
+  if (res.success) {
+    showAppToast("Mot de passe mis à jour", res.message, "success", 4000);
+  } else {
+    showAppToast("Action refusée", res.message || "Erreur lors de la réinitialisation.", "error");
+  }
+}
+
 async function submitNewUserForm() {
   const name = document.getElementById('newUserNameInput')?.value.trim();
   const username = document.getElementById('newUserUsernameInput')?.value.trim();
+  const password = document.getElementById('newUserPasswordInput')?.value.trim() || '';
   const role = document.getElementById('newUserRoleSelect')?.value;
   const phone = document.getElementById('newUserPhoneInput')?.value.trim();
   const pin = document.getElementById('newUserPinInput')?.value.trim();
+  const partner_id = document.getElementById('newUserPartnerSelect')?.value || null;
 
   if (!name || !username || !role) {
     showAppToast("Champs requis", "Veuillez renseigner le nom, l'identifiant et le rôle.", "warning");
+    return;
+  }
+  if (password.length < 6) {
+    showAppToast("Mot de passe requis", "Veuillez saisir un mot de passe d'au moins 6 caractères.", "warning");
     return;
   }
 
   const res = await api('/api/users', 'POST', {
     name,
     username,
+    password,
     role,
     phone,
     pin: pin || undefined,
-    password: '123'
+    partner_id: partner_id || undefined
   });
 
   if (res.success && res.user) {
     document.getElementById('newUserNameInput').value = '';
     document.getElementById('newUserUsernameInput').value = '';
+    const passEl = document.getElementById('newUserPasswordInput');
+    if (passEl) passEl.value = '';
     document.getElementById('newUserPhoneInput').value = '';
     document.getElementById('newUserPinInput').value = '';
+    const pSel = document.getElementById('newUserPartnerSelect');
+    if (pSel) pSel.value = '';
     await loadUsers();
     renderUsersManagementSection();
     showAppToast(
       "Compte Créé",
-      `${res.user.name} (${res.user.roleLabel}) ajouté ! Identifiant: ${res.user.username} • PIN: ${res.user.pin}`,
+      `${res.user.name} (${res.user.roleLabel}) ajouté ! Identifiant : ${res.user.username}`,
       "success",
       6000
     );
@@ -4956,6 +5194,17 @@ async function loadPartnersAccounting() {
             <div style="font-size:11.5px; color:#6b7280; margin-top:2px;">
               ${p.role || 'Partenaire / Actionnaire'}${p.phone ? ' • ' + p.phone : ''}
             </div>
+            <div style="margin-top:5px;">
+              ${p.linked_user ? `
+                <span class="status-pill blue" style="font-size:10px; padding:2px 8px;">
+                  <i class="fa-solid fa-key"></i> Compte : ${p.linked_user.username}${p.linked_user.role === 'super_admin' ? ' (Super Admin)' : ''}
+                </span>
+              ` : `
+                <span class="status-pill gray" style="font-size:10px; padding:2px 8px;">
+                  <i class="fa-solid fa-user-slash"></i> Sans compte d'accès
+                </span>
+              `}
+            </div>
           </div>
           <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
             ${isSuperAdmin ? `
@@ -5127,13 +5376,40 @@ function closePartnerHistoryPanel() {
 }
 
 /* ==========================================================================
-   AJOUT & ÉDITION D'UN ACTIONNAIRE / PARTENAIRE
+   AJOUT & ÉDITION D'UN ACTIONNAIRE / PARTENAIRE (COMPTE UTILISATEUR OPTIONNEL)
    ========================================================================== */
+function onPartnerAccountModeChange() {
+  const mode = document.getElementById('addPartnerAccountMode')?.value || 'none';
+  const existingWrap = document.getElementById('addPartnerExistingUserWrap');
+  const createWrap = document.getElementById('addPartnerCreateUserWrap');
+  if (existingWrap) existingWrap.style.display = mode === 'existing' ? 'block' : 'none';
+  if (createWrap) createWrap.style.display = mode === 'create' ? 'block' : 'none';
+}
+
+function populatePartnerLinkedUserOptions(selectedUserId = '') {
+  const sel = document.getElementById('addPartnerLinkedUserSelect');
+  if (!sel) return;
+  const activeUsers = (usersList || []).filter(u => u.active !== false);
+  sel.innerHTML = activeUsers.map(u => {
+    const meta = getRoleDisplayMeta(u.role);
+    return `<option value="${u.id}">${u.name} (${u.username}) — ${meta.label}</option>`;
+  }).join('');
+  if (selectedUserId && activeUsers.some(u => u.id === selectedUserId)) {
+    sel.value = selectedUserId;
+  }
+}
+
 function openAddPartnerModal(partnerId = null) {
   const modal = document.getElementById('modalAddPartner');
   const title = document.getElementById('modalAddPartnerTitle');
   const initBox = document.getElementById('addPartnerInitialContribBox');
+  const modeSel = document.getElementById('addPartnerAccountMode');
+  const accUserEl = document.getElementById('addPartnerAccUsernameInput');
+  const accPassEl = document.getElementById('addPartnerAccPasswordInput');
   if (!modal) return;
+
+  if (accUserEl) accUserEl.value = '';
+  if (accPassEl) accPassEl.value = '';
 
   if (partnerId && partnersAccountingData && partnersAccountingData.partners) {
     const p = partnersAccountingData.partners.find(it => it.id === partnerId);
@@ -5146,7 +5422,13 @@ function openAddPartnerModal(partnerId = null) {
     document.getElementById('addPartnerShareInput').value = p.share_percent || 0;
     const motifEl = document.getElementById('addPartnerMotifInput');
     if (motifEl) motifEl.value = p.motif_ajustement || '';
-    if (title) title.innerHTML = `<i class="fa-solid fa-pen text-primary"></i> Modifier le Partenaire : ${p.name}`;
+
+    const linkedId = (p.linked_user && p.linked_user.id) ? p.linked_user.id : (p.user_id || '');
+    populatePartnerLinkedUserOptions(linkedId);
+    if (modeSel) modeSel.value = linkedId ? 'existing' : 'none';
+    onPartnerAccountModeChange();
+
+    if (title) title.innerHTML = `<i class="fa-solid fa-pen text-primary"></i> Modifier l'Actionnaire : ${p.name}`;
     if (initBox) initBox.style.display = 'none';
   } else {
     document.getElementById('editPartnerId').value = '';
@@ -5160,6 +5442,9 @@ function openAddPartnerModal(partnerId = null) {
     document.getElementById('addPartnerInitAmountInput').value = '';
     document.getElementById('addPartnerInitCompteSelect').value = 'banque_afriland';
     document.getElementById('addPartnerInitRefInput').value = '';
+    populatePartnerLinkedUserOptions();
+    if (modeSel) modeSel.value = 'none';
+    onPartnerAccountModeChange();
     updateAddPartnerInitEur();
     if (title) title.innerHTML = `<i class="fa-solid fa-user-plus text-primary"></i> Ajouter un Actionnaire / Partenaire`;
     if (initBox) initBox.style.display = 'block';
@@ -5188,15 +5473,34 @@ async function savePartnerForm() {
   const email = document.getElementById('addPartnerEmailInput').value.trim();
   const share_percent = parseFloat(document.getElementById('addPartnerShareInput').value) || 0;
   const motif_ajustement = (document.getElementById('addPartnerMotifInput')?.value || '').trim();
+  const account_mode = document.getElementById('addPartnerAccountMode')?.value || 'none';
+  const linked_user_id = document.getElementById('addPartnerLinkedUserSelect')?.value || '';
+  const account_username = (document.getElementById('addPartnerAccUsernameInput')?.value || '').trim();
+  const account_password = (document.getElementById('addPartnerAccPasswordInput')?.value || '').trim();
 
   if (!name) {
-    showAppToast("Nom requis", "Veuillez renseigner le nom complet du partenaire.", "warning");
+    showAppToast("Nom requis", "Veuillez renseigner le nom complet de l'actionnaire.", "warning");
+    return;
+  }
+  if (account_mode === 'create' && account_password.length < 6) {
+    showAppToast("Mot de passe requis", "Veuillez saisir un mot de passe d'au moins 6 caractères pour le nouveau compte.", "warning");
     return;
   }
 
   let res;
   if (editId) {
-    res = await api(`/api/accounting/partners/${editId}`, 'PUT', { name, role, phone, email, share_percent, motif_ajustement });
+    res = await api(`/api/accounting/partners/${editId}`, 'PUT', {
+      name,
+      role,
+      phone,
+      email,
+      share_percent,
+      motif_ajustement,
+      account_mode,
+      linked_user_id,
+      account_username,
+      account_password
+    });
   } else {
     const initial_contribution_fcfa = parseFloat(document.getElementById('addPartnerInitAmountInput').value) || 0;
     const initial_contribution_compte = document.getElementById('addPartnerInitCompteSelect').value;
@@ -5208,6 +5512,10 @@ async function savePartnerForm() {
       email,
       share_percent,
       motif_ajustement,
+      account_mode,
+      linked_user_id,
+      account_username,
+      account_password,
       initial_contribution_fcfa,
       initial_contribution_compte,
       initial_contribution_ref
@@ -5217,9 +5525,9 @@ async function savePartnerForm() {
   if (res.success) {
     closeAddPartnerModal();
     await Promise.all([refreshFinanceViews(), loadUsers()]);
-    showAppToast("Partenaire Enregistré", res.message, "success", 6000);
+    showAppToast("Actionnaire Enregistré", res.message, "success", 6000);
   } else {
-    showAppToast("Erreur", res.message || "Impossible d'enregistrer ce partenaire.", "error");
+    showAppToast("Erreur", res.message || "Impossible d'enregistrer cet actionnaire.", "error");
   }
 }
 

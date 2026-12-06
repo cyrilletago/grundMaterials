@@ -6,7 +6,9 @@
   "scripts": {
     "start": "node server.js",
     "dev:cf": "wrangler dev --port 8787",
+    "dev:cf:test": "wrangler dev --env test --port 8788",
     "deploy": "wrangler deploy",
+    "deploy:test": "wrangler deploy --env test",
     "d1:schema:local": "wrangler d1 execute grund-materials-db --local --file=./schema.sql",
     "d1:schema:remote": "wrangler d1 execute grund-materials-db --remote --file=./schema.sql",
     "d1:export-local": "node scripts/export-local-to-d1.js"

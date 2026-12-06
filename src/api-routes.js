@@ -1,13 +1,70 @@
 // GRUND MATERIALS — Toutes les routes API (partagées entre Node Express local et Cloudflare Workers + D1)
 // Aucune dépendance Node (fs/http/path) : fonctionne sur le runtime V8 Cloudflare Workers ET sur Node.js.
 
-module.exports = function registerApiRoutes(app, DB) {
-// Simple Auth Middleware simulator + Role Hierarchy Helpers
+const {
+  SESSION_COOKIE_NAME,
+  hashPassword,
+  verifyPassword,
+  createSessionToken,
+  verifySessionToken,
+  parseCookies,
+  buildSessionCookieHeader,
+  buildClearSessionCookieHeader,
+  generateRandomSecretHex
+} = require('./auth-crypto');
+
+module.exports = function registerApiRoutes(app, DB, options = {}) {
+const APP_ENV = options.environment || 'production';
+
+function getSessionSecret() {
+  if (options.sessionSecret && String(options.sessionSecret).trim().length >= 16) {
+    return String(options.sessionSecret).trim();
+  }
+  const company = DB.getCompany();
+  if (company && company._session_secret && String(company._session_secret).length >= 32) {
+    return company._session_secret;
+  }
+  const generated = generateRandomSecretHex();
+  const updated = { ...(company || {}), _session_secret: generated };
+  DB.saveCompany(updated);
+  return generated;
+}
+
+function sanitizeCompany(company) {
+  if (!company) return {};
+  const { _session_secret, ...safe } = company;
+  return safe;
+}
+
+function sanitizeUser(u, includePin = false) {
+  if (!u) return null;
+  const { password, pin, ...rest } = u;
+  return includePin ? { ...rest, pin } : rest;
+}
+
+function isRequestHttps(req) {
+  if (req.secure) return true;
+  if (req.protocol === 'https') return true;
+  const proto = req.headers && (req.headers['x-forwarded-proto'] || req.headers['x-forwarded-protocol']);
+  return String(proto || '').toLowerCase() === 'https';
+}
+
+function extractSessionToken(req) {
+  const cookies = parseCookies(req.headers ? req.headers.cookie : '');
+  if (cookies[SESSION_COOKIE_NAME]) return cookies[SESSION_COOKIE_NAME];
+  const authHeader = req.headers && req.headers.authorization;
+  if (authHeader && authHeader.toLowerCase().startsWith('bearer ')) {
+    return authHeader.slice(7).trim();
+  }
+  return null;
+}
+
 function getAuthUser(req) {
-  const userId = req.headers['x-user-id'];
-  if (!userId) return null;
-  const users = DB.getUsers();
-  return users.find(u => u.id === userId && u.active);
+  return (req.authSession && req.authSession.activeUser) ? req.authSession.activeUser : null;
+}
+
+function getRealAuthUser(req) {
+  return (req.authSession && req.authSession.realUser) ? req.authSession.realUser : null;
 }
 
 function isPlatformAdmin(user) {
@@ -31,43 +88,236 @@ const ROLE_DEFAULT_LABELS = {
 };
 
 // ==========================================
+// MIDDLEWARE GLOBAL DE SESSION SIGNÉE (PRODUCTION-READY)
+// - Vérifie uniquement le cookie HttpOnly signé HMAC-SHA256
+// - Bloque tout accès anonyme aux routes /api/* protégées
+// - Seul un super_admin authentifié peut basculer (impersonate) vers un autre profil
+// ==========================================
+const PUBLIC_API_ROUTES = new Set([
+  'GET:/api/auth/me',
+  'POST:/api/auth/login',
+  'POST:/api/auth/logout',
+  'GET:/api/company/public'
+]);
+
+app.use(async (req, res, next) => {
+  const reqPath = (req.path || req.url || '').split('?')[0].replace(/\/+$/, '') || '/';
+  if (!reqPath.startsWith('/api/')) {
+    return next();
+  }
+
+  req.authSession = null;
+  const token = extractSessionToken(req);
+  if (token) {
+    const secret = getSessionSecret();
+    const payload = await verifySessionToken(token, secret);
+    if (payload && payload.uid) {
+      const users = DB.getUsers();
+      const realUser = users.find(u => u.id === payload.uid && u.active !== false);
+      if (realUser) {
+        let activeUser = realUser;
+        let isImpersonating = false;
+        if (payload.act && payload.act !== realUser.id && isPlatformAdmin(realUser)) {
+          const target = users.find(u => u.id === payload.act && u.active !== false);
+          if (target) {
+            activeUser = target;
+            isImpersonating = true;
+          }
+        }
+        req.authSession = {
+          realUser,
+          activeUser,
+          isImpersonating,
+          canSwitchProfile: isPlatformAdmin(realUser)
+        };
+      }
+    }
+  }
+
+  const routeKey = `${String(req.method || 'GET').toUpperCase()}:${reqPath}`;
+  if (PUBLIC_API_ROUTES.has(routeKey)) {
+    return next();
+  }
+
+  if (!req.authSession || !req.authSession.activeUser) {
+    return res.status(401).json({
+      success: false,
+      code: 'AUTH_REQUIRED',
+      message: 'Session expirée ou non authentifiée. Veuillez vous connecter.'
+    });
+  }
+
+  return next();
+});
+
+// ==========================================
 // 1. AUTH & USERS
 // ==========================================
-app.post('/api/auth/login', (req, res) => {
-  const { username, password, pin } = req.body;
-  const users = DB.getUsers();
-
-  let found = null;
-  if (pin) {
-    found = users.find(u => u.pin === pin && u.active);
-  } else if (username && password) {
-    found = users.find(u => u.username.toLowerCase() === username.toLowerCase() && u.password === password && u.active);
-  }
-
-  if (!found) {
-    return res.status(401).json({ success: false, message: "Identifiants ou code PIN incorrect" });
-  }
-
-  DB.logAudit(found, "CONNEXION", `Connexion réussie au système (${found.roleLabel})`, "AUTH");
-
+app.get('/api/company/public', (req, res) => {
+  const comp = sanitizeCompany(DB.getCompany());
   res.json({
     success: true,
-    user: {
-      id: found.id,
-      name: found.name,
-      username: found.username,
-      role: found.role,
-      roleLabel: found.roleLabel
+    company: {
+      name: comp.name || 'GRUND MATERIALS',
+      slogan: comp.slogan || 'Gestion Boutique & Matériaux'
+    },
+    environment: APP_ENV
+  });
+});
+
+app.get('/api/auth/me', (req, res) => {
+  const comp = sanitizeCompany(DB.getCompany());
+  if (!req.authSession || !req.authSession.activeUser) {
+    return res.json({
+      success: true,
+      authenticated: false,
+      environment: APP_ENV,
+      company: {
+        name: comp.name || 'GRUND MATERIALS',
+        slogan: comp.slogan || 'Gestion Boutique & Matériaux'
+      }
+    });
+  }
+  const { realUser, activeUser, isImpersonating, canSwitchProfile } = req.authSession;
+  res.json({
+    success: true,
+    authenticated: true,
+    environment: APP_ENV,
+    user: sanitizeUser(activeUser, true),
+    realUser: sanitizeUser(realUser, true),
+    isImpersonating,
+    canSwitchProfile,
+    company: {
+      name: comp.name || 'GRUND MATERIALS',
+      slogan: comp.slogan || 'Gestion Boutique & Matériaux'
     }
   });
 });
 
-app.get('/api/users', (req, res) => {
-  const users = DB.getUsers().map(({ password, ...u }) => u);
-  res.json({ success: true, users });
+app.post('/api/auth/login', async (req, res) => {
+  const { username, password } = req.body || {};
+  if (!username || !password) {
+    return res.status(400).json({
+      success: false,
+      message: "Veuillez saisir votre identifiant et votre mot de passe."
+    });
+  }
+
+  const cleanUsername = String(username).trim().toLowerCase();
+  const users = DB.getUsers();
+  const idx = users.findIndex(u => {
+    if (!u || u.active === false) return false;
+    const uName = String(u.username || '').trim().toLowerCase();
+    // Compatibilité douce : 'admin' ou 'superadmin' pour le compte Super Admin initial
+    if (uName === cleanUsername) return true;
+    if (u.id === 'usr_platform_admin' && (cleanUsername === 'admin' || cleanUsername === 'superadmin')) return true;
+    return false;
+  });
+
+  if (idx === -1) {
+    return res.status(401).json({ success: false, message: "Identifiant ou mot de passe incorrect." });
+  }
+
+  const found = users[idx];
+  const check = await verifyPassword(String(password), found.password);
+  if (!check.valid) {
+    return res.status(401).json({ success: false, message: "Identifiant ou mot de passe incorrect." });
+  }
+
+  // Migration transparente vers PBKDF2-SHA256 dès la première connexion réussie
+  if (check.needsRehash) {
+    users[idx].password = await hashPassword(String(password));
+    DB.saveUsers(users);
+  }
+
+  const secret = getSessionSecret();
+  const token = await createSessionToken({ uid: found.id, act: null }, secret);
+  res.setHeader('Set-Cookie', buildSessionCookieHeader(token, isRequestHttps(req)));
+
+  DB.logAudit(found, "CONNEXION", `Connexion sécurisée réussie (${found.roleLabel || found.role})`, "AUTH");
+
+  res.json({
+    success: true,
+    user: sanitizeUser(found, true),
+    realUser: sanitizeUser(found, true),
+    isImpersonating: false,
+    canSwitchProfile: isPlatformAdmin(found)
+  });
 });
 
-app.post('/api/users', (req, res) => {
+app.post('/api/auth/logout', (req, res) => {
+  const realUser = getRealAuthUser(req);
+  if (realUser) {
+    DB.logAudit(realUser, "DECONNEXION", `Déconnexion de ${realUser.name} (${realUser.username})`, "AUTH");
+  }
+  res.setHeader('Set-Cookie', buildClearSessionCookieHeader(isRequestHttps(req)));
+  res.json({ success: true, message: "Déconnexion effectuée." });
+});
+
+// Switch de profil (Impersonation) — EXCLUSIVEMENT RÉSERVÉ AU SUPER ADMIN AUTHENTIFIÉ
+app.post('/api/auth/impersonate', async (req, res) => {
+  const realUser = getRealAuthUser(req);
+  if (!isPlatformAdmin(realUser)) {
+    return res.status(403).json({
+      success: false,
+      message: "Seul l'Administrateur de Plateforme connecté peut basculer vers un autre profil."
+    });
+  }
+
+  const targetUserId = req.body && req.body.target_user_id ? String(req.body.target_user_id).trim() : '';
+  const secret = getSessionSecret();
+
+  // Retour au profil Super Admin d'origine
+  if (!targetUserId || targetUserId === realUser.id) {
+    const token = await createSessionToken({ uid: realUser.id, act: null }, secret);
+    res.setHeader('Set-Cookie', buildSessionCookieHeader(token, isRequestHttps(req)));
+    DB.logAudit(realUser, "FIN_SWITCH_PROFIL", `Retour au profil Super Admin (${realUser.name})`, "AUTH");
+    return res.json({
+      success: true,
+      user: sanitizeUser(realUser, true),
+      realUser: sanitizeUser(realUser, true),
+      isImpersonating: false,
+      canSwitchProfile: true,
+      message: `Retour sur votre profil Administrateur (${realUser.name}).`
+    });
+  }
+
+  const users = DB.getUsers();
+  const target = users.find(u => u.id === targetUserId && u.active !== false);
+  if (!target) {
+    return res.status(404).json({ success: false, message: "Profil cible introuvable ou désactivé." });
+  }
+
+  const token = await createSessionToken({ uid: realUser.id, act: target.id }, secret);
+  res.setHeader('Set-Cookie', buildSessionCookieHeader(token, isRequestHttps(req)));
+  DB.logAudit(realUser, "SWITCH_PROFIL_ADMIN", `Bascule temporaire vers le profil ${target.name} (${target.role})`, "AUTH");
+
+  res.json({
+    success: true,
+    user: sanitizeUser(target, true),
+    realUser: sanitizeUser(realUser, true),
+    isImpersonating: true,
+    canSwitchProfile: true,
+    message: `Mode Aperçu actif : vous naviguez en tant que ${target.name} (${target.role}).`
+  });
+});
+
+app.get('/api/users', (req, res) => {
+  const realUser = getRealAuthUser(req);
+  const activeUser = getAuthUser(req);
+
+  // Le Super Admin (même en mode aperçu) et les Partenaires voient la liste des comptes
+  if (isPlatformAdmin(realUser) || isPartnerOrHigher(activeUser)) {
+    const includePin = isPlatformAdmin(realUser);
+    const users = DB.getUsers().map(u => sanitizeUser(u, includePin));
+    return res.json({ success: true, users });
+  }
+
+  // Les autres rôles ne reçoivent que leur propre profil sécurisé
+  res.json({ success: true, users: activeUser ? [sanitizeUser(activeUser, true)] : [] });
+});
+
+app.post('/api/users', async (req, res) => {
   const authUser = getAuthUser(req);
   if (!isPartnerOrHigher(authUser)) {
     return res.status(403).json({
@@ -76,9 +326,17 @@ app.post('/api/users', (req, res) => {
     });
   }
 
-  const { name, username, password, role, roleLabel, phone, pin } = req.body;
+  const { name, username, password, role, roleLabel, phone, pin, partner_id } = req.body || {};
   if (!name || !username || !role) {
     return res.status(400).json({ success: false, message: "Le nom, l'identifiant et le rôle sont obligatoires." });
+  }
+
+  const cleanPassword = password ? String(password).trim() : '';
+  if (cleanPassword.length < 6) {
+    return res.status(400).json({
+      success: false,
+      message: "Un mot de passe sécurisé d'au moins 6 caractères est obligatoire pour créer un compte."
+    });
   }
 
   const cleanRole = String(role).trim().toLowerCase();
@@ -89,7 +347,7 @@ app.post('/api/users', (req, res) => {
 
   // RÈGLE STRICTE DE GOUVERNANCE :
   // - Seul l'Administrateur de Plateforme (super_admin) peut créer un compte Actionnaire/Partenaire ou Super Admin
-  // - Les Partenaires peuvent créer le Directeur et les Employés (et les commerciaux)
+  // - Les Partenaires peuvent créer le Directeur, les Employés et les Commerciaux
   if (!isPlatformAdmin(authUser)) {
     const allowedForPartner = ['directeur', 'employe', 'commercial'];
     if (!allowedForPartner.includes(cleanRole)) {
@@ -101,28 +359,74 @@ app.post('/api/users', (req, res) => {
   }
 
   const users = DB.getUsers();
-  if (users.find(u => u.username.toLowerCase() === username.trim().toLowerCase())) {
+  if (users.find(u => u.username && u.username.toLowerCase() === username.trim().toLowerCase())) {
     return res.status(400).json({ success: false, message: "Ce nom d'utilisateur existe déjà." });
   }
 
+  const hashedPassword = await hashPassword(cleanPassword);
   const newUser = {
     id: "usr_" + Date.now(),
     name: name.trim(),
     username: username.trim().toLowerCase(),
-    password: (password && password.trim()) ? password.trim() : "123",
+    password: hashedPassword,
     role: cleanRole,
     roleLabel: (roleLabel && roleLabel.trim()) ? roleLabel.trim() : (ROLE_DEFAULT_LABELS[cleanRole] || cleanRole.toUpperCase()),
     phone: phone ? phone.trim() : "",
     pin: (pin && String(pin).trim()) ? String(pin).trim() : String(Math.floor(1000 + Math.random() * 8999)),
+    partner_id: (isPlatformAdmin(authUser) && partner_id) ? String(partner_id).trim() : null,
     active: true
   };
 
   users.push(newUser);
   DB.saveUsers(users);
+
+  // Si lié à une fiche actionnaire existante, enregistrer le lien bidirectionnel
+  if (newUser.partner_id) {
+    const company = DB.getCompany();
+    if (Array.isArray(company.partners)) {
+      const pIdx = company.partners.findIndex(p => p.id === newUser.partner_id);
+      if (pIdx !== -1) {
+        company.partners[pIdx].user_id = newUser.id;
+        DB.saveCompany(company);
+      }
+    }
+  }
+
   DB.logAudit(authUser, "CREATION_UTILISATEUR", `Création du compte ${newUser.name} (${newUser.username}) avec le rôle ${newUser.role}`, "ADMIN");
 
-  const { password: _, ...safeUser } = newUser;
-  res.json({ success: true, user: safeUser, message: `Compte "${newUser.name}" (${newUser.roleLabel}) créé avec succès.` });
+  res.json({
+    success: true,
+    user: sanitizeUser(newUser, isPlatformAdmin(authUser)),
+    message: `Compte "${newUser.name}" (${newUser.roleLabel}) créé avec succès.`
+  });
+});
+
+app.put('/api/users/:id/password', async (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!isPartnerOrHigher(authUser)) {
+    return res.status(403).json({ success: false, message: "Action réservée à l'Administrateur de Plateforme ou aux Partenaires." });
+  }
+  const newPass = req.body && req.body.new_password ? String(req.body.new_password).trim() : '';
+  if (newPass.length < 6) {
+    return res.status(400).json({ success: false, message: "Le nouveau mot de passe doit contenir au moins 6 caractères." });
+  }
+
+  const users = DB.getUsers();
+  const idx = users.findIndex(u => u.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ success: false, message: "Utilisateur introuvable." });
+
+  const target = users[idx];
+  if (!isPlatformAdmin(authUser) && !['directeur', 'employe', 'commercial'].includes(target.role)) {
+    return res.status(403).json({
+      success: false,
+      message: "Seul l'Administrateur de Plateforme peut réinitialiser le mot de passe d'un Partenaire ou Administrateur."
+    });
+  }
+
+  users[idx].password = await hashPassword(newPass);
+  DB.saveUsers(users);
+  DB.logAudit(authUser, "REINITIALISATION_MOT_DE_PASSE", `Réinitialisation du mot de passe de ${target.name} (${target.username})`, "ADMIN");
+  res.json({ success: true, message: `Mot de passe de ${target.name} mis à jour avec succès.` });
 });
 
 app.put('/api/users/:id/status', (req, res) => {
@@ -148,26 +452,38 @@ app.put('/api/users/:id/status', (req, res) => {
   users[idx].active = Boolean(req.body.active);
   DB.saveUsers(users);
   DB.logAudit(authUser, "STATUT_UTILISATEUR", `${users[idx].active ? 'Activation' : 'Désactivation'} du compte ${target.name} (${target.role})`, "ADMIN");
-  const { password: _, ...safeUser } = users[idx];
-  res.json({ success: true, user: safeUser, message: `Compte ${target.name} ${users[idx].active ? 'activé' : 'désactivé'}.` });
+  res.json({ success: true, user: sanitizeUser(users[idx], isPlatformAdmin(authUser)), message: `Compte ${target.name} ${users[idx].active ? 'activé' : 'désactivé'}.` });
 });
 
-app.put('/api/users/profile', (req, res) => {
+app.put('/api/users/profile', async (req, res) => {
   const authUser = getAuthUser(req);
   if (!authUser) {
     return res.status(401).json({ success: false, message: "Non authentifié" });
   }
 
-  const { name, phone, pin } = req.body;
+  const { name, phone, pin, current_password, new_password } = req.body || {};
   const users = DB.getUsers();
   const idx = users.findIndex(u => u.id === authUser.id);
   if (idx === -1) {
     return res.status(404).json({ success: false, message: "Utilisateur non trouvé" });
   }
 
+  // Changement de mot de passe personnel optionnel
+  if (new_password && String(new_password).trim()) {
+    const cleanNew = String(new_password).trim();
+    if (cleanNew.length < 6) {
+      return res.status(400).json({ success: false, message: "Le nouveau mot de passe doit contenir au moins 6 caractères." });
+    }
+    const checkCur = await verifyPassword(String(current_password || ''), users[idx].password);
+    if (!checkCur.valid) {
+      return res.status(400).json({ success: false, message: "Le mot de passe actuel saisi est incorrect." });
+    }
+    users[idx].password = await hashPassword(cleanNew);
+  }
+
   if (name && name.trim()) users[idx].name = name.trim();
   if (phone !== undefined) users[idx].phone = phone.trim();
-  if (pin && pin.trim()) users[idx].pin = pin.trim();
+  if (pin && String(pin).trim()) users[idx].pin = String(pin).trim();
 
   DB.saveUsers(users);
 
@@ -184,15 +500,14 @@ app.put('/api/users/profile', (req, res) => {
 
   DB.logAudit(authUser, "MODIFICATION_PROFIL", `Mise à jour du profil personnel ${users[idx].name}`, "USER");
 
-  const { password, ...safeUser } = users[idx];
-  res.json({ success: true, user: safeUser, message: "Profil mis à jour avec succès" });
+  res.json({ success: true, user: sanitizeUser(users[idx], true), message: "Profil mis à jour avec succès" });
 });
 
 // ==========================================
 // 2. COMPANY & SETTINGS
 // ==========================================
 app.get('/api/company', (req, res) => {
-  res.json({ success: true, company: DB.getCompany() });
+  res.json({ success: true, company: sanitizeCompany(DB.getCompany()) });
 });
 
 app.put('/api/company', (req, res) => {
@@ -202,11 +517,15 @@ app.put('/api/company', (req, res) => {
   }
 
   const current = DB.getCompany();
-  const updated = { ...current, ...req.body };
+  const { _session_secret: _ignore, ...incoming } = req.body || {};
+  const updated = { ...current, ...incoming };
+  if (current && current._session_secret) {
+    updated._session_secret = current._session_secret;
+  }
   DB.saveCompany(updated);
   DB.logAudit(authUser, "PARAMETRAGE_SOCIETE", "Mise à jour des coordonnées et paramètres fiscaux", "CONFIG");
 
-  res.json({ success: true, company: updated });
+  res.json({ success: true, company: sanitizeCompany(updated) });
 });
 
 // ==========================================
@@ -2460,6 +2779,7 @@ app.get('/api/accounting/partners', (req, res) => {
   }
   const company = DB.getCompany();
   const entries = DB.getAccountingEntries().filter(e => e.statut !== 'ANNULE');
+  const users = DB.getUsers();
   const partners = getCompanyPartners(company);
   const capital_social = Number(company.capital_social_fcfa) || 5000000;
   const eur_rate = Number(company.eur_rate) || 655.957;
@@ -2508,9 +2828,18 @@ app.get('/api/accounting/partners', (req, res) => {
 
     const total_contribue = total_apports_cca + total_depenses_directes;
     const solde_cca = total_contribue - total_remboursements;
+    const linkedUserObj = users.find(u => (p.user_id && u.id === p.user_id) || u.partner_id === p.id) || null;
 
     return {
       ...p,
+      user_id: linkedUserObj ? linkedUserObj.id : (p.user_id || null),
+      linked_user: linkedUserObj ? {
+        id: linkedUserObj.id,
+        username: linkedUserObj.username,
+        name: linkedUserObj.name,
+        role: linkedUserObj.role,
+        active: linkedUserObj.active !== false
+      } : null,
       capital_souscrit_fcfa: Math.round(capital_social * ((Number(p.share_percent) || 0) / 100)),
       total_apports_cca_fcfa: total_apports_cca,
       total_depenses_directes_fcfa: total_depenses_directes,
@@ -2554,7 +2883,9 @@ app.get('/api/accounting/partners', (req, res) => {
 });
 
 // Ajouter facilement un nouvel actionnaire / partenaire (EXCLUSIF ADMINISTRATEUR DE PLATEFORME)
-app.post('/api/accounting/partners', (req, res) => {
+// Un actionnaire peut exister SANS compte utilisateur, être lié à un compte existant (y compris Super Admin),
+// ou créer un nouveau compte partenaire avec mot de passe.
+app.post('/api/accounting/partners', async (req, res) => {
   const authUser = getAuthUser(req);
   if (!isPlatformAdmin(authUser)) {
     return res.status(403).json({
@@ -2573,11 +2904,54 @@ app.post('/api/accounting/partners', (req, res) => {
     initial_contribution_fcfa,
     initial_contribution_compte,
     initial_contribution_ref,
-    initial_contribution_notes
-  } = req.body;
+    initial_contribution_notes,
+    account_mode,
+    linked_user_id,
+    account_username,
+    account_password
+  } = req.body || {};
 
   if (!name || !name.trim()) {
-    return res.status(400).json({ success: false, message: "Le nom du partenaire est obligatoire." });
+    return res.status(400).json({ success: false, message: "Le nom de l'actionnaire est obligatoire." });
+  }
+
+  const mode = account_mode || (req.body && req.body.create_user_account === true ? 'create' : 'none');
+  const users = DB.getUsers();
+  let linkedUser = null;
+
+  if (mode === 'existing') {
+    const targetUser = users.find(u => u.id === linked_user_id);
+    if (!targetUser) {
+      return res.status(400).json({ success: false, message: "Compte utilisateur sélectionné introuvable." });
+    }
+    linkedUser = targetUser;
+  } else if (mode === 'create') {
+    const cleanPass = account_password ? String(account_password).trim() : '';
+    if (cleanPass.length < 6) {
+      return res.status(400).json({
+        success: false,
+        message: "Un mot de passe d'au moins 6 caractères est obligatoire pour créer un compte d'accès."
+      });
+    }
+    const cleanSlug = (account_username && account_username.trim())
+      ? account_username.trim().toLowerCase()
+      : (name.trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '.').replace(/^\.+|\.+$/g, '') || ('partenaire' + Date.now()));
+    if (users.some(u => u.username && u.username.toLowerCase() === cleanSlug)) {
+      return res.status(400).json({ success: false, message: `L'identifiant "${cleanSlug}" est déjà utilisé.` });
+    }
+    const hashedPassword = await hashPassword(cleanPass);
+    linkedUser = {
+      id: "usr_part_" + Date.now(),
+      name: name.trim(),
+      username: cleanSlug,
+      password: hashedPassword,
+      role: "partenaire",
+      roleLabel: (role && role.trim()) ? role.trim() : "Partenaire / Actionnaire",
+      partner_id: null,
+      phone: phone ? phone.trim() : "",
+      pin: String(Math.floor(5000 + Math.random() * 4000)),
+      active: true
+    };
   }
 
   const company = DB.getCompany();
@@ -2596,12 +2970,25 @@ app.post('/api/accounting/partners', (req, res) => {
     motif_ajustement: motif_ajustement ? motif_ajustement.trim() : "",
     capital_souscrit_fcfa: Math.round(capital_social * (shareNum / 100)),
     cca_account: `cca_${newId}`,
+    user_id: linkedUser ? linkedUser.id : null,
     date_ajout: new Date().toISOString()
   };
 
   partners.push(newPartner);
   company.partners = partners;
   DB.saveCompany(company);
+
+  if (mode === 'create' && linkedUser) {
+    linkedUser.partner_id = newPartner.id;
+    users.push(linkedUser);
+    DB.saveUsers(users);
+  } else if (mode === 'existing' && linkedUser) {
+    const uIdx = users.findIndex(u => u.id === linkedUser.id);
+    if (uIdx !== -1) {
+      users[uIdx].partner_id = newPartner.id;
+      DB.saveUsers(users);
+    }
+  }
 
   let initialEntry = null;
   const initAmount = Number(initial_contribution_fcfa) || 0;
@@ -2638,54 +3025,24 @@ app.post('/api/accounting/partners', (req, res) => {
     DB.saveAccountingEntries(entries);
   }
 
-  // Créer automatiquement le compte utilisateur de connexion (rôle partenaire) si demandé (par défaut oui)
-  let linkedUser = null;
-  if (req.body.create_user_account !== false) {
-    const users = DB.getUsers();
-    const cleanSlug = newPartner.name
-      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase().replace(/[^a-z0-9]+/g, '.').replace(/^\.+|\.+$/g, '') || ('partenaire' + partners.length);
-    let candidateUsername = cleanSlug;
-    let uSuffix = 2;
-    while (users.some(u => u.username && u.username.toLowerCase() === candidateUsername)) {
-      candidateUsername = `${cleanSlug}${uSuffix}`;
-      uSuffix++;
-    }
-    const pinCode = String(Math.floor(5000 + Math.random() * 4000));
-    linkedUser = {
-      id: "usr_part_" + Date.now(),
-      name: newPartner.name,
-      username: candidateUsername,
-      password: "Password2026!",
-      role: "partenaire",
-      roleLabel: newPartner.role || "Partenaire / Actionnaire",
-      partner_id: newPartner.id,
-      phone: newPartner.phone || "",
-      pin: pinCode,
-      active: true
-    };
-    users.push(linkedUser);
-    DB.saveUsers(users);
-  }
-
   DB.logAudit(
     authUser,
     "AJOUT_PARTENAIRE",
-    `Ajout du partenaire ${newPartner.name} (${newPartner.share_percent}% parts${initAmount > 0 ? ', contribution initiale : ' + initAmount.toLocaleString() + ' FCFA' : ''})`,
+    `Ajout de l'actionnaire ${newPartner.name} (${newPartner.share_percent}% parts${linkedUser ? ', compte lié : ' + linkedUser.username : ', sans compte d\'accès'}${initAmount > 0 ? ', contribution initiale : ' + initAmount.toLocaleString() + ' FCFA' : ''})`,
     "ADMIN"
   );
 
   res.json({
     success: true,
     partner: newPartner,
-    user: linkedUser ? { id: linkedUser.id, username: linkedUser.username, pin: linkedUser.pin, role: linkedUser.role } : null,
+    user: linkedUser ? sanitizeUser(linkedUser, false) : null,
     initial_entry: initialEntry,
-    message: `Partenaire "${newPartner.name}" ajouté avec succès${linkedUser ? ` (Compte: ${linkedUser.username} | PIN: ${linkedUser.pin})` : ''}${initAmount > 0 ? ` — Contribution : ${initAmount.toLocaleString()} FCFA` : ''}.`
+    message: `Actionnaire "${newPartner.name}" ajouté avec succès${linkedUser ? ` (Compte lié : ${linkedUser.username})` : ' (sans compte d\'accès)'}${initAmount > 0 ? ` — Contribution : ${initAmount.toLocaleString()} FCFA` : ''}.`
   });
 });
 
-// Modifier les informations d'un partenaire (EXCLUSIF ADMINISTRATEUR DE PLATEFORME)
-app.put('/api/accounting/partners/:id', (req, res) => {
+// Modifier les informations d'un partenaire & son lien compte utilisateur (EXCLUSIF ADMINISTRATEUR DE PLATEFORME)
+app.put('/api/accounting/partners/:id', async (req, res) => {
   const authUser = getAuthUser(req);
   if (!isPlatformAdmin(authUser)) {
     return res.status(403).json({
@@ -2697,10 +3054,21 @@ app.put('/api/accounting/partners/:id', (req, res) => {
   const partners = getCompanyPartners(company);
   const idx = partners.findIndex(p => p.id === req.params.id);
   if (idx === -1) {
-    return res.status(404).json({ success: false, message: "Partenaire introuvable." });
+    return res.status(404).json({ success: false, message: "Actionnaire introuvable." });
   }
 
-  const { name, role, phone, email, share_percent, motif_ajustement } = req.body;
+  const {
+    name,
+    role,
+    phone,
+    email,
+    share_percent,
+    motif_ajustement,
+    account_mode,
+    linked_user_id,
+    account_username,
+    account_password
+  } = req.body || {};
   const capital_social = Number(company.capital_social_fcfa) || 5000000;
   if (name && name.trim()) partners[idx].name = name.trim();
   if (role !== undefined) partners[idx].role = role.trim() || "Partenaire / Actionnaire";
@@ -2712,10 +3080,61 @@ app.put('/api/accounting/partners/:id', (req, res) => {
     partners[idx].capital_souscrit_fcfa = Math.round(capital_social * (partners[idx].share_percent / 100));
   }
 
+  // Mise à jour optionnelle du lien compte utilisateur <-> actionnaire
+  if (account_mode) {
+    const users = DB.getUsers();
+    const partnerId = partners[idx].id;
+
+    // Retirer l'ancien lien sur les utilisateurs précédemment liés à cet actionnaire
+    users.forEach(u => {
+      if (u.partner_id === partnerId) u.partner_id = null;
+    });
+
+    if (account_mode === 'none') {
+      partners[idx].user_id = null;
+      DB.saveUsers(users);
+    } else if (account_mode === 'existing') {
+      const targetUser = users.find(u => u.id === linked_user_id);
+      if (!targetUser) {
+        return res.status(400).json({ success: false, message: "Compte utilisateur sélectionné introuvable." });
+      }
+      targetUser.partner_id = partnerId;
+      partners[idx].user_id = targetUser.id;
+      DB.saveUsers(users);
+    } else if (account_mode === 'create') {
+      const cleanPass = account_password ? String(account_password).trim() : '';
+      if (cleanPass.length < 6) {
+        return res.status(400).json({ success: false, message: "Un mot de passe d'au moins 6 caractères est obligatoire." });
+      }
+      const cleanSlug = (account_username && account_username.trim())
+        ? account_username.trim().toLowerCase()
+        : (partners[idx].name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '.').replace(/^\.+|\.+$/g, '') || ('partenaire' + Date.now()));
+      if (users.some(u => u.username && u.username.toLowerCase() === cleanSlug)) {
+        return res.status(400).json({ success: false, message: `L'identifiant "${cleanSlug}" est déjà utilisé.` });
+      }
+      const hashedPassword = await hashPassword(cleanPass);
+      const createdUser = {
+        id: "usr_part_" + Date.now(),
+        name: partners[idx].name,
+        username: cleanSlug,
+        password: hashedPassword,
+        role: "partenaire",
+        roleLabel: partners[idx].role || "Partenaire / Actionnaire",
+        partner_id: partnerId,
+        phone: partners[idx].phone || "",
+        pin: String(Math.floor(5000 + Math.random() * 4000)),
+        active: true
+      };
+      users.push(createdUser);
+      partners[idx].user_id = createdUser.id;
+      DB.saveUsers(users);
+    }
+  }
+
   company.partners = partners;
   DB.saveCompany(company);
-  DB.logAudit(authUser, "MODIFICATION_PARTENAIRE", `Mise à jour du partenaire ${partners[idx].name} (${partners[idx].share_percent}% parts)`, "ADMIN");
-  res.json({ success: true, partner: partners[idx], message: `Partenaire "${partners[idx].name}" mis à jour.` });
+  DB.logAudit(authUser, "MODIFICATION_PARTENAIRE", `Mise à jour de l'actionnaire ${partners[idx].name} (${partners[idx].share_percent}% parts)`, "ADMIN");
+  res.json({ success: true, partner: partners[idx], message: `Actionnaire "${partners[idx].name}" mis à jour.` });
 });
 
 // Supprimer un partenaire (uniquement si aucune écriture comptable liée — EXCLUSIF ADMINISTRATEUR DE PLATEFORME)
