@@ -1,0 +1,214 @@
+// GRUND MATERIALS — Entrypoint Cloudflare Workers + Cloudflare D1 + Static Assets
+import registerApiRoutes from './api-routes.js';
+import { createD1Store } from './d1-store.js';
+
+const CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-user-id'
+};
+
+function compilePattern(pattern) {
+  const keys = [];
+  const regexStr = pattern
+    .replace(/\/+$/, '')
+    .replace(/:([a-zA-Z0-9_]+)/g, (_, key) => {
+      keys.push(key);
+      return '([^/]+)';
+    });
+  return { regex: new RegExp(`^${regexStr || '/'}/?$`), keys };
+}
+
+function createMiniExpressApp() {
+  const routes = [];
+
+  function addRoute(method, pathPattern, handler) {
+    const { regex, keys } = compilePattern(pathPattern);
+    routes.push({ method, regex, keys, handler });
+  }
+
+  return {
+    get: (p, h) => addRoute('GET', p, h),
+    post: (p, h) => addRoute('POST', p, h),
+    put: (p, h) => addRoute('PUT', p, h),
+    patch: (p, h) => addRoute('PATCH', p, h),
+    delete: (p, h) => addRoute('DELETE', p, h),
+    match(method, pathname) {
+      for (const r of routes) {
+        if (r.method !== method) continue;
+        const m = pathname.match(r.regex);
+        if (m) {
+          const params = {};
+          r.keys.forEach((k, idx) => {
+            params[k] = decodeURIComponent(m[idx + 1] || '');
+          });
+          return { handler: r.handler, params };
+        }
+      }
+      return null;
+    }
+  };
+}
+
+async function parseRequestBody(request) {
+  const method = request.method.toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
+    return {};
+  }
+  const contentType = (request.headers.get('content-type') || '').toLowerCase();
+  try {
+    if (contentType.includes('application/json')) {
+      const text = await request.text();
+      return text ? JSON.parse(text) : {};
+    }
+    if (contentType.includes('application/x-www-form-urlencoded')) {
+      const text = await request.text();
+      const params = new URLSearchParams(text);
+      const obj = {};
+      for (const [k, v] of params.entries()) obj[k] = v;
+      return obj;
+    }
+    const text = await request.text();
+    if (!text) return {};
+    try {
+      return JSON.parse(text);
+    } catch (_e) {
+      return { raw: text };
+    }
+  } catch (_err) {
+    return {};
+  }
+}
+
+export default {
+  async fetch(request, env, _ctx) {
+    const url = new URL(request.url);
+    const method = request.method.toUpperCase();
+
+    // 1. Préflight CORS
+    if (method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: CORS_HEADERS });
+    }
+
+    // 2. Routes API -> Cloudflare D1
+    if (url.pathname.startsWith('/api/')) {
+      const startMs = Date.now();
+      try {
+        const { DB, flush } = await createD1Store(env.DB);
+        const miniApp = createMiniExpressApp();
+        registerApiRoutes(miniApp, DB);
+
+        const matched = miniApp.match(method, url.pathname);
+        if (!matched) {
+          return new Response(
+            JSON.stringify({ success: false, message: `Route API introuvable : ${method} ${url.pathname}` }),
+            {
+              status: 404,
+              headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS }
+            }
+          );
+        }
+
+        const headersObj = {};
+        for (const [k, v] of request.headers.entries()) {
+          headersObj[k.toLowerCase()] = v;
+        }
+
+        const queryObj = {};
+        for (const [k, v] of url.searchParams.entries()) {
+          queryObj[k] = v;
+        }
+
+        const bodyObj = await parseRequestBody(request);
+
+        const req = {
+          method,
+          path: url.pathname,
+          url: url.pathname + url.search,
+          headers: headersObj,
+          query: queryObj,
+          params: matched.params,
+          body: bodyObj
+        };
+
+        let statusCode = 200;
+        const responseHeaders = { ...CORS_HEADERS };
+        let responseBody = null;
+        let sent = false;
+
+        const res = {
+          status(code) {
+            statusCode = code;
+            return res;
+          },
+          setHeader(key, value) {
+            responseHeaders[key] = value;
+            return res;
+          },
+          json(payload) {
+            if (!responseHeaders['Content-Type']) {
+              responseHeaders['Content-Type'] = 'application/json; charset=utf-8';
+            }
+            responseBody = JSON.stringify(payload);
+            sent = true;
+            return res;
+          },
+          send(payload) {
+            if (typeof payload === 'object' && payload !== null) {
+              return res.json(payload);
+            }
+            if (!responseHeaders['Content-Type']) {
+              responseHeaders['Content-Type'] = 'text/plain; charset=utf-8';
+            }
+            responseBody = payload === undefined || payload === null ? '' : String(payload);
+            sent = true;
+            return res;
+          }
+        };
+
+        await matched.handler(req, res);
+
+        // Persister de manière atomique dans Cloudflare D1 avant de répondre
+        await flush();
+
+        console.log(JSON.stringify({
+          event: 'api_request',
+          method,
+          path: url.pathname,
+          status: statusCode,
+          duration_ms: Date.now() - startMs
+        }));
+
+        if (!sent) {
+          return new Response(null, { status: statusCode, headers: responseHeaders });
+        }
+        return new Response(responseBody, { status: statusCode, headers: responseHeaders });
+      } catch (err) {
+        console.error(JSON.stringify({
+          event: 'api_error',
+          method,
+          path: url.pathname,
+          error: err instanceof Error ? err.message : String(err)
+        }));
+        return new Response(
+          JSON.stringify({
+            success: false,
+            message: 'Erreur interne serveur (Cloudflare Worker / D1).',
+            error: err instanceof Error ? err.message : String(err)
+          }),
+          {
+            status: 500,
+            headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS }
+          }
+        );
+      }
+    }
+
+    // 3. Fichiers statiques (public/index.html, css, js) servis directement par Workers Assets
+    if (env.ASSETS) {
+      return env.ASSETS.fetch(request);
+    }
+
+    return new Response('GRUND MATERIALS Worker actif — assets non configurés.', { status: 404 });
+  }
+};
