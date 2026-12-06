@@ -2910,6 +2910,35 @@ body {
   word-break: break-word;
 }
 
+/* Matrice configurable des droits d'accès par rôle */
+.permissions-matrix-table tr.perm-group-row td {
+  background: linear-gradient(90deg, #eff6ff 0%, #f5f3ff 100%);
+  color: #1e3a8a;
+  font-weight: 800;
+  font-size: 12.5px;
+  letter-spacing: 0.3px;
+  padding: 10px 14px;
+  border-top: 2px solid #dbeafe;
+}
+
+.perm-checkbox-cell {
+  text-align: center;
+  vertical-align: middle;
+}
+
+.perm-checkbox-cell input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: #2563eb;
+  cursor: pointer;
+}
+
+.perm-checkbox-cell input[type="checkbox"]:disabled {
+  accent-color: #16a34a;
+  cursor: not-allowed;
+  opacity: 0.85;
+}
+
 .modal-title {
   color: #1e3a8a;
   font-weight: 700;

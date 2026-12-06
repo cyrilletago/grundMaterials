@@ -2,7 +2,8 @@
 // Génère .wrangler/local-seed.sql (dossier .wrangler/ ignoré par Git -> JAMAIS sur GitHub).
 //
 // Usage :
-//   npm run d1:export-local
+//   npm run d1:export-local                    (toutes les collections locales)
+//   node scripts/export-local-to-d1.js --catalog-only   (UNIQUEMENT les catégories et articles locaux)
 //   npx wrangler d1 execute grund-materials-db --local  --file=./.wrangler/local-seed.sql
 //   npx wrangler d1 execute grund-materials-db --remote --file=./.wrangler/local-seed.sql
 
@@ -12,9 +13,10 @@ const path = require('path');
 const ROOT = path.resolve(__dirname, '..');
 const DATA_DIR = path.join(ROOT, 'data');
 const OUT_DIR = path.join(ROOT, '.wrangler');
-const OUT_FILE = path.join(OUT_DIR, 'local-seed.sql');
+const CATALOG_ONLY = process.argv.includes('--catalog-only');
+const OUT_FILE = path.join(OUT_DIR, CATALOG_ONLY ? 'catalog-seed.sql' : 'local-seed.sql');
 
-const COLLECTIONS = [
+const ALL_COLLECTIONS = [
   'company',
   'users',
   'categories',
@@ -36,6 +38,7 @@ const COLLECTIONS = [
   'supplier_orders',
   'client_credits'
 ];
+const COLLECTIONS = CATALOG_ONLY ? ['categories', 'products'] : ALL_COLLECTIONS;
 
 if (!fs.existsSync(DATA_DIR)) {
   console.error('❌ Dossier local data/ introuvable.');
@@ -67,6 +70,8 @@ for (const name of COLLECTIONS) {
 }
 
 fs.writeFileSync(OUT_FILE, lines.join('\n') + '\n', 'utf8');
-console.log(`✅ ${count} collection(s) exportée(s) vers ${path.relative(ROOT, OUT_FILE)} (ignoré par Git).`);
+const relOut = path.relative(ROOT, OUT_FILE).replace(/\\/g, '/');
+console.log(`✅ ${count} collection(s) exportée(s) vers ${relOut} (ignoré par Git).`);
 console.log(`👉 Pour importer dans votre D1 en ligne :`);
-console.log(`   npx wrangler d1 execute grund-materials-db --remote --file=./.wrangler/local-seed.sql`);
+console.log(`   npx wrangler d1 execute grund-materials-db --remote --file=./${relOut}`);
+console.log(`   npx wrangler d1 execute grund-materials-db-test --remote --file=./${relOut}`);

@@ -220,11 +220,6 @@
         <div class="top-bar-title" id="topBarTitle">Ventes & Comptoir</div>
       </div>
       <div class="top-bar-actions">
-        <!-- Taux de change EUR -->
-        <div class="rate-badge">
-          <i class="fa-solid fa-coins"></i>
-          <span>1 EUR = <strong id="headerEurRate">655.957</strong> FCFA</span>
-        </div>
         <button class="btn btn-sm btn-secondary" onclick="exportData('sales')" title="Exporter les ventes en Excel">
           <i class="fa-solid fa-file-excel text-success"></i> <span class="d-none-mobile">Export Excel</span>
         </button>
@@ -1034,13 +1029,13 @@
           <button class="btn btn-primary btn-sm" onclick="openBarcodePrintModal()" title="Imprimer les étiquettes autocollantes et le catalogue codes-barres comptoir (spécial tôles)">
             <i class="fa-solid fa-barcode"></i> Codes-Barres & Étiquettes
           </button>
-          <button class="btn btn-secondary btn-sm" onclick="openNewProductModal()">
+          <button class="btn btn-secondary btn-sm" data-perm="products.create_edit" onclick="openNewProductModal()">
             <i class="fa-solid fa-plus-circle"></i> + Nouvel Article
           </button>
-          <button class="btn btn-warning btn-sm" onclick="openLossModal()">
+          <button class="btn btn-warning btn-sm" data-perm="stock.loss" onclick="openLossModal()">
             <i class="fa-solid fa-triangle-exclamation"></i> Casse / Avarie
           </button>
-          <button class="btn btn-success btn-sm" onclick="openStockEntryModal()">
+          <button class="btn btn-success btn-sm" data-perm="stock.entry" onclick="openStockEntryModal()">
             <i class="fa-solid fa-dolly"></i> + Entrée / Réception Stock
           </button>
         </div>
@@ -1150,7 +1145,6 @@
                 <th class="sortable" onclick="sortSalesTable('vendeur_name')">Vendeur / Caissier</th>
                 <th class="sortable" onclick="sortSalesTable('mode')">Mode Règlement</th>
                 <th class="sortable" onclick="sortSalesTable('total_ttc')" style="text-align:right;">Total Net TTC</th>
-                <th class="sortable" onclick="sortSalesTable('total_eur')" style="text-align:right;">Total EUR</th>
                 <th>N° Bon Sortie</th>
                 <th style="text-align:center;">Actions</th>
               </tr>
@@ -1843,12 +1837,12 @@
         <div class="kpi-card green">
           <div class="kpi-title">Chiffre d'Affaires du Jour</div>
           <div class="kpi-value" id="kpiCaJour">0 FCFA</div>
-          <div class="kpi-sub"><i class="fa-solid fa-euro-sign"></i> <span id="kpiCaJourEur">0,00 €</span></div>
+          <div class="kpi-sub">Ventes encaissées aujourd'hui</div>
         </div>
         <div class="kpi-card blue">
           <div class="kpi-title">Chiffre d'Affaires du Mois</div>
           <div class="kpi-value" id="kpiCaMois">0 FCFA</div>
-          <div class="kpi-sub"><i class="fa-solid fa-euro-sign"></i> <span id="kpiCaMoisEur">0,00 €</span></div>
+          <div class="kpi-sub">Cumul mensuel (FCFA)</div>
         </div>
         <div class="kpi-card amber">
           <div class="kpi-title">Acomptes / Avances en Cours</div>
@@ -1858,7 +1852,7 @@
         <div class="kpi-card purple">
           <div class="kpi-title">Valeur Stock Immobilisé</div>
           <div class="kpi-value" id="kpiValeurStock">0 FCFA</div>
-          <div class="kpi-sub"><i class="fa-solid fa-euro-sign"></i> <span id="kpiValeurStockEur">0,00 €</span></div>
+          <div class="kpi-sub">Valorisation au prix d'achat</div>
         </div>
       </div>
 
@@ -1874,7 +1868,6 @@
               <th>Canal de Règlement</th>
               <th>Montant Réalisé (FCFA)</th>
               <th>Part %</th>
-              <th>Équivalent EUR</th>
             </tr>
           </thead>
           <tbody id="tbodyDashboardPayments"></tbody>
@@ -1939,7 +1932,6 @@
                 <th class="sortable" onclick="sortQuotesTable('client')">Client</th>
                 <th>Articles / Détail</th>
                 <th class="sortable" onclick="sortQuotesTable('total_ttc')" style="text-align:right;">Total Net TTC</th>
-                <th class="sortable" onclick="sortQuotesTable('total_eur')" style="text-align:right;">Contre-valeur EUR</th>
                 <th class="sortable" onclick="sortQuotesTable('vendeur_name')">Émis Par</th>
                 <th class="sortable" onclick="sortQuotesTable('statut')">Statut</th>
                 <th style="text-align:center;">Actions</th>
@@ -1987,17 +1979,17 @@
         <div class="kpi-card blue">
           <div class="kpi-title">Capital Social Statutaire</div>
           <div class="kpi-value" id="partnerTotalCapitalDisplay">5 000 000 FCFA</div>
-          <div class="kpi-sub"><i class="fa-solid fa-euro-sign"></i> <span id="partnerTotalCapitalEurDisplay">7 622,45 €</span> • <span id="partnerCountBadge">0 partenaire(s)</span></div>
+          <div class="kpi-sub"><span id="partnerCountBadge">0 partenaire(s)</span></div>
         </div>
         <div class="kpi-card green">
           <div class="kpi-title">Total Contribué (Tous Actionnaires)</div>
           <div class="kpi-value" id="partnerTotalContribDisplay">0 FCFA</div>
-          <div class="kpi-sub"><i class="fa-solid fa-euro-sign"></i> <span id="partnerTotalContribEurDisplay">0,00 €</span> (Apports + Dépenses directes)</div>
+          <div class="kpi-sub">Apports + Dépenses directes</div>
         </div>
         <div class="kpi-card purple">
           <div class="kpi-title">Solde Net CCA Dû aux Actionnaires</div>
           <div class="kpi-value" id="partnerTotalCcaDisplay">0 FCFA</div>
-          <div class="kpi-sub"><i class="fa-solid fa-euro-sign"></i> <span id="partnerTotalCcaEurDisplay">0,00 €</span> (Remboursable en priorité)</div>
+          <div class="kpi-sub">Remboursable en priorité</div>
         </div>
         <div class="kpi-card amber">
           <div class="kpi-title">Total Remboursé aux Actionnaires</div>
@@ -2037,7 +2029,6 @@
                 <th>Libellé</th>
                 <th>Compte / Moyen</th>
                 <th style="text-align:right;">Montant (FCFA)</th>
-                <th style="text-align:right;">Équiv. €</th>
                 <th style="text-align:center;">Action</th>
               </tr>
             </thead>
@@ -2075,7 +2066,6 @@
                 <th>Libellé</th>
                 <th>Compte</th>
                 <th style="text-align:right;">Montant (FCFA)</th>
-                <th style="text-align:right;">Équiv. €</th>
                 <th style="text-align:center;">Action</th>
               </tr>
             </thead>
@@ -2120,12 +2110,12 @@
         <div class="kpi-card red">
           <div class="kpi-title">Total Dépenses d'Exploitation</div>
           <div class="kpi-value" id="kpiExpTotal">0 FCFA</div>
-          <div class="kpi-sub"><i class="fa-solid fa-euro-sign"></i> <span id="kpiExpTotalEur">0,00 €</span></div>
+          <div class="kpi-sub">Cumul toutes charges</div>
         </div>
         <div class="kpi-card amber">
           <div class="kpi-title">Dépenses du Mois en Cours</div>
           <div class="kpi-value" id="kpiExpMonth">0 FCFA</div>
-          <div class="kpi-sub"><i class="fa-solid fa-euro-sign"></i> <span id="kpiExpMonthEur">0,00 €</span></div>
+          <div class="kpi-sub">Période mensuelle active</div>
         </div>
         <div class="kpi-card blue">
           <div class="kpi-title">Nombre de Dépenses</div>
@@ -2183,7 +2173,6 @@
                 <th>Bénéficiaire / Tiers</th>
                 <th>Compte Débité</th>
                 <th style="text-align:right;">Montant (FCFA)</th>
-                <th style="text-align:right;">Équiv. €</th>
                 <th>Réf. Pièce</th>
                 <th style="text-align:center;">Action</th>
               </tr>
@@ -2226,17 +2215,17 @@
         <div class="kpi-card green">
           <div class="kpi-title">Entrées Exploitation (Hors Actionnariat)</div>
           <div class="kpi-value" id="kpiAccTotalEntrees">0 FCFA</div>
-          <div class="kpi-sub"><i class="fa-solid fa-euro-sign"></i> <span id="kpiAccTotalEntreesEur">0,00 €</span></div>
+          <div class="kpi-sub">Recettes & encaissements</div>
         </div>
         <div class="kpi-card red">
           <div class="kpi-title">Sorties & Charges Exploitation</div>
           <div class="kpi-value" id="kpiAccTotalSorties">0 FCFA</div>
-          <div class="kpi-sub"><i class="fa-solid fa-euro-sign"></i> <span id="kpiAccTotalSortiesEur">0,00 €</span></div>
+          <div class="kpi-sub">Décaissements d'exploitation</div>
         </div>
         <div class="kpi-card blue">
           <div class="kpi-title">Trésorerie Liquide Disponible</div>
           <div class="kpi-value" id="kpiAccSoldeNet">0 FCFA</div>
-          <div class="kpi-sub"><i class="fa-solid fa-euro-sign"></i> <span id="kpiAccSoldeNetEur">0,00 €</span> (Caisse + Banques + MoMo)</div>
+          <div class="kpi-sub">Caisse + Banques + MoMo</div>
         </div>
         <div class="kpi-card purple">
           <div class="kpi-title">Soldes par Compte</div>
@@ -2399,9 +2388,9 @@
           </div>
           <div class="settings-hub-body">
             <h3>Identité Société & Fiscalité</h3>
-            <p>Nom de l'entreprise (<strong id="hubCompanyNamePreview">GRUND MATERIALS</strong>), slogan, NUI, RCCM, taux EUR et coordonnées Mobile Money.</p>
+            <p>Nom de l'entreprise (<strong id="hubCompanyNamePreview">GRUND MATERIALS</strong>), slogan, NUI, RCCM et coordonnées Mobile Money.</p>
             <div class="settings-hub-footer">
-              <span class="status-pill blue" id="hubCompanyRateBadge">1 EUR = 655.957 FCFA</span>
+              <span class="status-pill blue" id="hubCompanyRateBadge">Devise : FCFA (XAF)</span>
               <span class="settings-hub-link">Ouvrir la page <i class="fa-solid fa-arrow-right"></i></span>
             </div>
           </div>
@@ -2437,7 +2426,22 @@
           </div>
         </a>
 
-        <!-- Carte 4 -> Raccourci Page Actionnariat (Partenaires & Super Admin) -->
+        <!-- Carte 4 -> Page dédiée Droits d'Accès par Rôle (Super Admin uniquement) -->
+        <a href="#parametres-droits" id="hubCardPermissionsLink" class="settings-hub-card purple" onclick="event.preventDefault(); navigateTo('parametres-droits');">
+          <div class="settings-hub-icon purple">
+            <i class="fa-solid fa-user-lock"></i>
+          </div>
+          <div class="settings-hub-body">
+            <h3>Droits d'Accès par Rôle</h3>
+            <p>Cocher précisément ce que chaque rôle peut voir, créer, modifier ou supprimer (articles, stock, caisse, devis, clients, comptabilité...).</p>
+            <div class="settings-hub-footer">
+              <span class="status-pill purple" id="hubPermissionsBadge">22 permissions</span>
+              <span class="settings-hub-link">Configurer <i class="fa-solid fa-arrow-right"></i></span>
+            </div>
+          </div>
+        </a>
+
+        <!-- Carte 5 -> Raccourci Page Actionnariat (Partenaires & Super Admin) -->
         <a href="#actionnariat" id="hubCardActionnariatLink" class="settings-hub-card amber" onclick="event.preventDefault(); navigateTo('actionnariat');">
           <div class="settings-hub-icon amber">
             <i class="fa-solid fa-handshake"></i>
@@ -2497,7 +2501,7 @@
           </div>
           <div class="form-row" style="margin-top:12px;">
             <div><label class="form-label">Centre des Impôts :</label><input type="text" id="setCompanyCentreImpots" class="form-control"></div>
-            <div><label class="form-label">Taux 1 EUR en FCFA :</label><input type="number" id="setCompanyEurRate" class="form-control" step="0.001" value="655.957"></div>
+            <div><label class="form-label">Devise officielle :</label><input type="text" class="form-control" value="FCFA (Franc CFA — XAF)" readonly style="background:#f1f5f9; font-weight:700; color:#1e3a8a;"></div>
           </div>
           <div class="form-row" style="margin-top:12px;">
             <div><label class="form-label">Téléphones Boutique :</label><input type="text" id="setCompanyPhone" class="form-control"></div>
@@ -2678,6 +2682,63 @@
               <!-- Rempli dynamiquement -->
             </tbody>
           </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         PAGE DÉDIÉE 4 : MATRICE DES DROITS D'ACCÈS PAR RÔLE (#parametres-droits)
+         ==================================================================== -->
+    <section id="tab-settings-permissions" class="tab-pane">
+      <div class="settings-back-bar" style="flex-wrap:wrap; gap:10px;">
+        <a href="#parametres" class="btn btn-sm btn-outline-primary" onclick="event.preventDefault(); navigateTo('parametres');">
+          <i class="fa-solid fa-arrow-left"></i> Retour aux Paramètres
+        </a>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+          <button type="button" class="btn btn-sm btn-warning" onclick="resetRolePermissionsToDefault()">
+            <i class="fa-solid fa-rotate-left"></i> Réinitialiser par défaut
+          </button>
+          <button type="button" class="btn btn-primary" onclick="saveRolePermissionsMatrix()">
+            <i class="fa-solid fa-floppy-disk"></i> Enregistrer les Droits d'Accès
+          </button>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:16px; background:linear-gradient(90deg, #eff6ff 0%, #f5f3ff 100%); border-color:#bfdbfe;">
+        <div style="display:flex; align-items:flex-start; gap:12px;">
+          <i class="fa-solid fa-user-lock text-primary" style="font-size:20px; margin-top:2px;"></i>
+          <div style="font-size:13px; color:#1e3a8a; line-height:1.5;">
+            <strong>Matrice des Droits d'Accès par Rôle (Super Admin) :</strong><br>
+            Cochez ou décochez les actions autorisées pour chaque rôle. Les cases sont préremplies sur la base des droits actuellement en place.
+            Les utilisateurs qui cumulent plusieurs rôles (ex. <em>Actionnaire + Directeur</em>) bénéficient automatiquement de l'union de leurs permissions.
+            Le rôle <strong>Administrateur Plateforme (Super Admin)</strong> conserve toujours tous les droits.
+          </div>
+        </div>
+      </div>
+
+      <div class="table-card">
+        <div class="table-responsive">
+          <table class="data-table permissions-matrix-table">
+            <thead>
+              <tr>
+                <th style="min-width:280px;">Module & Permission</th>
+                <th style="text-align:center; min-width:110px;">🛡️ Super Admin<br><small style="font-weight:500; opacity:0.8;">(Verrouillé)</small></th>
+                <th style="text-align:center; min-width:120px;">🤝 Partenaire<br><span class="status-pill purple" id="permCountPartenaire" style="font-size:10px; margin-top:3px;">0/22</span></th>
+                <th style="text-align:center; min-width:120px;">💼 Directeur<br><span class="status-pill blue" id="permCountDirecteur" style="font-size:10px; margin-top:3px;">0/22</span></th>
+                <th style="text-align:center; min-width:120px;">🛒 Employé(e)<br><span class="status-pill green" id="permCountEmploye" style="font-size:10px; margin-top:3px;">0/22</span></th>
+                <th style="text-align:center; min-width:120px;">📣 Commercial<br><span class="status-pill amber" id="permCountCommercial" style="font-size:10px; margin-top:3px;">0/22</span></th>
+              </tr>
+            </thead>
+            <tbody id="tbodyPermissionsMatrix">
+              <!-- Rempli dynamiquement -->
+            </tbody>
+          </table>
+        </div>
+        <div style="padding:14px 18px; background:#f9fafb; border-top:1px solid #e5e7eb; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          <small style="color:#64748b;"><i class="fa-solid fa-circle-info text-primary"></i> Astuce : après avoir enregistré, testez instantanément le rendu avec <strong>Aperçu par rôle</strong> dans votre menu profil !</small>
+          <button type="button" class="btn btn-primary" onclick="saveRolePermissionsMatrix()">
+            <i class="fa-solid fa-floppy-disk"></i> Enregistrer les Droits d'Accès
+          </button>
         </div>
       </div>
     </section>
@@ -3477,9 +3538,6 @@
               <span>Total Net TTC :</span>
               <strong style="color:#38bdf8; font-size:18px;" id="quoteTotalTtc">0 FCFA</strong>
             </div>
-            <div style="text-align:right; font-size:12px; color:#94a3b8; margin-top:4px;">
-              Contre-valeur : <span id="quoteTotalEur" style="color:#fde047;">0,00 €</span>
-            </div>
           </div>
         </div>
 
@@ -3526,8 +3584,7 @@
         <div class="form-row">
           <div>
             <label class="form-label">Montant (FCFA) <span class="text-danger">*</span> :</label>
-            <input type="number" id="accMontantInput" class="form-control" placeholder="Ex: 50000" min="1" required oninput="updateAccEurConversion()">
-            <small style="color:#64748b; font-size:11px;">Contre-valeur : <strong id="accEurPreview">0,00 €</strong></small>
+            <input type="number" id="accMontantInput" class="form-control" placeholder="Ex: 50000" min="1" required>
           </div>
           <div>
             <label class="form-label">Compte / Moyen utilisé :</label>
@@ -3647,8 +3704,7 @@
           </div>
           <div>
             <label class="form-label">Montant (FCFA) <span class="text-danger">*</span> :</label>
-            <input type="number" id="peMontantInput" class="form-control" placeholder="Ex: 1000000" min="1" oninput="updatePartnerExpenseEurConversion()" style="font-weight:800;">
-            <small style="color:#64748b; font-size:11px;">Contre-valeur : <strong id="peEurPreview">0,00 €</strong></small>
+            <input type="number" id="peMontantInput" class="form-control" placeholder="Ex: 1000000" min="1" style="font-weight:800;">
           </div>
         </div>
 
@@ -3776,8 +3832,7 @@
           <div class="form-row">
             <div>
               <label class="form-label" style="font-size:11px;">Montant déjà contribué (FCFA) :</label>
-              <input type="number" id="addPartnerInitAmountInput" class="form-control" placeholder="Ex: 1500000" min="0" oninput="updateAddPartnerInitEur()">
-              <small style="color:#166534; font-size:11px;">Équiv. : <strong id="addPartnerInitEurPreview">0,00 €</strong></small>
+              <input type="number" id="addPartnerInitAmountInput" class="form-control" placeholder="Ex: 1500000" min="0">
             </div>
             <div>
               <label class="form-label" style="font-size:11px;">Où sont versés ces fonds ?</label>
@@ -3966,11 +4021,10 @@
             <span id="confirmDateBadge" style="font-size:12px; color:#64748b;"><i class="fa-solid fa-clock"></i> À l'instant</span>
           </div>
 
-          <!-- Montant principal en FCFA et EUR -->
+          <!-- Montant principal en FCFA -->
           <div style="text-align:center; padding:12px; background:white; border-radius:8px; border:1px solid #e2e8f0; margin-bottom:12px;">
             <div style="font-size:11px; color:#64748b; font-weight:700; text-transform:uppercase; letter-spacing:0.5px;">Montant à Enregistrer</div>
             <div id="confirmAmountFcfa" style="font-size:28px; font-weight:800; color:#1e3a8a; line-height:1.2;">0 FCFA</div>
-            <div id="confirmAmountEur" style="font-size:13px; color:#64748b; margin-top:2px;">≈ 0,00 €</div>
           </div>
 
           <!-- Grille des détails clés -->

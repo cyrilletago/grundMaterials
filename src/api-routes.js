@@ -12,6 +12,7 @@ const {
   buildClearSessionCookieHeader,
   generateRandomSecretHex
 } = require('./auth-crypto');
+const { DEFAULT_ROLE_PERMISSIONS } = require('./defaults');
 
 module.exports = function registerApiRoutes(app, DB, options = {}) {
 const APP_ENV = options.environment || 'production';
@@ -33,7 +34,38 @@ function getSessionSecret() {
 function sanitizeCompany(company) {
   if (!company) return {};
   const { _session_secret, ...safe } = company;
-  return safe;
+  return {
+    ...safe,
+    role_permissions: getEffectiveRolePermissionsMatrix(safe)
+  };
+}
+
+function getEffectiveRolePermissionsMatrix(companyOverride = null) {
+  const comp = companyOverride || DB.getCompany() || {};
+  const saved = (comp && comp.role_permissions && typeof comp.role_permissions === 'object') ? comp.role_permissions : {};
+  const merged = {};
+  Object.keys(DEFAULT_ROLE_PERMISSIONS).forEach(role => {
+    merged[role] = { ...DEFAULT_ROLE_PERMISSIONS[role] };
+    if (saved[role] && typeof saved[role] === 'object') {
+      Object.keys(DEFAULT_ROLE_PERMISSIONS[role]).forEach(permKey => {
+        if (typeof saved[role][permKey] === 'boolean') {
+          merged[role][permKey] = saved[role][permKey];
+        }
+      });
+    }
+  });
+  return merged;
+}
+
+function userHasPermission(user, permKey) {
+  if (!user) return false;
+  if (isPlatformAdmin(user)) return true;
+  const matrix = getEffectiveRolePermissionsMatrix();
+  const roles = getUserRoles(user);
+  return roles.some(r => {
+    const mapped = (r === 'admin') ? 'partenaire' : r;
+    return Boolean(matrix[mapped] && matrix[mapped][permKey] === true);
+  });
 }
 
 const VALID_ROLES = ['super_admin', 'partenaire', 'directeur', 'employe', 'commercial'];
@@ -802,10 +834,56 @@ app.get('/api/company', (req, res) => {
   res.json({ success: true, company: sanitizeCompany(DB.getCompany()) });
 });
 
+app.get('/api/permissions', (req, res) => {
+  res.json({
+    success: true,
+    permissions: getEffectiveRolePermissionsMatrix(),
+    defaults: DEFAULT_ROLE_PERMISSIONS
+  });
+});
+
+app.put('/api/permissions', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!isPlatformAdmin(authUser)) {
+    return res.status(403).json({
+      success: false,
+      message: "Seul l'Administrateur de Plateforme (Super Admin) peut modifier la matrice des droits d'accès."
+    });
+  }
+
+  const incoming = (req.body && req.body.permissions && typeof req.body.permissions === 'object') ? req.body.permissions : null;
+  if (!incoming) {
+    return res.status(400).json({ success: false, message: "Matrice de permissions invalide." });
+  }
+
+  const nextMatrix = {};
+  Object.keys(DEFAULT_ROLE_PERMISSIONS).forEach(role => {
+    nextMatrix[role] = { ...DEFAULT_ROLE_PERMISSIONS[role] };
+    if (incoming[role] && typeof incoming[role] === 'object') {
+      Object.keys(DEFAULT_ROLE_PERMISSIONS[role]).forEach(permKey => {
+        if (typeof incoming[role][permKey] === 'boolean') {
+          nextMatrix[role][permKey] = incoming[role][permKey];
+        }
+      });
+    }
+  });
+
+  const current = DB.getCompany() || {};
+  const updated = { ...current, role_permissions: nextMatrix };
+  DB.saveCompany(updated);
+  DB.logAudit(authUser, "MODIFICATION_DROITS_ACCES", "Mise à jour de la matrice configurable des droits d'accès par rôle", "ADMIN");
+
+  res.json({
+    success: true,
+    permissions: nextMatrix,
+    message: "Matrice des droits d'accès par rôle enregistrée et appliquée."
+  });
+});
+
 app.put('/api/company', (req, res) => {
   const authUser = getAuthUser(req);
-  if (!isDirectorOrHigher(authUser)) {
-    return res.status(403).json({ success: false, message: "Action réservée à la direction / administrateurs" });
+  if (!userHasPermission(authUser, 'settings.company')) {
+    return res.status(403).json({ success: false, message: "Vous n'avez pas l'autorisation de modifier les paramètres société." });
   }
 
   const current = DB.getCompany();
@@ -835,8 +913,8 @@ app.get('/api/categories', (req, res) => {
 
 app.post('/api/categories', (req, res) => {
   const authUser = getAuthUser(req);
-  if (!isDirectorOrHigher(authUser)) {
-    return res.status(403).json({ success: false, message: "Action réservée à la direction / administrateurs" });
+  if (!userHasPermission(authUser, 'categories.manage')) {
+    return res.status(403).json({ success: false, message: "Vous n'avez pas l'autorisation de gérer les catégories." });
   }
 
   const { name, type = 'carreau', description = '' } = req.body;
@@ -871,8 +949,8 @@ app.post('/api/categories', (req, res) => {
 
 app.put('/api/categories/:id', (req, res) => {
   const authUser = getAuthUser(req);
-  if (!isDirectorOrHigher(authUser)) {
-    return res.status(403).json({ success: false, message: "Action réservée à la direction / administrateurs" });
+  if (!userHasPermission(authUser, 'categories.manage')) {
+    return res.status(403).json({ success: false, message: "Votre rôle n'est pas autorisé à modifier les catégories." });
   }
 
   const categories = DB.getCategories();
@@ -892,8 +970,8 @@ app.put('/api/categories/:id', (req, res) => {
 
 app.delete('/api/categories/:id', (req, res) => {
   const authUser = getAuthUser(req);
-  if (!isDirectorOrHigher(authUser)) {
-    return res.status(403).json({ success: false, message: "Action réservée à la direction / administrateurs" });
+  if (!userHasPermission(authUser, 'categories.manage')) {
+    return res.status(403).json({ success: false, message: "Votre rôle n'est pas autorisé à supprimer une catégorie." });
   }
 
   const categories = DB.getCategories();
@@ -948,8 +1026,8 @@ function generatePermanentBarcode(code, products) {
 
 app.post('/api/products', (req, res) => {
   const authUser = getAuthUser(req);
-  if (!authUser || (!isDirectorOrHigher(authUser) && authUser.role !== 'magasinier')) {
-    return res.status(403).json({ success: false, message: "Non autorisé" });
+  if (!userHasPermission(authUser, 'products.create_edit')) {
+    return res.status(403).json({ success: false, message: "Votre rôle n'est pas autorisé à créer des articles." });
   }
 
   const products = DB.getProducts();
@@ -1018,8 +1096,8 @@ app.post('/api/products', (req, res) => {
 
 app.put('/api/products/:id', (req, res) => {
   const authUser = getAuthUser(req);
-  if (!authUser || (!isDirectorOrHigher(authUser) && authUser.role !== 'magasinier')) {
-    return res.status(403).json({ success: false, message: "Non autorisé" });
+  if (!userHasPermission(authUser, 'products.create_edit')) {
+    return res.status(403).json({ success: false, message: "Votre rôle n'est pas autorisé à modifier les articles." });
   }
 
   const products = DB.getProducts();
@@ -1067,8 +1145,8 @@ app.put('/api/products/:id', (req, res) => {
 
 app.delete('/api/products/:id', (req, res) => {
   const authUser = getAuthUser(req);
-  if (!isDirectorOrHigher(authUser)) {
-    return res.status(403).json({ success: false, message: "Action réservée à la direction / administrateurs." });
+  if (!userHasPermission(authUser, 'products.delete')) {
+    return res.status(403).json({ success: false, message: "Votre rôle n'est pas autorisé à supprimer des articles." });
   }
   const products = DB.getProducts();
   const idx = products.findIndex(p => p.id === req.params.id);
@@ -1093,6 +1171,10 @@ app.get('/api/clients', (req, res) => {
 });
 
 app.post('/api/clients', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!userHasPermission(authUser, 'clients.manage')) {
+    return res.status(403).json({ success: false, message: "Votre rôle n'est pas autorisé à créer un client." });
+  }
   const clients = DB.getClients();
   const name = (req.body.name || '').trim();
   if (!name) {
@@ -1115,8 +1197,8 @@ app.post('/api/clients', (req, res) => {
 
 app.put('/api/clients/:id', (req, res) => {
   const authUser = getAuthUser(req);
-  if (authUser && userHasRole(authUser, 'commercial') && !isDirectorOrHigher(authUser) && !userHasRole(authUser, 'employe')) {
-    return res.status(403).json({ success: false, message: "Action non autorisée." });
+  if (!userHasPermission(authUser, 'clients.manage')) {
+    return res.status(403).json({ success: false, message: "Votre rôle n'est pas autorisé à modifier les fiches clients." });
   }
   const clients = DB.getClients();
   const idx = clients.findIndex(c => c.id === req.params.id);
@@ -1140,8 +1222,8 @@ app.put('/api/clients/:id', (req, res) => {
 
 app.delete('/api/clients/:id', (req, res) => {
   const authUser = getAuthUser(req);
-  if (!isDirectorOrHigher(authUser)) {
-    return res.status(403).json({ success: false, message: "Action réservée à la direction / administrateurs." });
+  if (!userHasPermission(authUser, 'clients.delete')) {
+    return res.status(403).json({ success: false, message: "Votre rôle n'est pas autorisé à supprimer un client." });
   }
   const clients = DB.getClients();
   const idx = clients.findIndex(c => c.id === req.params.id);
@@ -1288,6 +1370,10 @@ app.get('/api/suppliers', (req, res) => {
 });
 
 app.post('/api/suppliers', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!userHasPermission(authUser, 'clients.manage')) {
+    return res.status(403).json({ success: false, message: "Votre rôle n'est pas autorisé à créer un fournisseur." });
+  }
   const suppliers = DB.getSuppliers();
   const name = (req.body.name || '').trim();
   if (!name) {
@@ -1308,8 +1394,8 @@ app.post('/api/suppliers', (req, res) => {
 
 app.put('/api/suppliers/:id', (req, res) => {
   const authUser = getAuthUser(req);
-  if (!isDirectorOrHigher(authUser)) {
-    return res.status(403).json({ success: false, message: "Action réservée à la direction / administrateurs." });
+  if (!userHasPermission(authUser, 'clients.manage')) {
+    return res.status(403).json({ success: false, message: "Votre rôle n'est pas autorisé à modifier les fournisseurs." });
   }
   const suppliers = DB.getSuppliers();
   const idx = suppliers.findIndex(s => s.id === req.params.id);
@@ -1332,8 +1418,8 @@ app.put('/api/suppliers/:id', (req, res) => {
 
 app.delete('/api/suppliers/:id', (req, res) => {
   const authUser = getAuthUser(req);
-  if (!isDirectorOrHigher(authUser)) {
-    return res.status(403).json({ success: false, message: "Action réservée à la direction / administrateurs." });
+  if (!userHasPermission(authUser, 'clients.delete')) {
+    return res.status(403).json({ success: false, message: "Votre rôle n'est pas autorisé à supprimer un fournisseur." });
   }
   const suppliers = DB.getSuppliers();
   const idx = suppliers.findIndex(s => s.id === req.params.id);
@@ -2502,6 +2588,9 @@ app.post('/api/exits/:id/record-release', (req, res) => {
 // Sortie exceptionnelle (Casse carreaux, avarie tôles, usage interne chantier)
 app.post('/api/exits/exceptional-loss', (req, res) => {
   const authUser = getAuthUser(req);
+  if (!userHasPermission(authUser, 'stock.loss')) {
+    return res.status(403).json({ success: false, message: "Votre rôle n'est pas autorisé à déclarer une sortie casse / avarie." });
+  }
   const { product_id, quantite, type_sortie, motif, depot_id } = req.body;
 
   if (!product_id || !quantite || Number(quantite) <= 0 || !motif) {
@@ -2560,6 +2649,9 @@ app.get('/api/stock/movements', (req, res) => {
 
 app.post('/api/stock/entry', (req, res) => {
   const authUser = getAuthUser(req);
+  if (!userHasPermission(authUser, 'stock.entry')) {
+    return res.status(403).json({ success: false, message: "Votre rôle n'est pas autorisé à enregistrer une entrée de stock." });
+  }
   const { product_id, quantite, prix_achat_ht, supplier_id, num_bl_fournisseur, depot_id, observations } = req.body;
 
   if (!product_id || !quantite || Number(quantite) <= 0) {
@@ -2698,6 +2790,9 @@ app.get('/api/quotes', (req, res) => {
 
 app.post('/api/quotes', (req, res) => {
   const authUser = getAuthUser(req);
+  if (!userHasPermission(authUser, 'quotes.manage')) {
+    return res.status(403).json({ success: false, message: "Votre rôle n'est pas autorisé à créer un devis." });
+  }
   const { client, client_id, items, remise_globale_fcfa, motif_remise, observations, validite_jours } = req.body;
 
   if (!items || !items.length) {
@@ -2778,8 +2873,8 @@ app.post('/api/quotes/:id/convert-to-order', (req, res) => {
 
 app.delete('/api/quotes/:id', (req, res) => {
   const authUser = getAuthUser(req);
-  if (authUser && userHasRole(authUser, 'commercial') && !isDirectorOrHigher(authUser) && !userHasRole(authUser, 'employe')) {
-    return res.status(403).json({ success: false, message: "Action non autorisée." });
+  if (!userHasPermission(authUser, 'quotes.manage')) {
+    return res.status(403).json({ success: false, message: "Votre rôle n'est pas autorisé à supprimer un devis." });
   }
   const quotes = DB.getQuotes();
   const idx = quotes.findIndex(q => q.id === req.params.id || q.quote_number === req.params.id);

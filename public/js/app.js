@@ -269,35 +269,23 @@ async function setRolePreview(targetRole) {
     4000
   );
 
-  // Adapter ou rafraîchir l'onglet actif selon la vue choisie
+  // Adapter ou rafraîchir l'onglet actif selon la vue choisie et la matrice de permissions
   const activePane = document.querySelector('.tab-pane.active');
   const activeTabId = activePane ? activePane.id : '';
   const effRole = getEffectiveViewRole();
 
-  if (effRole === 'commercial') {
-    switchTab('tab-commerciaux');
-  } else if (effRole === 'employe') {
-    const allowedEmploye = ['tab-caisse', 'tab-pos', 'tab-orders', 'tab-partners', 'tab-stock', 'tab-quotes', 'tab-commerciaux', 'tab-sales-history'];
-    if (!allowedEmploye.includes(activeTabId)) {
-      switchTab('tab-caisse');
-    } else if (activeTabId === 'tab-commerciaux') {
-      loadCommerciaux();
-    }
-  } else if (effRole === 'directeur') {
-    if (['tab-actionnariat', 'tab-depenses', 'tab-comptabilite', 'tab-audit', 'tab-settings-users'].includes(activeTabId)) {
-      switchTab('tab-dashboard');
-    } else if (activeTabId === 'tab-settings') {
-      renderSettingsHub();
-    } else if (activeTabId === 'tab-commerciaux') {
-      loadCommerciaux();
-    }
+  if (!canAccessTab(activeTabId)) {
+    const fallbackTab = effRole === 'commercial' ? 'tab-commerciaux' : (canAccessTab('tab-caisse') ? 'tab-caisse' : 'tab-stock');
+    switchTab(fallbackTab);
   } else {
     if (activeTabId === 'tab-actionnariat') loadActionnariatTab();
     if (activeTabId === 'tab-depenses') loadExpensesTab();
     if (activeTabId === 'tab-comptabilite') loadAccounting();
     if (activeTabId === 'tab-settings') renderSettingsHub();
     if (activeTabId === 'tab-settings-users') renderUsersManagementSection();
+    if (activeTabId === 'tab-settings-permissions') renderPermissionsMatrixPage();
     if (activeTabId === 'tab-commerciaux') loadCommerciaux();
+    if (activeTabId === 'tab-partners') { renderClientsTable(clientsList); renderSuppliersTable(suppliersList); }
   }
 }
 
@@ -1145,14 +1133,8 @@ function showTransactionConfirmModal({
   }
 
   const amountFcfa = Number(amount) || 0;
-  const eurRate = (typeof companySettings !== 'undefined' && companySettings && companySettings.eur_rate) ? Number(companySettings.eur_rate) : 655.957;
-  const amountEur = (amountFcfa / eurRate).toFixed(2);
-
   const fcfaEl = document.getElementById('confirmAmountFcfa');
   if (fcfaEl) fcfaEl.innerText = `${amountFcfa.toLocaleString()} FCFA`;
-
-  const eurEl = document.getElementById('confirmAmountEur');
-  if (eurEl) eurEl.innerText = `≈ ${amountEur.replace('.', ',')} € (Taux : ${eurRate})`;
 
   const list = document.getElementById('confirmDetailsList');
   if (list) {
@@ -1479,13 +1461,17 @@ const stockTableCtrl = createTableController({
             <button class="btn btn-sm btn-primary" onclick="openBarcodePrintModal('${p.id}')" title="Imprimer étiquettes Code-Barres Code 128 pour cet article">
               <i class="fa-solid fa-barcode"></i>
             </button>
-            <button class="btn btn-sm btn-secondary" onclick="openStockEntryForProduct('${p.id}')" title="Ajouter du stock / Réception (recalcul du PUMP)">
-              <i class="fa-solid fa-plus"></i>
-            </button>
-            <button class="btn btn-sm btn-outline-primary" onclick="openNewProductModal('${p.id}')" title="Modifier la fiche article, prix et spécifications">
-              <i class="fa-solid fa-pen-to-square"></i>
-            </button>
-            ${isDirectorOrHigherUser() ? `
+            ${hasPermission('stock.entry') ? `
+              <button class="btn btn-sm btn-secondary" onclick="openStockEntryForProduct('${p.id}')" title="Ajouter du stock / Réception (recalcul du PUMP)">
+                <i class="fa-solid fa-plus"></i>
+              </button>
+            ` : ''}
+            ${hasPermission('products.create_edit') ? `
+              <button class="btn btn-sm btn-outline-primary" onclick="openNewProductModal('${p.id}')" title="Modifier la fiche article, prix et spécifications">
+                <i class="fa-solid fa-pen-to-square"></i>
+              </button>
+            ` : ''}
+            ${hasPermission('products.delete') ? `
               <button class="btn btn-sm btn-danger" onclick="deleteProduct('${p.id}', '${String(p.name || '').replace(/'/g, "\\'")}')" title="Supprimer cet article">
                 <i class="fa-solid fa-trash"></i>
               </button>
@@ -1515,7 +1501,6 @@ const salesTableCtrl = createTableController({
       <td><small>${s.vendeur_name || '-'}</small></td>
       <td><span class="status-pill gray">${(s.reglement && s.reglement.mode ? s.reglement.mode : 'especes').toUpperCase()}</span></td>
       <td style="text-align:right;"><strong style="color:#0f766e;">${Number(s.total_ttc).toLocaleString()} FCFA</strong></td>
-      <td style="text-align:right; color:#64748b; font-size:12px;">${s.total_eur} €</td>
       <td><span class="status-pill blue">${s.bon_sortie_id || '-'}</span></td>
       <td style="text-align:center;">
         <button class="btn btn-sm btn-secondary" onclick="printSaleById('${s.id}')" title="Imprimer la Facture">
@@ -1579,7 +1564,6 @@ const quotesTableCtrl = createTableController({
         </td>
         <td title="${itemsSummary}"><small>${truncatedSummary}</small></td>
         <td style="text-align:right;"><strong style="color:#0f766e;">${Number(q.total_ttc).toLocaleString()} FCFA</strong></td>
-        <td style="text-align:right; color:#64748b; font-size:12px;">${q.total_eur} €</td>
         <td><small>${q.vendeur_name || 'Boutique'}</small></td>
         <td>
           <span class="status-pill ${q.statut === 'CONVERTI' ? 'green' : (q.statut === 'EXPIRE' ? 'red' : 'amber')}">
@@ -1784,6 +1768,169 @@ function isDirectorOrHigherUser(user = currentUser) {
   return roles.some(r => ['super_admin', 'partenaire', 'admin', 'directeur'].includes(r));
 }
 
+// ====================================================================
+// MATRICE CONFIGURABLE DES DROITS D'ACCÈS PAR RÔLE (PRÉREMPLIE + LIVE)
+// ====================================================================
+const ROLE_PERMISSIONS_CATALOG = [
+  {
+    group: '📦 Catalogue, Articles & Stock',
+    items: [
+      { key: 'products.create_edit', label: 'Créer & modifier des articles', desc: 'Désignation, prix détail/gros, stock mini, codes-barres' },
+      { key: 'products.delete', label: 'Supprimer des articles', desc: 'Retirer définitivement un article du catalogue' },
+      { key: 'stock.entry', label: 'Entrées & réceptions de stock', desc: 'Ajouter du stock physique et recalculer le PUMP' },
+      { key: 'stock.loss', label: 'Déclarer casse / avarie', desc: 'Sorties exceptionnelles et déclassages de stock' },
+      { key: 'stock.history', label: 'Consulter les mouvements de stock', desc: 'Accéder à l\'historique complet des entrées/sorties' },
+      { key: 'categories.manage', label: 'Gérer les catégories de matériaux', desc: 'Créer, modifier ou supprimer les familles d\'articles' }
+    ]
+  },
+  {
+    group: '💵 Ventes, Caisse & Devis',
+    items: [
+      { key: 'pos.sell', label: 'Ventes au comptoir & encaissements', desc: 'Utiliser la caisse de vente directe et facturer' },
+      { key: 'pos.discount', label: 'Accorder des réductions / remises', desc: 'Appliquer des déductions temporaires au comptoir' },
+      { key: 'caisse.manage', label: 'Caisse du jour, dépenses & clôture', desc: 'Consulter la caisse, saisir petites dépenses et billetage' },
+      { key: 'quotes.manage', label: 'Gérer les devis & proformas', desc: 'Créer, imprimer, convertir ou supprimer des devis' }
+    ]
+  },
+  {
+    group: '👥 Clients, Crédits & Fournisseurs',
+    items: [
+      { key: 'clients.manage', label: 'Créer & modifier clients / fournisseurs', desc: 'Enregistrer et mettre à jour les fiches contacts' },
+      { key: 'clients.delete', label: 'Supprimer clients / fournisseurs', desc: 'Supprimer définitivement une fiche client ou usine' },
+      { key: 'credits.collect', label: 'Encaisser les crédits & mensualités', desc: 'Enregistrer les règlements de reliquats clients' },
+      { key: 'orders.manage', label: 'Commandes fournisseurs & réceptions', desc: 'Passer et réceptionner des bons de commande usine' }
+    ]
+  },
+  {
+    group: '📣 Commerciaux & Commissions',
+    items: [
+      { key: 'commerciaux.manage', label: 'Gérer les commerciaux & commissions', desc: 'Créer des apporteurs d\'affaires et régler leurs commissions' }
+    ]
+  },
+  {
+    group: '📊 Finances, Actionnariat & Paramètres',
+    items: [
+      { key: 'dashboard.view', label: 'Consulter le Tableau de Bord & KPIs', desc: 'Chiffre d\'affaires, valorisation stock et rapprochement' },
+      { key: 'accounting.view', label: 'Consulter Dépenses & Comptabilité', desc: 'Accéder aux journaux de dépenses et grand livre' },
+      { key: 'accounting.write', label: 'Saisir / annuler des écritures comptables', desc: 'Enregistrer recettes/dépenses ou annuler une écriture' },
+      { key: 'actionnariat.view', label: 'Consulter l\'Actionnariat & parts', desc: 'Voir les apports, CCA et répartition du capital' },
+      { key: 'audit.view', label: 'Consulter le Journal d\'Audit', desc: 'Accéder à la traçabilité des opérations sensibles' },
+      { key: 'settings.company', label: 'Modifier l\'identité société & fiscalité', desc: 'Nom entreprise, NUI, RCCM, téléphones, comptes MoMo/OM' },
+      { key: 'users.manage', label: 'Gérer les comptes utilisateurs', desc: 'Créer, modifier, réinitialiser MDP et désactiver des comptes' }
+    ]
+  }
+];
+
+const DEFAULT_ROLE_PERMISSIONS_CLIENT = {
+  partenaire: {
+    'products.create_edit': true, 'products.delete': true, 'stock.entry': true, 'stock.loss': true, 'stock.history': true, 'categories.manage': true,
+    'pos.sell': true, 'pos.discount': true, 'caisse.manage': true, 'quotes.manage': true,
+    'clients.manage': true, 'clients.delete': true, 'credits.collect': true, 'orders.manage': true,
+    'commerciaux.manage': true,
+    'dashboard.view': true, 'accounting.view': true, 'accounting.write': true, 'actionnariat.view': true, 'audit.view': true, 'settings.company': true, 'users.manage': true
+  },
+  directeur: {
+    'products.create_edit': true, 'products.delete': false, 'stock.entry': true, 'stock.loss': true, 'stock.history': true, 'categories.manage': true,
+    'pos.sell': true, 'pos.discount': true, 'caisse.manage': true, 'quotes.manage': true,
+    'clients.manage': true, 'clients.delete': false, 'credits.collect': true, 'orders.manage': true,
+    'commerciaux.manage': true,
+    'dashboard.view': true, 'accounting.view': false, 'accounting.write': false, 'actionnariat.view': false, 'audit.view': false, 'settings.company': true, 'users.manage': false
+  },
+  employe: {
+    'products.create_edit': false, 'products.delete': false, 'stock.entry': true, 'stock.loss': false, 'stock.history': false, 'categories.manage': false,
+    'pos.sell': true, 'pos.discount': true, 'caisse.manage': true, 'quotes.manage': true,
+    'clients.manage': true, 'clients.delete': false, 'credits.collect': true, 'orders.manage': true,
+    'commerciaux.manage': false,
+    'dashboard.view': false, 'accounting.view': false, 'accounting.write': false, 'actionnariat.view': false, 'audit.view': false, 'settings.company': false, 'users.manage': false
+  },
+  commercial: {
+    'products.create_edit': false, 'products.delete': false, 'stock.entry': false, 'stock.loss': false, 'stock.history': false, 'categories.manage': false,
+    'pos.sell': false, 'pos.discount': false, 'caisse.manage': false, 'quotes.manage': false,
+    'clients.manage': false, 'clients.delete': false, 'credits.collect': false, 'orders.manage': false,
+    'commerciaux.manage': false,
+    'dashboard.view': false, 'accounting.view': false, 'accounting.write': false, 'actionnariat.view': false, 'audit.view': false, 'settings.company': false, 'users.manage': false
+  }
+};
+
+let rolePermissionsMatrix = JSON.parse(JSON.stringify(DEFAULT_ROLE_PERMISSIONS_CLIENT));
+
+function syncRolePermissionsFromCompany() {
+  const saved = (companySettings && companySettings.role_permissions && typeof companySettings.role_permissions === 'object')
+    ? companySettings.role_permissions
+    : {};
+  const merged = {};
+  Object.keys(DEFAULT_ROLE_PERMISSIONS_CLIENT).forEach(role => {
+    merged[role] = { ...DEFAULT_ROLE_PERMISSIONS_CLIENT[role] };
+    if (saved[role] && typeof saved[role] === 'object') {
+      Object.keys(DEFAULT_ROLE_PERMISSIONS_CLIENT[role]).forEach(k => {
+        if (typeof saved[role][k] === 'boolean') merged[role][k] = saved[role][k];
+      });
+    }
+  });
+  rolePermissionsMatrix = merged;
+}
+
+function hasPermission(permKey, user = currentUser) {
+  if (!user) return false;
+  const roles = getEffectiveViewRoles(user);
+  if (roles.includes('super_admin')) return true;
+  return roles.some(r => {
+    const mapped = (r === 'admin') ? 'partenaire' : r;
+    return Boolean(rolePermissionsMatrix[mapped] && rolePermissionsMatrix[mapped][permKey] === true);
+  });
+}
+
+function canAccessTab(tabId) {
+  if (!currentUser) return false;
+  if (isPlatformAdminUser()) return true;
+  if (tabId === 'tab-settings-permissions') return false;
+  if (tabId === 'tab-commerciaux') return true;
+  const effRole = getEffectiveViewRole();
+  if (effRole === 'commercial') {
+    const commercialMap = {
+      'tab-caisse': hasPermission('caisse.manage'),
+      'tab-pos': hasPermission('pos.sell'),
+      'tab-orders': hasPermission('orders.manage'),
+      'tab-partners': hasPermission('clients.manage') || hasPermission('credits.collect'),
+      'tab-stock': hasPermission('stock.entry') || hasPermission('products.create_edit'),
+      'tab-quotes': hasPermission('quotes.manage'),
+      'tab-sales-history': hasPermission('pos.sell'),
+      'tab-stock-history': hasPermission('stock.history'),
+      'tab-actionnariat': hasPermission('actionnariat.view'),
+      'tab-depenses': hasPermission('accounting.view'),
+      'tab-comptabilite': hasPermission('accounting.view'),
+      'tab-dashboard': hasPermission('dashboard.view'),
+      'tab-audit': hasPermission('audit.view'),
+      'tab-settings': hasPermission('settings.company') || hasPermission('categories.manage') || hasPermission('users.manage'),
+      'tab-settings-company': hasPermission('settings.company'),
+      'tab-settings-categories': hasPermission('categories.manage'),
+      'tab-settings-users': hasPermission('users.manage')
+    };
+    return Boolean(commercialMap[tabId]);
+  }
+
+  switch (tabId) {
+    case 'tab-caisse': return hasPermission('caisse.manage');
+    case 'tab-pos': return hasPermission('pos.sell');
+    case 'tab-orders': return hasPermission('orders.manage');
+    case 'tab-partners': return hasPermission('clients.manage') || hasPermission('credits.collect');
+    case 'tab-stock': return true;
+    case 'tab-quotes': return hasPermission('quotes.manage');
+    case 'tab-sales-history': return hasPermission('pos.sell') || hasPermission('caisse.manage') || hasPermission('dashboard.view');
+    case 'tab-stock-history': return hasPermission('stock.history');
+    case 'tab-actionnariat': return hasPermission('actionnariat.view');
+    case 'tab-depenses': return hasPermission('accounting.view');
+    case 'tab-comptabilite': return hasPermission('accounting.view');
+    case 'tab-dashboard': return hasPermission('dashboard.view');
+    case 'tab-audit': return hasPermission('audit.view');
+    case 'tab-settings': return hasPermission('settings.company') || hasPermission('categories.manage') || hasPermission('users.manage');
+    case 'tab-settings-company': return hasPermission('settings.company');
+    case 'tab-settings-categories': return hasPermission('categories.manage');
+    case 'tab-settings-users': return hasPermission('users.manage');
+    default: return true;
+  }
+}
+
 function renderRoleBadgesHtml(user) {
   const roles = getUserRolesArray(user);
   if (roles.length === 0) {
@@ -1814,49 +1961,13 @@ function getRoleDisplayMeta(role) {
 function switchTab(tabId) {
   closeMobileSidebar();
 
-  // Garde-fous d'accès par rôle (respecte aussi l'aperçu de rôle du Super Admin)
+  // Garde-fous d'accès dynamiques selon la matrice des droits d'accès (respecte l'aperçu de rôle)
   const effectiveRole = getEffectiveViewRole();
-  if (currentUser) {
-    if (effectiveRole === 'commercial') {
-      if (tabId !== 'tab-commerciaux') {
-        showAppToast("Espace Réservé", "Votre profil commercial a accès uniquement à votre espace personnel.", "info", 3000);
-        tabId = 'tab-commerciaux';
-      }
-    } else if (effectiveRole === 'employe') {
-      const allowedEmploye = [
-        'tab-caisse',
-        'tab-pos',
-        'tab-orders',
-        'tab-partners',
-        'tab-stock',
-        'tab-quotes',
-        'tab-commerciaux',
-        'tab-sales-history'
-      ];
-      if (!allowedEmploye.includes(tabId)) {
-        showAppToast("Accès Réservé", "Cette section est réservée à la Direction et aux Partenaires.", "warning", 3000);
-        tabId = 'tab-caisse';
-      }
-    } else if (effectiveRole === 'directeur') {
-      const allowedDirecteur = [
-        'tab-caisse',
-        'tab-pos',
-        'tab-orders',
-        'tab-partners',
-        'tab-stock',
-        'tab-quotes',
-        'tab-commerciaux',
-        'tab-sales-history',
-        'tab-stock-history',
-        'tab-dashboard',
-        'tab-settings',
-        'tab-settings-company',
-        'tab-settings-categories'
-      ];
-      if (!allowedDirecteur.includes(tabId)) {
-        showAppToast("Accès Réservé", "Cette section est réservée aux Partenaires et à l'Administrateur de Plateforme.", "warning", 3500);
-        tabId = 'tab-dashboard';
-      }
+  if (currentUser && !canAccessTab(tabId)) {
+    const fallbackTab = effectiveRole === 'commercial' ? 'tab-commerciaux' : (canAccessTab('tab-caisse') ? 'tab-caisse' : 'tab-stock');
+    if (tabId !== fallbackTab) {
+      showAppToast("Accès non autorisé", "Votre rôle actuel ne dispose pas des droits requis pour accéder à cette section.", "warning", 3500);
+      tabId = fallbackTab;
     }
   }
 
@@ -1889,7 +2000,8 @@ function switchTab(tabId) {
     'tab-settings': '⚙️ Paramètres & Administration',
     'tab-settings-company': '🏢 Identité Société & Fiscalité',
     'tab-settings-categories': '📦 Catégories de Matériaux',
-    'tab-settings-users': '👥 Comptes Utilisateurs & Rôles'
+    'tab-settings-users': '👥 Comptes Utilisateurs & Rôles',
+    'tab-settings-permissions': '🔐 Droits d\'Accès par Rôle'
   };
   document.getElementById('topBarTitle').innerText = titles[tabId] || getCompanyDisplayName();
 
@@ -1911,6 +2023,7 @@ function switchTab(tabId) {
   if (tabId === 'tab-settings-company') populateSettingsForm();
   if (tabId === 'tab-settings-categories') loadCategoriesSettings();
   if (tabId === 'tab-settings-users') { cancelEditUser(); renderUsersManagementSection(); }
+  if (tabId === 'tab-settings-permissions') renderPermissionsMatrixPage();
 
   // Support direct URL hash navigation and browser history
   const routeAliases = {
@@ -1931,7 +2044,8 @@ function switchTab(tabId) {
     'tab-settings': 'parametres',
     'tab-settings-company': 'parametres-societe',
     'tab-settings-categories': 'parametres-categories',
-    'tab-settings-users': 'parametres-utilisateurs'
+    'tab-settings-users': 'parametres-utilisateurs',
+    'tab-settings-permissions': 'parametres-droits'
   };
   const targetHash = '#' + (routeAliases[tabId] || tabId);
   if (window.location.hash !== targetHash && !window.location.hash.startsWith('#client-detail') && !window.location.hash.startsWith('#fournisseur-detail') && !window.location.hash.startsWith('#commercial-detail')) {
@@ -1978,6 +2092,7 @@ async function loadCompany() {
   const res = await api('/api/company');
   if (res.success && res.company) {
     companySettings = res.company;
+    syncRolePermissionsFromCompany();
     applyCompanyBranding(companySettings);
     populateSettingsForm();
   }
@@ -2336,153 +2451,84 @@ function applyRolePermissions() {
   if (!currentUser) return;
   const role = getEffectiveViewRole();
 
-  // 1. RÔLE COMMERCIAL : ESPACE UNIQUE & STRICTEMENT RESTREINT
-  if (role === 'commercial') {
-    document.querySelectorAll('.app-sidebar .nav-item').forEach(btn => {
-      const tab = btn.getAttribute('data-tab');
-      if (tab === 'tab-commerciaux') {
-        btn.style.display = 'flex';
-        const labelSpan = btn.querySelector('.nav-item-content span');
-        if (labelSpan) labelSpan.innerText = 'Mon Espace Commercial';
-      } else {
-        btn.style.display = 'none';
-      }
-    });
+  // Appliquer la visibilité de tous les boutons marqués data-perm="..."
+  document.querySelectorAll('[data-perm]').forEach(el => {
+    const key = el.getAttribute('data-perm');
+    el.style.display = hasPermission(key) ? '' : 'none';
+  });
 
-    document.querySelectorAll('.nav-section-title').forEach(t => t.style.display = 'none');
-    const secBoutique = document.getElementById('secTitleBoutique');
+  // Nettoyer tout ancien badge rouge/violet injecté dans la sidebar
+  document.querySelectorAll('.app-sidebar .role-pill-badge').forEach(b => b.remove());
+
+  // Afficher/masquer dynamiquement chaque élément de la sidebar selon la matrice des droits
+  document.querySelectorAll('.app-sidebar .nav-item').forEach(btn => {
+    const tab = btn.getAttribute('data-tab');
+    btn.style.display = canAccessTab(tab) ? 'flex' : 'none';
+  });
+
+  // Gérer la visibilité des titres de sections dans la sidebar
+  const secBoutique = document.getElementById('secTitleBoutique');
+  const secHist = document.getElementById('secTitleHistoriques');
+  const secFinance = document.getElementById('secTitleFinance');
+
+  if (role === 'commercial' && !canAccessTab('tab-caisse') && !canAccessTab('tab-pos')) {
     if (secBoutique) {
       secBoutique.style.display = 'block';
       secBoutique.innerText = 'ESPACE COMMERCIAL';
     }
-
-    const globalHeader = document.getElementById('commerciauxGlobalHeader');
-    if (globalHeader) globalHeader.style.display = 'none';
-    const globalKpis = document.getElementById('commerciauxGlobalKpis');
-    if (globalKpis) globalKpis.style.display = 'none';
-    const globalTableCard = document.getElementById('commerciauxGlobalTableCard');
-    if (globalTableCard) globalTableCard.style.display = 'none';
-    const personalView = document.getElementById('commercialPersonalView');
-    if (personalView) personalView.style.display = 'block';
-
-    checkStockAlerts();
-    renderCommercialPersonalDashboard();
-    switchTab('tab-commerciaux');
-    return;
-  }
-
-  // Si on n'est PAS commercial :
-  const personalView = document.getElementById('commercialPersonalView');
-  if (personalView) personalView.style.display = 'none';
-  const globalHeader = document.getElementById('commerciauxGlobalHeader');
-  if (globalHeader) globalHeader.style.display = 'flex';
-  const globalKpis = document.getElementById('commerciauxGlobalKpis');
-  if (globalKpis) globalKpis.style.display = 'grid';
-  const globalTableCard = document.getElementById('commerciauxGlobalTableCard');
-  if (globalTableCard) globalTableCard.style.display = 'block';
-  const commNavBtn = document.getElementById('navItemCommerciauxLabel');
-  if (commNavBtn) commNavBtn.innerText = 'Commerciaux & Apporteurs';
-
-  // 2. RÔLE EMPLOYÉ(E) BOUTIQUE : OPÉRATIONS COMPTOIR UNIQUEMENT
-  if (role === 'employe') {
-    const secBoutique = document.getElementById('secTitleBoutique');
+    if (secHist) secHist.style.display = 'none';
+    if (secFinance) secFinance.style.display = 'none';
+  } else {
     if (secBoutique) {
       secBoutique.style.display = 'block';
       secBoutique.innerText = 'OPÉRATIONS BOUTIQUE';
     }
-    const secHist = document.getElementById('secTitleHistoriques');
-    if (secHist) secHist.style.display = 'block';
-    const secFinance = document.getElementById('secTitleFinance');
-    if (secFinance) secFinance.style.display = 'none';
+    const anyHist = canAccessTab('tab-sales-history') || canAccessTab('tab-stock-history');
+    if (secHist) secHist.style.display = anyHist ? 'block' : 'none';
+    const anyFin = canAccessTab('tab-actionnariat') || canAccessTab('tab-depenses') || canAccessTab('tab-comptabilite') || canAccessTab('tab-dashboard') || canAccessTab('tab-audit') || canAccessTab('tab-settings');
+    if (secFinance) secFinance.style.display = anyFin ? 'block' : 'none';
+  }
 
-    const allowedTabsEmploye = [
-      'tab-caisse',
-      'tab-pos',
-      'tab-orders',
-      'tab-partners',
-      'tab-stock',
-      'tab-quotes',
-      'tab-commerciaux',
-      'tab-sales-history'
-    ];
+  // Espace Commercial personnel vs Gestion globale des commerciaux
+  const personalView = document.getElementById('commercialPersonalView');
+  const globalHeader = document.getElementById('commerciauxGlobalHeader');
+  const globalKpis = document.getElementById('commerciauxGlobalKpis');
+  const globalTableCard = document.getElementById('commerciauxGlobalTableCard');
+  const commNavBtn = document.getElementById('navItemCommerciauxLabel');
 
-    document.querySelectorAll('.app-sidebar .nav-item').forEach(btn => {
-      const tab = btn.getAttribute('data-tab');
-      btn.style.display = allowedTabsEmploye.includes(tab) ? 'flex' : 'none';
-    });
-
-    document.querySelectorAll('.role-admin-only').forEach(el => el.style.display = 'none');
-
-    renderCommerciauxTable();
-    updateCommerciauxKpis();
+  if (role === 'commercial' && !hasPermission('commerciaux.manage')) {
+    if (commNavBtn) commNavBtn.innerText = 'Mon Espace Commercial';
+    if (globalHeader) globalHeader.style.display = 'none';
+    if (globalKpis) globalKpis.style.display = 'none';
+    if (globalTableCard) globalTableCard.style.display = 'none';
+    if (personalView) personalView.style.display = 'block';
     checkStockAlerts();
+    renderCommercialPersonalDashboard();
     return;
   }
 
-  // 3. RÔLE DIRECTEUR BOUTIQUE : OPÉRATIONS + STOCK + TABLEAU DE BORD + PARAMÈTRES BOUTIQUE (SANS ACTIONNARIAT/COMPTA)
-  if (role === 'directeur') {
-    document.querySelectorAll('.nav-section-title').forEach(t => t.style.display = 'block');
-    const secBoutique = document.getElementById('secTitleBoutique');
-    if (secBoutique) secBoutique.innerText = 'OPÉRATIONS BOUTIQUE';
+  if (personalView) personalView.style.display = 'none';
+  if (globalHeader) globalHeader.style.display = 'flex';
+  if (globalKpis) globalKpis.style.display = 'grid';
+  if (globalTableCard) globalTableCard.style.display = 'block';
+  if (commNavBtn) commNavBtn.innerText = 'Commerciaux & Apporteurs';
 
-    const allowedTabsDirecteur = [
-      'tab-caisse',
-      'tab-pos',
-      'tab-orders',
-      'tab-partners',
-      'tab-stock',
-      'tab-quotes',
-      'tab-commerciaux',
-      'tab-sales-history',
-      'tab-stock-history',
-      'tab-dashboard',
-      'tab-settings'
-    ];
-
-    document.querySelectorAll('.app-sidebar .nav-item').forEach(btn => {
-      const tab = btn.getAttribute('data-tab');
-      btn.style.display = allowedTabsDirecteur.includes(tab) ? 'flex' : 'none';
-    });
-
+  updatePartnerGovernanceButtons();
+  renderSettingsHub();
+  if (hasPermission('users.manage')) {
+    renderUsersManagementSection();
+  } else {
     const usersCard = document.getElementById('cardUsersManagement');
     if (usersCard) usersCard.style.display = 'none';
-
-    renderCommerciauxTable();
-    updateCommerciauxKpis();
-    checkStockAlerts();
-    return;
   }
 
-  // 4. RÔLES PARTENAIRE / ACTIONNAIRE & ADMINISTRATEUR DE PLATEFORME (super_admin) : ACCÈS COMPLET FINANCE & GOUVERNANCE
-  if (isPartnerOrHigherUser()) {
-    document.querySelectorAll('.nav-section-title').forEach(t => t.style.display = 'block');
-    const secBoutique = document.getElementById('secTitleBoutique');
-    if (secBoutique) secBoutique.innerText = 'OPÉRATIONS BOUTIQUE';
-
-    document.querySelectorAll('.app-sidebar .nav-item').forEach(btn => {
-      btn.style.display = 'flex';
-    });
-
-    const badgeText = isPlatformAdminUser() ? 'Plateforme' : 'Partenaire';
-    const badgeBg = isPlatformAdminUser() ? '#dc2626' : '#7c3aed';
-    document.querySelectorAll('.role-admin-only').forEach(el => {
-      el.style.display = 'flex';
-      let badge = el.querySelector('.role-pill-badge');
-      if (!badge) {
-        badge = document.createElement('span');
-        badge.className = 'role-pill-badge';
-        el.appendChild(badge);
-      }
-      badge.style.cssText = `font-size:9px; background:${badgeBg}; color:#ffffff; padding:2px 5px; border-radius:4px; margin-left:auto; font-weight:700;`;
-      badge.innerText = badgeText;
-    });
-
-    updatePartnerGovernanceButtons();
-    renderUsersManagementSection();
-    renderCommerciauxTable();
-    updateCommerciauxKpis();
-    checkStockAlerts();
+  // Rafraîchir les tableaux d'actions si déjà chargés pour refléter les droits en direct
+  if (typeof stockTableCtrl !== 'undefined' && Array.isArray(productsList) && productsList.length > 0) {
+    stockTableCtrl.render();
   }
+  renderCommerciauxTable();
+  updateCommerciauxKpis();
+  checkStockAlerts();
 }
 
 /* ==========================================================================
@@ -2498,8 +2544,7 @@ function renderSettingsHub() {
 
   if (elCompName) elCompName.innerText = getCompanyDisplayName();
   if (elRate) {
-    const rate = (companySettings && companySettings.eur_rate) ? Number(companySettings.eur_rate).toLocaleString() : '655.957';
-    elRate.innerText = `1 EUR = ${rate} FCFA`;
+    elRate.innerText = 'Devise : FCFA (XAF)';
   }
   if (elCatCount) elCatCount.innerText = `${(categoriesList || []).length} catégorie(s)`;
   if (elUsersCount) elUsersCount.innerText = `${(usersList || []).length} compte(s)`;
@@ -2508,10 +2553,120 @@ function renderSettingsHub() {
     elPartnersCount.innerText = `${pCount} actionnaire(s)`;
   }
 
-  ['hubCardUsersLink', 'hubCardActionnariatLink', 'hubCardAuditLink'].forEach(id => {
-    const el = document.getElementById(id);
-    if (el) el.style.display = isPartnerOrUp ? 'flex' : 'none';
+  const hubUsers = document.getElementById('hubCardUsersLink');
+  if (hubUsers) hubUsers.style.display = hasPermission('users.manage') ? 'flex' : 'none';
+
+  const hubPerms = document.getElementById('hubCardPermissionsLink');
+  if (hubPerms) hubPerms.style.display = isPlatformAdminUser() ? 'flex' : 'none';
+
+  const hubAct = document.getElementById('hubCardActionnariatLink');
+  if (hubAct) hubAct.style.display = hasPermission('actionnariat.view') ? 'flex' : 'none';
+
+  const hubAudit = document.getElementById('hubCardAuditLink');
+  if (hubAudit) hubAudit.style.display = hasPermission('audit.view') ? 'flex' : 'none';
+}
+
+function renderPermissionsMatrixPage() {
+  const tbody = document.getElementById('tbodyPermissionsMatrix');
+  if (!tbody) return;
+
+  if (!isPlatformAdminUser()) {
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:24px; color:#dc2626; font-weight:700;">Accès réservé à l\'Administrateur Plateforme (Super Admin).</td></tr>';
+    return;
+  }
+
+  const rolesOrder = ['partenaire', 'directeur', 'employe', 'commercial'];
+  let html = '';
+
+  ROLE_PERMISSIONS_CATALOG.forEach(group => {
+    html += `<tr class="perm-group-row"><td colspan="6">${group.group}</td></tr>`;
+    group.items.forEach(item => {
+      html += `
+        <tr>
+          <td>
+            <div style="font-weight:700; color:#0f172a; font-size:13px;">${escapeDialogHtml(item.label)}</div>
+            <div style="font-size:11.5px; color:#64748b; margin-top:2px;">${escapeDialogHtml(item.desc)}</div>
+          </td>
+          <td class="perm-checkbox-cell" title="Le Super Admin conserve toujours tous les droits">
+            <input type="checkbox" checked disabled>
+          </td>
+          ${rolesOrder.map(r => {
+            const checked = Boolean(rolePermissionsMatrix[r] && rolePermissionsMatrix[r][item.key]);
+            return `
+              <td class="perm-checkbox-cell">
+                <input type="checkbox" data-perm-role="${r}" data-perm-key="${item.key}" ${checked ? 'checked' : ''} onchange="updatePermissionsHeaderCounts()">
+              </td>
+            `;
+          }).join('')}
+        </tr>
+      `;
+    });
   });
+
+  tbody.innerHTML = html;
+  updatePermissionsHeaderCounts();
+}
+
+function updatePermissionsHeaderCounts() {
+  const total = ROLE_PERMISSIONS_CATALOG.reduce((sum, g) => sum + g.items.length, 0);
+  const badgeMap = {
+    partenaire: 'permCountPartenaire',
+    directeur: 'permCountDirecteur',
+    employe: 'permCountEmploye',
+    commercial: 'permCountCommercial'
+  };
+  Object.entries(badgeMap).forEach(([role, elId]) => {
+    const boxes = document.querySelectorAll(`#tbodyPermissionsMatrix input[data-perm-role="${role}"]`);
+    const checkedCount = Array.from(boxes).filter(b => b.checked).length;
+    const el = document.getElementById(elId);
+    if (el) el.innerText = `${checkedCount}/${total}`;
+  });
+}
+
+async function saveRolePermissionsMatrix() {
+  if (!isPlatformAdminUser()) {
+    showAppToast("Accès réservé", "Seul le Super Admin peut modifier les droits d'accès.", "error");
+    return;
+  }
+
+  const nextMatrix = { partenaire: {}, directeur: {}, employe: {}, commercial: {} };
+  document.querySelectorAll('#tbodyPermissionsMatrix input[data-perm-role]').forEach(box => {
+    const r = box.getAttribute('data-perm-role');
+    const k = box.getAttribute('data-perm-key');
+    if (nextMatrix[r]) nextMatrix[r][k] = Boolean(box.checked);
+  });
+
+  const res = await api('/api/permissions', 'PUT', { permissions: nextMatrix });
+  if (res.success && res.permissions) {
+    rolePermissionsMatrix = res.permissions;
+    if (companySettings) companySettings.role_permissions = res.permissions;
+    applyRolePermissions();
+    showAppToast("Droits d'accès enregistrés", "La matrice des permissions par rôle a été sauvegardée et appliquée immédiatement.", "success", 4500);
+  } else {
+    showAppToast("Erreur", res.message || "Impossible d'enregistrer les droits d'accès.", "error", 4500);
+  }
+}
+
+async function resetRolePermissionsToDefault() {
+  const ok = await openAppConfirmDialog({
+    title: "Réinitialiser les droits d'accès",
+    message: "Voulez-vous restaurer toutes les cases aux droits par défaut d'origine (Partenaire, Directeur, Employé, Commercial) ?",
+    confirmText: 'Réinitialiser',
+    variant: 'warning',
+    icon: 'fa-rotate-left'
+  });
+  if (!ok) return;
+
+  const res = await api('/api/permissions', 'PUT', { permissions: DEFAULT_ROLE_PERMISSIONS_CLIENT });
+  if (res.success && res.permissions) {
+    rolePermissionsMatrix = res.permissions;
+    if (companySettings) companySettings.role_permissions = res.permissions;
+    renderPermissionsMatrixPage();
+    applyRolePermissions();
+    showAppToast("Droits réinitialisés", "Les droits par défaut ont été restaurés.", "info", 4000);
+  } else {
+    showAppToast("Erreur", res.message || "Impossible de réinitialiser les droits.", "error");
+  }
 }
 
 function renderUsersManagementSection() {
@@ -3159,6 +3314,8 @@ function navigateTo(route, params = {}) {
     newHash = '#parametres-categories';
   } else if (route === 'parametres-utilisateurs' || route === 'tab-settings-users') {
     newHash = '#parametres-utilisateurs';
+  } else if (route === 'parametres-droits' || route === 'tab-settings-permissions') {
+    newHash = '#parametres-droits';
   } else {
     newHash = '#' + route;
   }
@@ -3336,6 +3493,11 @@ function handleAppRouting() {
       switchTab('tab-settings-users');
       break;
 
+    case 'parametres-droits':
+    case 'tab-settings-permissions':
+      switchTab('tab-settings-permissions');
+      break;
+
     default:
       if (document.getElementById(routePart)) {
         switchTab(routePart);
@@ -3444,10 +3606,12 @@ function renderClientsTable(list) {
         <button class="btn btn-sm btn-primary" style="padding:3px 8px; font-size:11px; margin-right:3px;" onclick="serveClientAtPos('${c.id}')" title="Initier une vente pour ce client">
           <i class="fa-solid fa-cart-shopping"></i> Vente
         </button>
-        <button class="btn btn-sm btn-outline-secondary" style="padding:3px 7px; font-size:11px; margin-right:3px;" onclick="editClientQuick('${c.id}')" title="Modifier ce client">
-          <i class="fa-solid fa-pen"></i>
-        </button>
-        ${!c.is_default && c.id !== 'CLI-001' && isDirectorOrHigherUser() ? `
+        ${hasPermission('clients.manage') ? `
+          <button class="btn btn-sm btn-outline-secondary" style="padding:3px 7px; font-size:11px; margin-right:3px;" onclick="editClientQuick('${c.id}')" title="Modifier ce client">
+            <i class="fa-solid fa-pen"></i>
+          </button>
+        ` : ''}
+        ${!c.is_default && c.id !== 'CLI-001' && hasPermission('clients.delete') ? `
           <button class="btn btn-sm btn-danger" style="padding:3px 7px; font-size:11px;" onclick="deleteClient('${c.id}', '${String(c.name || '').replace(/'/g, "\\'")}')" title="Supprimer ce client">
             <i class="fa-solid fa-trash"></i>
           </button>
@@ -3527,10 +3691,12 @@ function renderSuppliersTable(list) {
         <button class="btn btn-sm btn-outline-primary" style="padding:3px 8px; font-size:11px; margin-right:3px;" onclick="navigateTo('fournisseur-detail', { id: '${s.id}' })" title="Voir la fiche détaillée de l'usine partenaire">
           <i class="fa-solid fa-industry"></i> Fiche
         </button>
-        ${isDirectorOrHigherUser() ? `
+        ${hasPermission('clients.manage') ? `
           <button class="btn btn-sm btn-outline-secondary" style="padding:3px 7px; font-size:11px; margin-right:3px;" onclick="editSupplierQuick('${s.id}')" title="Modifier ce fournisseur">
             <i class="fa-solid fa-pen"></i>
           </button>
+        ` : ''}
+        ${hasPermission('clients.delete') ? `
           <button class="btn btn-sm btn-danger" style="padding:3px 7px; font-size:11px;" onclick="deleteSupplier('${s.id}', '${String(s.name || '').replace(/'/g, "\\'")}')" title="Supprimer ce fournisseur">
             <i class="fa-solid fa-trash"></i>
           </button>
@@ -5816,14 +5982,15 @@ async function loadDashboard() {
   if (!res.success) return;
 
   const k = res.kpis;
-  document.getElementById('kpiCaJour').innerText = Number(k.ca_jour_fcfa).toLocaleString() + " FCFA";
-  document.getElementById('kpiCaJourEur').innerText = Number(k.ca_jour_eur).toLocaleString() + " €";
-  document.getElementById('kpiCaMois').innerText = Number(k.ca_mois_fcfa).toLocaleString() + " FCFA";
-  document.getElementById('kpiCaMoisEur').innerText = Number(k.ca_mois_eur).toLocaleString() + " €";
+  const elCaJour = document.getElementById('kpiCaJour');
+  if (elCaJour) elCaJour.innerText = Number(k.ca_jour_fcfa).toLocaleString() + " FCFA";
+  const elCaMois = document.getElementById('kpiCaMois');
+  if (elCaMois) elCaMois.innerText = Number(k.ca_mois_fcfa).toLocaleString() + " FCFA";
 
-  document.getElementById('kpiAcomptesEnCours').innerText = Number(k.total_acomptes_en_cours || 0).toLocaleString() + " FCFA";
-  document.getElementById('kpiValeurStock').innerText = Number(k.valeur_stock_achat_fcfa).toLocaleString() + " FCFA";
-  document.getElementById('kpiValeurStockEur').innerText = Number(k.valeur_stock_achat_eur).toLocaleString() + " €";
+  const elAcomptes = document.getElementById('kpiAcomptesEnCours');
+  if (elAcomptes) elAcomptes.innerText = Number(k.total_acomptes_en_cours || 0).toLocaleString() + " FCFA";
+  const elValStock = document.getElementById('kpiValeurStock');
+  if (elValStock) elValStock.innerText = Number(k.valeur_stock_achat_fcfa).toLocaleString() + " FCFA";
 
   const tbody = document.getElementById('tbodyDashboardPayments');
   tbody.innerHTML = '';
@@ -5838,14 +6005,12 @@ async function loadDashboard() {
   modes.forEach(m => {
     const val = (k.encaissements_par_mode && k.encaissements_par_mode[m.key]) || 0;
     const part = Math.round((val / totalAll) * 100);
-    const valEur = Math.round((val / (k.eur_rate || 655.957)) * 100) / 100;
 
     const tr = document.createElement('tr');
     tr.innerHTML = `
       <td><strong>${m.label}</strong></td>
       <td><strong>${val.toLocaleString()} FCFA</strong></td>
       <td>${part}%</td>
-      <td style="color:#64748b;">${valEur.toLocaleString()} €</td>
     `;
     tbody.appendChild(tr);
   });
@@ -6059,14 +6224,10 @@ function recalcQuoteTotals() {
   const tvaRate = companySettings && companySettings.tva_active ? (companySettings.tva_rate || 19.25) : 0;
   const tvaMontant = Math.round(netHt * (tvaRate / 100));
   const totalTtc = netHt + tvaMontant;
-  const eurRate = companySettings ? (companySettings.eur_rate || 655.957) : 655.957;
-  const totalEur = Math.round((totalTtc / eurRate) * 100) / 100;
-
   document.getElementById('quoteTotalHt').innerText = totalHt.toLocaleString() + ' FCFA';
   document.getElementById('quoteDiscountDisplay').innerText = '- ' + remise.toLocaleString() + ' FCFA';
   document.getElementById('quoteTvaDisplay').innerText = tvaMontant.toLocaleString() + ' FCFA';
   document.getElementById('quoteTotalTtc').innerText = totalTtc.toLocaleString() + ' FCFA';
-  document.getElementById('quoteTotalEur').innerText = totalEur.toLocaleString() + ' €';
 }
 
 async function submitNewQuote() {
@@ -6289,7 +6450,7 @@ async function loadShareholdersLedger() {
   const isSuperAdmin = isPlatformAdminUser();
 
   if (entries.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding:18px; color:#64748b;">Aucun mouvement actionnaire enregistré pour ce filtre.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:18px; color:#64748b;">Aucun mouvement actionnaire enregistré pour ce filtre.</td></tr>';
     return;
   }
 
@@ -6309,7 +6470,6 @@ async function loadShareholdersLedger() {
           : '<span class="status-pill green">💰 Apport Trésorerie (+)</span>'));
 
     const montant = Number(e.montant || 0);
-    const montantEur = e.montant_eur !== undefined ? Number(e.montant_eur) : Math.round((montant / eurRate) * 100) / 100;
     const safeLib = String(e.libelle || '').replace(/'/g, "\\'").replace(/"/g, '&quot;');
 
     return `
@@ -6326,7 +6486,6 @@ async function loadShareholdersLedger() {
         <td style="text-align:right; font-weight:800; color:${isAnnule ? '#94a3b8' : (isRemb ? '#dc2626' : '#059669')};">
           ${isRemb ? '-' : '+'}${montant.toLocaleString()} F
         </td>
-        <td style="text-align:right; color:#64748b;"><small>${montantEur.toLocaleString()} €</small></td>
         <td style="text-align:center;">
           ${!isAnnule && isSuperAdmin ? `
             <div style="display:flex; gap:4px; justify-content:center;">
@@ -6411,14 +6570,13 @@ async function loadExpensesTab() {
     const eurRate = companySettings ? (Number(companySettings.eur_rate) || 655.957) : 655.957;
 
     if (entries.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="10" style="text-align:center; padding:20px; color:#64748b;">Aucune dépense d\'exploitation trouvée pour ce filtre.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding:20px; color:#64748b;">Aucune dépense d\'exploitation trouvée pour ce filtre.</td></tr>';
       return;
     }
 
     tbody.innerHTML = entries.map(e => {
       const isAnnule = e.statut === 'ANNULE';
       const montant = Number(e.montant || 0);
-      const montantEur = e.montant_eur !== undefined ? Number(e.montant_eur) : Math.round((montant / eurRate) * 100) / 100;
       return `
         <tr>
           <td><small>${e.date ? new Date(e.date).toLocaleDateString('fr-FR') : '-'}</small></td>
@@ -6433,7 +6591,6 @@ async function loadExpensesTab() {
           <td style="text-align:right; font-weight:800; color:${isAnnule ? '#94a3b8' : '#dc2626'};">
             - ${montant.toLocaleString()} F
           </td>
-          <td style="text-align:right; color:#64748b;"><small>${montantEur.toLocaleString()} €</small></td>
           <td><small>${e.reference_piece || '-'}</small></td>
           <td style="text-align:center;">
             ${!isAnnule ? `
@@ -6633,14 +6790,13 @@ async function loadPartnersAccounting() {
           </div>
           <div style="display:flex; justify-content:space-between; align-items:center; font-size:10.5px; color:#64748b; margin-top:2px;">
             <span>Apports: <strong>${Number(p.total_apports_cca_fcfa || 0).toLocaleString()} F</strong> • Dépenses: <strong>${Number(p.total_depenses_directes_fcfa || 0).toLocaleString()} F</strong></span>
-            <span><strong>${Number(p.total_contribue_eur || 0).toLocaleString()} €</strong></span>
           </div>
         </div>
 
         <div style="background:#f0fdf4; border:1px solid #bbf7d0; padding:7px 10px; border-radius:6px; margin-bottom:10px; display:flex; justify-content:space-between; align-items:center;">
           <span style="font-size:11px; font-weight:700; color:#166534;">Solde Net CCA (dû) :</span>
           <span style="font-size:12.5px; font-weight:800; color:#15803d;">
-            ${Number(p.solde_cca_fcfa || 0).toLocaleString()} F <small style="font-weight:600;">(${Number(p.solde_cca_eur || 0).toLocaleString()} €)</small>
+            ${Number(p.solde_cca_fcfa || 0).toLocaleString()} FCFA
           </span>
         </div>
 
@@ -6683,7 +6839,7 @@ function openPartnerHistoryPanel(partnerId) {
     titleEl.innerHTML = `<i class="fa-solid fa-handshake text-primary"></i> Suivi détaillé : ${p.name} — <strong>% Argent Donné : ${p.contribution_percent || 0}%</strong> | <strong>% Final Attribué : ${p.share_percent || 0}%</strong>`;
   }
   if (sumEl) {
-    sumEl.innerHTML = `Total contribué : <strong>${Number(p.total_contribue_fcfa || 0).toLocaleString()} FCFA (${Number(p.total_contribue_eur || 0).toLocaleString()} €)</strong> • Remboursé : <strong>${Number(p.total_remboursements_fcfa || 0).toLocaleString()} F</strong> • Solde CCA : <strong style="color:#15803d;">${Number(p.solde_cca_fcfa || 0).toLocaleString()} FCFA</strong>${p.motif_ajustement ? ` • Motif droits : <em>${p.motif_ajustement}</em>` : ''}`;
+    sumEl.innerHTML = `Total contribué : <strong>${Number(p.total_contribue_fcfa || 0).toLocaleString()} FCFA</strong> • Remboursé : <strong>${Number(p.total_remboursements_fcfa || 0).toLocaleString()} F</strong> • Solde CCA : <strong style="color:#15803d;">${Number(p.solde_cca_fcfa || 0).toLocaleString()} FCFA</strong>${p.motif_ajustement ? ` • Motif droits : <em>${p.motif_ajustement}</em>` : ''}`;
   }
   if (btnAdd) {
     btnAdd.style.display = isSuperAdmin ? 'inline-flex' : 'none';
@@ -6692,7 +6848,7 @@ function openPartnerHistoryPanel(partnerId) {
 
   if (tbody) {
     if (!p.entries || p.entries.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:16px; color:#64748b;">Aucune contribution ou écriture enregistrée pour ce partenaire pour le moment.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:16px; color:#64748b;">Aucune contribution ou écriture enregistrée pour ce partenaire pour le moment.</td></tr>';
     } else {
       tbody.innerHTML = p.entries.map(e => {
         const isRemb = e.categorie === 'REMBOURSEMENT_ASSOCIE';
@@ -6709,7 +6865,6 @@ function openPartnerHistoryPanel(partnerId) {
             <td><strong>${e.libelle}</strong>${e.reference_piece ? `<br><small style="color:#64748b;">Réf: ${e.reference_piece}</small>` : ''}</td>
             <td><small>${e.compte_label || e.compte}</small></td>
             <td style="text-align:right; font-weight:800; color:${isRemb ? '#dc2626' : '#059669'};">${isRemb ? '-' : '+'}${Number(e.montant || 0).toLocaleString()} F</td>
-            <td style="text-align:right; color:#64748b;"><small>${Number(e.montant_eur || 0).toLocaleString()} €</small></td>
             <td style="text-align:center;">
               ${isSuperAdmin ? `
                 <button type="button" class="btn btn-sm btn-primary" style="padding:2px 7px; font-size:10.5px;" onclick="editPartnerContributionAmount('${e.id}', ${Number(e.montant || 0)}, '${safeLib}')" title="Modifier ce montant (Super Admin uniquement)">
@@ -7122,10 +7277,7 @@ function onPartnerExpenseCategoryChange() {
 }
 
 function updatePartnerExpenseEurConversion() {
-  const montant = Number(document.getElementById('peMontantInput').value) || 0;
-  const eurRate = companySettings ? (companySettings.eur_rate || 655.957) : 655.957;
-  const eur = Math.round((montant / eurRate) * 100) / 100;
-  document.getElementById('peEurPreview').innerText = eur.toLocaleString() + ' €';
+  // Tout est désormais affiché uniquement en FCFA
 }
 
 async function submitPartnerExpense() {
@@ -7529,10 +7681,7 @@ function onAccTypeChanged() {
 }
 
 function updateAccEurConversion() {
-  const montant = Number(document.getElementById('accMontantInput').value) || 0;
-  const eurRate = companySettings ? (companySettings.eur_rate || 655.957) : 655.957;
-  const eur = Math.round((montant / eurRate) * 100) / 100;
-  document.getElementById('accEurPreview').innerText = eur.toLocaleString() + ' €';
+  // Tout est désormais affiché uniquement en FCFA
 }
 
 async function submitAccountingEntry() {
@@ -7906,9 +8055,6 @@ function viewPrintReceipt(type, dataOrId) {
             <div style="font-size:16px; font-weight:800; color:#1e3a8a; border-top:2px solid #000; padding-top:4px; margin-top:4px;">
               TOTAL NET TTC : ${Number(quote.total_ttc).toLocaleString()} FCFA
             </div>
-            <div style="font-size:12px; color:#64748b; margin-top:2px;">
-              Soit environ : <strong>${quote.total_eur} €</strong> (Taux officiel: 655,957)
-            </div>
           </div>
         </div>
 
@@ -7942,7 +8088,6 @@ function populateSettingsForm() {
   document.getElementById('setCompanyMomo').value = companySettings.momo_merchant || '';
   document.getElementById('setCompanyOm').value = companySettings.om_merchant || '';
   document.getElementById('setCompanyAddress').value = companySettings.address || '';
-  document.getElementById('setCompanyEurRate').value = companySettings.eur_rate || 655.957;
 }
 
 async function saveCompanySettings() {
@@ -7955,8 +8100,7 @@ async function saveCompanySettings() {
     phone: document.getElementById('setCompanyPhone').value,
     momo_merchant: document.getElementById('setCompanyMomo').value,
     om_merchant: document.getElementById('setCompanyOm').value,
-    address: document.getElementById('setCompanyAddress').value,
-    eur_rate: parseFloat(document.getElementById('setCompanyEurRate').value) || 655.957
+    address: document.getElementById('setCompanyAddress').value
   };
 
   const res = await api('/api/company', 'PUT', updated);

@@ -1,6 +1,105 @@
 // GRUND MATERIALS — Valeurs par défaut de démarrage (base vide D1 ou local)
 // Aucune donnée métier réelle / privée ici.
 
+const DEFAULT_ROLE_PERMISSIONS = {
+  partenaire: {
+    'products.create_edit': true,
+    'products.delete': true,
+    'stock.entry': true,
+    'stock.loss': true,
+    'stock.history': true,
+    'categories.manage': true,
+    'pos.sell': true,
+    'pos.discount': true,
+    'caisse.manage': true,
+    'quotes.manage': true,
+    'clients.manage': true,
+    'clients.delete': true,
+    'credits.collect': true,
+    'orders.manage': true,
+    'commerciaux.manage': true,
+    'dashboard.view': true,
+    'accounting.view': true,
+    'accounting.write': true,
+    'actionnariat.view': true,
+    'audit.view': true,
+    'settings.company': true,
+    'users.manage': true
+  },
+  directeur: {
+    'products.create_edit': true,
+    'products.delete': false,
+    'stock.entry': true,
+    'stock.loss': true,
+    'stock.history': true,
+    'categories.manage': true,
+    'pos.sell': true,
+    'pos.discount': true,
+    'caisse.manage': true,
+    'quotes.manage': true,
+    'clients.manage': true,
+    'clients.delete': false,
+    'credits.collect': true,
+    'orders.manage': true,
+    'commerciaux.manage': true,
+    'dashboard.view': true,
+    'accounting.view': false,
+    'accounting.write': false,
+    'actionnariat.view': false,
+    'audit.view': false,
+    'settings.company': true,
+    'users.manage': false
+  },
+  employe: {
+    'products.create_edit': false,
+    'products.delete': false,
+    'stock.entry': true,
+    'stock.loss': false,
+    'stock.history': false,
+    'categories.manage': false,
+    'pos.sell': true,
+    'pos.discount': true,
+    'caisse.manage': true,
+    'quotes.manage': true,
+    'clients.manage': true,
+    'clients.delete': false,
+    'credits.collect': true,
+    'orders.manage': true,
+    'commerciaux.manage': false,
+    'dashboard.view': false,
+    'accounting.view': false,
+    'accounting.write': false,
+    'actionnariat.view': false,
+    'audit.view': false,
+    'settings.company': false,
+    'users.manage': false
+  },
+  commercial: {
+    'products.create_edit': false,
+    'products.delete': false,
+    'stock.entry': false,
+    'stock.loss': false,
+    'stock.history': false,
+    'categories.manage': false,
+    'pos.sell': false,
+    'pos.discount': false,
+    'caisse.manage': false,
+    'quotes.manage': false,
+    'clients.manage': false,
+    'clients.delete': false,
+    'credits.collect': false,
+    'orders.manage': false,
+    'commerciaux.manage': false,
+    'dashboard.view': false,
+    'accounting.view': false,
+    'accounting.write': false,
+    'actionnariat.view': false,
+    'audit.view': false,
+    'settings.company': false,
+    'users.manage': false
+  }
+};
+
 const DEFAULT_COMPANY = {
   name: "GRUND MATERIALS",
   slogan: "Spécialiste Carrelage Grand Format & Tôles Bac Alu au Cameroun",
@@ -25,6 +124,7 @@ const DEFAULT_COMPANY = {
   max_discount_percent: 7.0,
   enable_partial_exits: true,
   capital_social_fcfa: 5000000,
+  role_permissions: DEFAULT_ROLE_PERMISSIONS,
   partners: [
     {
       id: "partner_1",
@@ -171,6 +271,7 @@ function cloneDefault(key) {
 }
 
 module.exports = {
+  DEFAULT_ROLE_PERMISSIONS,
   DEFAULT_COLLECTIONS,
   cloneDefault
 };
