@@ -39,7 +39,8 @@
       "d1_databases": [
         {
           "binding": "DB",
-          "database_name": "grund-materials-db-test"
+          "database_name": "grund-materials-db-test",
+          "database_id": "f226deac-92b3-46fb-8d8f-4eea895cb680"
         }
       ],
       "observability": {

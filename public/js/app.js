@@ -925,10 +925,12 @@ function switchTab(tabId) {
         'tab-sales-history',
         'tab-stock-history',
         'tab-dashboard',
-        'tab-settings'
+        'tab-settings',
+        'tab-settings-company',
+        'tab-settings-categories'
       ];
       if (!allowedDirecteur.includes(tabId)) {
-        showAppToast("Accès Réservé", "La comptabilité actionnaires et l'audit sont réservés aux Partenaires et à l'Administrateur de Plateforme.", "warning", 3500);
+        showAppToast("Accès Réservé", "Cette section est réservée aux Partenaires et à l'Administrateur de Plateforme.", "warning", 3500);
         tabId = 'tab-dashboard';
       }
     }
@@ -940,7 +942,8 @@ function switchTab(tabId) {
   const targetPane = document.getElementById(tabId);
   if (targetPane) targetPane.classList.add('active');
 
-  const targetBtn = document.querySelector(`.sidebar-nav [data-tab="${tabId}"]`);
+  const sidebarTabKey = tabId.startsWith('tab-settings-') ? 'tab-settings' : tabId;
+  const targetBtn = document.querySelector(`.sidebar-nav [data-tab="${sidebarTabKey}"]`);
   if (targetBtn) targetBtn.classList.add('active');
 
   const isComm = currentUser && currentUser.role === 'commercial';
@@ -959,7 +962,10 @@ function switchTab(tabId) {
     'tab-comptabilite': '📒 Comptabilité Générale & Trésorerie',
     'tab-dashboard': '📊 Tableau de Bord & Indicateurs',
     'tab-audit': '🛡️ Journal d\'Audit & Contrôle',
-    'tab-settings': '⚙️ Paramètres Société & Catégories'
+    'tab-settings': '⚙️ Paramètres & Administration',
+    'tab-settings-company': '🏢 Identité Société & Fiscalité',
+    'tab-settings-categories': '📦 Catégories de Matériaux',
+    'tab-settings-users': '👥 Comptes Utilisateurs & Rôles'
   };
   document.getElementById('topBarTitle').innerText = titles[tabId] || getCompanyDisplayName();
 
@@ -977,7 +983,10 @@ function switchTab(tabId) {
   if (tabId === 'tab-comptabilite') loadAccounting();
   if (tabId === 'tab-dashboard') loadDashboard();
   if (tabId === 'tab-audit') loadAuditLogs();
-  if (tabId === 'tab-settings') { populateSettingsForm(); loadCategoriesSettings(); renderUsersManagementSection(); }
+  if (tabId === 'tab-settings') renderSettingsHub();
+  if (tabId === 'tab-settings-company') populateSettingsForm();
+  if (tabId === 'tab-settings-categories') loadCategoriesSettings();
+  if (tabId === 'tab-settings-users') { cancelEditUser(); renderUsersManagementSection(); }
 
   // Support direct URL hash navigation and browser history
   const routeAliases = {
@@ -995,7 +1004,10 @@ function switchTab(tabId) {
     'tab-comptabilite': 'comptabilite',
     'tab-dashboard': 'dashboard',
     'tab-audit': 'audit',
-    'tab-settings': 'parametres'
+    'tab-settings': 'parametres',
+    'tab-settings-company': 'parametres-societe',
+    'tab-settings-categories': 'parametres-categories',
+    'tab-settings-users': 'parametres-utilisateurs'
   };
   const targetHash = '#' + (routeAliases[tabId] || tabId);
   if (window.location.hash !== targetHash && !window.location.hash.startsWith('#client-detail') && !window.location.hash.startsWith('#fournisseur-detail') && !window.location.hash.startsWith('#commercial-detail')) {
@@ -1318,14 +1330,17 @@ async function switchActiveUser(userId) {
   } else if (currentUser.role === 'commercial') {
     switchTab('tab-commerciaux');
   } else if (currentUser.role === 'directeur') {
-    if (['tab-actionnariat', 'tab-depenses', 'tab-comptabilite', 'tab-audit'].includes(activeTabId)) {
+    if (['tab-actionnariat', 'tab-depenses', 'tab-comptabilite', 'tab-audit', 'tab-settings-users'].includes(activeTabId)) {
       switchTab('tab-dashboard');
+    } else if (activeTabId === 'tab-settings') {
+      renderSettingsHub();
     }
   } else if (isPartnerOrHigherUser()) {
     if (activeTabId === 'tab-actionnariat') loadActionnariatTab();
     if (activeTabId === 'tab-depenses') loadExpensesTab();
     if (activeTabId === 'tab-comptabilite') loadAccounting();
-    if (activeTabId === 'tab-settings') renderUsersManagementSection();
+    if (activeTabId === 'tab-settings') renderSettingsHub();
+    if (activeTabId === 'tab-settings-users') renderUsersManagementSection();
   }
 }
 
@@ -1525,24 +1540,53 @@ function applyRolePermissions() {
 }
 
 /* ==========================================================================
-   GESTION DES UTILISATEURS & RÔLES (ADMIN PLATEFORME vs PARTENAIRES)
+   HUB PARAMÈTRES & GESTION CRUD COMPLÈTE DES UTILISATEURS
    ========================================================================== */
+function renderSettingsHub() {
+  const isPartnerOrUp = isPartnerOrHigherUser();
+  const elCompName = document.getElementById('hubCompanyNamePreview');
+  const elRate = document.getElementById('hubCompanyRateBadge');
+  const elCatCount = document.getElementById('hubCategoriesCountBadge');
+  const elUsersCount = document.getElementById('hubUsersCountBadge');
+  const elPartnersCount = document.getElementById('hubPartnersCountBadge');
+
+  if (elCompName) elCompName.innerText = getCompanyDisplayName();
+  if (elRate) {
+    const rate = (companySettings && companySettings.eur_rate) ? Number(companySettings.eur_rate).toLocaleString() : '655.957';
+    elRate.innerText = `1 EUR = ${rate} FCFA`;
+  }
+  if (elCatCount) elCatCount.innerText = `${(categoriesList || []).length} catégorie(s)`;
+  if (elUsersCount) elUsersCount.innerText = `${(usersList || []).length} compte(s)`;
+  if (elPartnersCount) {
+    const pCount = (companySettings && Array.isArray(companySettings.partners)) ? companySettings.partners.length : 0;
+    elPartnersCount.innerText = `${pCount} actionnaire(s)`;
+  }
+
+  ['hubCardUsersLink', 'hubCardActionnariatLink', 'hubCardAuditLink'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = isPartnerOrUp ? 'flex' : 'none';
+  });
+}
+
 function renderUsersManagementSection() {
   const card = document.getElementById('cardUsersManagement');
+  const formBox = document.getElementById('cardUsersFormBox');
   if (!card) return;
 
   if (!isPartnerOrHigherUser()) {
     card.style.display = 'none';
+    if (formBox) formBox.style.display = 'none';
     return;
   }
   card.style.display = 'block';
+  if (formBox) formBox.style.display = 'block';
 
   const isSuperAdmin = isPlatformAdminUser();
   const hint = document.getElementById('usersRoleRuleHint');
   if (hint) {
     hint.innerHTML = isSuperAdmin
-      ? '<strong style="color:#dc2626;">Mode Administrateur Plateforme :</strong> Vous pouvez ajouter des <strong>Actionnaires / Partenaires</strong>, le <strong>Directeur</strong>, les <strong>Employés</strong> et gérer tous les comptes.'
-      : '<strong style="color:#7c3aed;">Mode Partenaire :</strong> Vous pouvez ajouter le <strong>Directeur</strong> et les <strong>Employés</strong>. L\'ajout d\'Actionnaires / Partenaires est réservé à l\'Administrateur de Plateforme.';
+      ? '<strong style="color:#dc2626;">Mode Administrateur Plateforme :</strong> CRUD complet sur tous les rôles (Actionnaires, Directeur, Employés, Commerciaux, Super Admin), réinitialisation MDP et activation/désactivation.'
+      : '<strong style="color:#7c3aed;">Mode Partenaire :</strong> CRUD complet sur le <strong>Directeur</strong>, les <strong>Employés</strong> et les <strong>Commerciaux</strong>. Les comptes Actionnaires / Super Admin sont gérés par le Super Admin.';
   }
 
   // Remplir le sélecteur de rôles autorisés pour l'utilisateur connecté
@@ -1554,17 +1598,19 @@ function renderUsersManagementSection() {
           { value: 'partenaire', label: '🤝 Partenaire / Actionnaire' },
           { value: 'directeur', label: '💼 Directeur / Gérant Boutique' },
           { value: 'employe', label: '🛒 Employé(e) Boutique' },
+          { value: 'commercial', label: '📣 Commercial / Apporteur' },
           { value: 'super_admin', label: '🛡️ Administrateur de Plateforme' }
         ]
       : [
           { value: 'directeur', label: '💼 Directeur / Gérant Boutique' },
-          { value: 'employe', label: '🛒 Employé(e) Boutique' }
+          { value: 'employe', label: '🛒 Employé(e) Boutique' },
+          { value: 'commercial', label: '📣 Commercial / Apporteur' }
         ];
     roleSel.innerHTML = roleOptions.map(o => `<option value="${o.value}">${o.label}</option>`).join('');
     if (prev && roleOptions.some(o => o.value === prev)) roleSel.value = prev;
   }
 
-  // Option Super Admin : lier le nouveau compte à un actionnaire existant
+  // Option Super Admin : lier le compte à un actionnaire existant
   const partnerWrap = document.getElementById('newUserPartnerWrap');
   const partnerSel = document.getElementById('newUserPartnerSelect');
   if (partnerWrap) partnerWrap.style.display = isSuperAdmin ? 'block' : 'none';
@@ -1584,15 +1630,35 @@ function renderUsersManagementSection() {
   const tbody = document.getElementById('tbodyUsersManagement');
   if (!tbody) return;
 
+  const searchTerm = (document.getElementById('searchUsersInput')?.value || '').trim().toLowerCase();
+  const roleFilter = document.getElementById('filterUsersRole')?.value || '';
+
+  const filteredUsers = (usersList || []).filter(u => {
+    if (roleFilter && u.role !== roleFilter) return false;
+    if (searchTerm) {
+      const hay = `${u.name || ''} ${u.username || ''} ${u.phone || ''} ${u.roleLabel || ''}`.toLowerCase();
+      if (!hay.includes(searchTerm)) return false;
+    }
+    return true;
+  });
+
+  const filtBadge = document.getElementById('usersFilteredCountBadge');
+  if (filtBadge) filtBadge.innerText = `${filteredUsers.length} affiché(s)`;
+
   const partnersAll = (partnersAccountingData && partnersAccountingData.partners)
     ? partnersAccountingData.partners
     : ((companySettings && Array.isArray(companySettings.partners)) ? companySettings.partners : []);
 
-  tbody.innerHTML = (usersList || []).map(u => {
+  if (filteredUsers.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:22px; color:#6b7280;">Aucun compte utilisateur trouvé pour ce filtre.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = filteredUsers.map(u => {
     const m = getRoleDisplayMeta(u.role);
     const isSelf = currentUser && u.id === currentUser.id;
     const canManage = isSuperAdmin || ['directeur', 'employe', 'commercial'].includes(u.role);
-    const canToggle = !isSelf && canManage;
+    const canToggleOrDelete = !isSelf && canManage;
     const linkedPartner = partnersAll.find(p => p.user_id === u.id || p.id === u.partner_id);
     const safeName = String(u.name || '').replace(/'/g, "\\'");
     return `
@@ -1614,20 +1680,86 @@ function renderUsersManagementSection() {
         <td style="text-align:center;">
           <div style="display:flex; gap:5px; justify-content:center; flex-wrap:wrap;">
             ${canManage ? `
-              <button type="button" class="btn btn-sm btn-outline-primary" style="padding:3px 8px; font-size:11px;" onclick="resetUserPassword('${u.id}', '${safeName}')" title="Définir un nouveau mot de passe">
+              <button type="button" class="btn btn-sm btn-primary" style="padding:4px 8px; font-size:11px;" onclick="startEditUser('${u.id}')" title="Modifier ce compte utilisateur">
+                <i class="fa-solid fa-pen"></i> Modifier
+              </button>
+              <button type="button" class="btn btn-sm btn-outline-primary" style="padding:4px 8px; font-size:11px;" onclick="resetUserPassword('${u.id}', '${safeName}')" title="Réinitialiser le mot de passe">
                 <i class="fa-solid fa-key"></i> MDP
               </button>
             ` : ''}
-            ${canToggle ? `
-              <button type="button" class="btn btn-sm ${u.active !== false ? 'btn-warning' : 'btn-success'}" style="padding:3px 8px; font-size:11px;" onclick="toggleUserActiveStatus('${u.id}', ${u.active === false ? 'true' : 'false'})">
+            ${canToggleOrDelete ? `
+              <button type="button" class="btn btn-sm ${u.active !== false ? 'btn-warning' : 'btn-success'}" style="padding:4px 8px; font-size:11px;" onclick="toggleUserActiveStatus('${u.id}', ${u.active === false ? 'true' : 'false'})" title="${u.active !== false ? 'Désactiver le compte' : 'Réactiver le compte'}">
                 <i class="fa-solid ${u.active !== false ? 'fa-user-slash' : 'fa-user-check'}"></i> ${u.active !== false ? 'Désactiver' : 'Réactiver'}
               </button>
-            ` : `<span style="font-size:11px; color:#94a3b8; align-self:center;">${isSelf ? 'Compte actif' : '🔒 Protégé'}</span>`}
+              <button type="button" class="btn btn-sm btn-danger" style="padding:4px 8px; font-size:11px;" onclick="deleteUserAccount('${u.id}', '${safeName}')" title="Supprimer définitivement ce compte">
+                <i class="fa-solid fa-trash"></i>
+              </button>
+            ` : (!canManage ? `<span style="font-size:11px; color:#94a3b8; align-self:center;">🔒 Protégé</span>` : `<span style="font-size:10.5px; color:#6b7280; align-self:center;">(Votre compte)</span>`)}
           </div>
         </td>
       </tr>
     `;
   }).join('');
+}
+
+function startEditUser(userId) {
+  const u = (usersList || []).find(it => it.id === userId);
+  if (!u) return;
+
+  const partnersAll = (partnersAccountingData && partnersAccountingData.partners)
+    ? partnersAccountingData.partners
+    : ((companySettings && Array.isArray(companySettings.partners)) ? companySettings.partners : []);
+  const linkedPartner = partnersAll.find(p => p.user_id === u.id || p.id === u.partner_id);
+
+  document.getElementById('editUserId').value = u.id;
+  document.getElementById('newUserNameInput').value = u.name || '';
+  document.getElementById('newUserUsernameInput').value = u.username || '';
+  document.getElementById('newUserPasswordInput').value = '';
+  document.getElementById('newUserPhoneInput').value = u.phone || '';
+  document.getElementById('newUserPinInput').value = u.pin || '';
+
+  const roleSel = document.getElementById('newUserRoleSelect');
+  if (roleSel && Array.from(roleSel.options).some(o => o.value === u.role)) {
+    roleSel.value = u.role;
+  }
+  const partnerSel = document.getElementById('newUserPartnerSelect');
+  if (partnerSel) {
+    partnerSel.value = linkedPartner ? linkedPartner.id : '';
+  }
+
+  const titleEl = document.getElementById('userFormCardTitle');
+  const passLabel = document.getElementById('newUserPasswordLabel');
+  const btnSubmit = document.getElementById('btnSubmitUserForm');
+  const btnCancel = document.getElementById('btnCancelUserEdit');
+
+  if (titleEl) titleEl.innerHTML = `<i class="fa-solid fa-user-pen text-primary"></i> Modifier le compte : ${u.name}`;
+  if (passLabel) passLabel.innerText = 'Nouveau mot de passe (optionnel)';
+  if (btnSubmit) btnSubmit.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Enregistrer';
+  if (btnCancel) btnCancel.style.display = 'inline-flex';
+
+  const formBox = document.getElementById('cardUsersFormBox');
+  if (formBox) formBox.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function cancelEditUser() {
+  const idEl = document.getElementById('editUserId');
+  if (idEl) idEl.value = '';
+  ['newUserNameInput', 'newUserUsernameInput', 'newUserPasswordInput', 'newUserPhoneInput', 'newUserPinInput'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  });
+  const pSel = document.getElementById('newUserPartnerSelect');
+  if (pSel) pSel.value = '';
+
+  const titleEl = document.getElementById('userFormCardTitle');
+  const passLabel = document.getElementById('newUserPasswordLabel');
+  const btnSubmit = document.getElementById('btnSubmitUserForm');
+  const btnCancel = document.getElementById('btnCancelUserEdit');
+
+  if (titleEl) titleEl.innerHTML = '<i class="fa-solid fa-user-plus text-primary"></i> Créer un nouveau compte utilisateur';
+  if (passLabel) passLabel.innerText = 'Mot de passe * (min. 6 car.)';
+  if (btnSubmit) btnSubmit.innerHTML = '<i class="fa-solid fa-plus"></i> Créer le Compte';
+  if (btnCancel) btnCancel.style.display = 'none';
 }
 
 async function resetUserPassword(userId, userName) {
@@ -1646,52 +1778,84 @@ async function resetUserPassword(userId, userName) {
 }
 
 async function submitNewUserForm() {
+  const editId = (document.getElementById('editUserId')?.value || '').trim();
   const name = document.getElementById('newUserNameInput')?.value.trim();
   const username = document.getElementById('newUserUsernameInput')?.value.trim();
   const password = document.getElementById('newUserPasswordInput')?.value.trim() || '';
   const role = document.getElementById('newUserRoleSelect')?.value;
   const phone = document.getElementById('newUserPhoneInput')?.value.trim();
   const pin = document.getElementById('newUserPinInput')?.value.trim();
-  const partner_id = document.getElementById('newUserPartnerSelect')?.value || null;
+  const partner_id = document.getElementById('newUserPartnerSelect')?.value || '';
 
   if (!name || !username || !role) {
     showAppToast("Champs requis", "Veuillez renseigner le nom, l'identifiant et le rôle.", "warning");
     return;
   }
-  if (password.length < 6) {
+
+  if (!editId && password.length < 6) {
     showAppToast("Mot de passe requis", "Veuillez saisir un mot de passe d'au moins 6 caractères.", "warning");
     return;
   }
+  if (editId && password && password.length < 6) {
+    showAppToast("Mot de passe trop court", "Le nouveau mot de passe doit contenir au moins 6 caractères.", "warning");
+    return;
+  }
 
-  const res = await api('/api/users', 'POST', {
-    name,
-    username,
-    password,
-    role,
-    phone,
-    pin: pin || undefined,
-    partner_id: partner_id || undefined
-  });
+  let res;
+  if (editId) {
+    const payload = {
+      name,
+      username,
+      role,
+      phone,
+      pin: pin || undefined,
+      partner_id: isPlatformAdminUser() ? (partner_id || null) : undefined
+    };
+    if (password) payload.password = password;
+    res = await api(`/api/users/${editId}`, 'PUT', payload);
+  } else {
+    res = await api('/api/users', 'POST', {
+      name,
+      username,
+      password,
+      role,
+      phone,
+      pin: pin || undefined,
+      partner_id: partner_id || undefined
+    });
+  }
 
   if (res.success && res.user) {
-    document.getElementById('newUserNameInput').value = '';
-    document.getElementById('newUserUsernameInput').value = '';
-    const passEl = document.getElementById('newUserPasswordInput');
-    if (passEl) passEl.value = '';
-    document.getElementById('newUserPhoneInput').value = '';
-    document.getElementById('newUserPinInput').value = '';
-    const pSel = document.getElementById('newUserPartnerSelect');
-    if (pSel) pSel.value = '';
-    await loadUsers();
+    cancelEditUser();
+    await Promise.all([loadUsers(), loadCompany()]);
     renderUsersManagementSection();
+    renderSettingsHub();
     showAppToast(
-      "Compte Créé",
-      `${res.user.name} (${res.user.roleLabel}) ajouté ! Identifiant : ${res.user.username}`,
+      editId ? "Compte Modifié" : "Compte Créé",
+      res.message || `${res.user.name} enregistré avec succès.`,
       "success",
-      6000
+      5000
     );
   } else {
-    showAppToast("Création refusée", res.message || "Impossible de créer ce compte.", "error", 4500);
+    showAppToast("Opération refusée", res.message || "Impossible d'enregistrer ce compte.", "error", 4500);
+  }
+}
+
+async function deleteUserAccount(userId, userName) {
+  if (!confirm(`Voulez-vous vraiment SUPPRIMER DÉFINITIVEMENT le compte de "${userName}" ?\nCette action est irréversible (si vous souhaitez simplement bloquer l'accès temporairement, utilisez "Désactiver").`)) {
+    return;
+  }
+  const res = await api(`/api/users/${userId}`, 'DELETE');
+  if (res.success) {
+    if (document.getElementById('editUserId')?.value === userId) {
+      cancelEditUser();
+    }
+    await Promise.all([loadUsers(), loadCompany()]);
+    renderUsersManagementSection();
+    renderSettingsHub();
+    showAppToast("Compte Supprimé", res.message, "success", 4500);
+  } else {
+    showAppToast("Suppression refusée", res.message || "Impossible de supprimer ce compte.", "error", 4500);
   }
 }
 
@@ -1844,6 +2008,12 @@ function navigateTo(route, params = {}) {
     newHash = '#audit';
   } else if (route === 'settings' || route === 'parametres' || route === 'tab-settings') {
     newHash = '#parametres';
+  } else if (route === 'parametres-societe' || route === 'tab-settings-company') {
+    newHash = '#parametres-societe';
+  } else if (route === 'parametres-categories' || route === 'tab-settings-categories') {
+    newHash = '#parametres-categories';
+  } else if (route === 'parametres-utilisateurs' || route === 'tab-settings-users') {
+    newHash = '#parametres-utilisateurs';
   } else {
     newHash = '#' + route;
   }
@@ -2006,6 +2176,21 @@ function handleAppRouting() {
       switchTab('tab-settings');
       break;
 
+    case 'parametres-societe':
+    case 'tab-settings-company':
+      switchTab('tab-settings-company');
+      break;
+
+    case 'parametres-categories':
+    case 'tab-settings-categories':
+      switchTab('tab-settings-categories');
+      break;
+
+    case 'parametres-utilisateurs':
+    case 'tab-settings-users':
+      switchTab('tab-settings-users');
+      break;
+
     default:
       if (document.getElementById(routePart)) {
         switchTab(routePart);
@@ -2021,6 +2206,10 @@ async function loadCategories() {
   if (res.success) {
     categoriesList = res.categories;
     populateCategorySelects();
+    const catCountEl = document.getElementById('categoriesPageCountBadge');
+    if (catCountEl) catCountEl.innerText = `${categoriesList.length} catégorie(s)`;
+    const hubCatEl = document.getElementById('hubCategoriesCountBadge');
+    if (hubCatEl) hubCatEl.innerText = `${categoriesList.length} catégorie(s)`;
   }
 }
 
@@ -6471,6 +6660,10 @@ async function loadCategoriesSettings() {
     }
     categoriesList = res.categories;
     populateCategorySelects();
+    const catCountEl = document.getElementById('categoriesPageCountBadge');
+    if (catCountEl) catCountEl.innerText = `${categoriesList.length} catégorie(s)`;
+    const hubCatEl = document.getElementById('hubCategoriesCountBadge');
+    if (hubCatEl) hubCatEl.innerText = `${categoriesList.length} catégorie(s)`;
 
     if (categoriesList.length === 0) {
       tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; color:#64748b;">Aucune catégorie enregistrée.</td></tr>';

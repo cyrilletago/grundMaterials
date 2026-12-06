@@ -503,6 +503,193 @@ app.put('/api/users/profile', async (req, res) => {
   res.json({ success: true, user: sanitizeUser(users[idx], true), message: "Profil mis à jour avec succès" });
 });
 
+// UPDATE utilisateur (CRUD complet — Super Admin tous rôles, Partenaire : Directeur/Employé/Commercial)
+app.put('/api/users/:id', async (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!isPartnerOrHigher(authUser)) {
+    return res.status(403).json({
+      success: false,
+      message: "Action réservée à l'Administrateur de Plateforme ou aux Partenaires."
+    });
+  }
+
+  const users = DB.getUsers();
+  const idx = users.findIndex(u => u.id === req.params.id);
+  if (idx === -1) {
+    return res.status(404).json({ success: false, message: "Utilisateur introuvable." });
+  }
+
+  const target = users[idx];
+  const isSuperAdmin = isPlatformAdmin(authUser);
+
+  if (!isSuperAdmin && !['directeur', 'employe', 'commercial'].includes(target.role)) {
+    return res.status(403).json({
+      success: false,
+      message: "Seul l'Administrateur de Plateforme peut modifier un compte Partenaire ou Administrateur."
+    });
+  }
+
+  const { name, username, password, role, roleLabel, phone, pin, partner_id } = req.body || {};
+
+  if (name !== undefined && !String(name).trim()) {
+    return res.status(400).json({ success: false, message: "Le nom complet ne peut pas être vide." });
+  }
+
+  if (username !== undefined) {
+    const cleanUsername = String(username).trim().toLowerCase();
+    if (!cleanUsername) {
+      return res.status(400).json({ success: false, message: "L'identifiant de connexion est obligatoire." });
+    }
+    const duplicate = users.find((u, i) => i !== idx && u.username && u.username.toLowerCase() === cleanUsername);
+    if (duplicate) {
+      return res.status(400).json({ success: false, message: `L'identifiant "${cleanUsername}" est déjà utilisé.` });
+    }
+    users[idx].username = cleanUsername;
+  }
+
+  if (role !== undefined) {
+    const cleanRole = String(role).trim().toLowerCase();
+    const allowedAll = ['super_admin', 'partenaire', 'directeur', 'employe', 'commercial'];
+    if (!allowedAll.includes(cleanRole)) {
+      return res.status(400).json({ success: false, message: `Rôle invalide : ${role}` });
+    }
+    if (!isSuperAdmin && !['directeur', 'employe', 'commercial'].includes(cleanRole)) {
+      return res.status(403).json({
+        success: false,
+        message: "Seul l'Administrateur de Plateforme peut attribuer le rôle Partenaire ou Administrateur."
+      });
+    }
+    // Empêcher de retirer le rôle super_admin au dernier Super Admin actif
+    if (target.role === 'super_admin' && cleanRole !== 'super_admin') {
+      const otherActiveAdmins = users.filter((u, i) => i !== idx && u.role === 'super_admin' && u.active !== false);
+      if (otherActiveAdmins.length === 0) {
+        return res.status(400).json({
+          success: false,
+          message: "Impossible de changer le rôle du dernier Administrateur de Plateforme actif."
+        });
+      }
+    }
+    users[idx].role = cleanRole;
+    users[idx].roleLabel = (roleLabel && String(roleLabel).trim())
+      ? String(roleLabel).trim()
+      : (ROLE_DEFAULT_LABELS[cleanRole] || cleanRole.toUpperCase());
+  } else if (roleLabel && String(roleLabel).trim()) {
+    users[idx].roleLabel = String(roleLabel).trim();
+  }
+
+  if (name !== undefined) users[idx].name = String(name).trim();
+  if (phone !== undefined) users[idx].phone = String(phone).trim();
+  if (pin !== undefined && String(pin).trim()) users[idx].pin = String(pin).trim();
+
+  if (password && String(password).trim()) {
+    const cleanPass = String(password).trim();
+    if (cleanPass.length < 6) {
+      return res.status(400).json({ success: false, message: "Le mot de passe doit contenir au moins 6 caractères." });
+    }
+    users[idx].password = await hashPassword(cleanPass);
+  }
+
+  // Mise à jour du lien optionnel actionnaire (Super Admin uniquement)
+  if (isSuperAdmin && partner_id !== undefined) {
+    const newPartnerId = partner_id ? String(partner_id).trim() : null;
+    users[idx].partner_id = newPartnerId;
+    const company = DB.getCompany();
+    if (Array.isArray(company.partners)) {
+      company.partners.forEach(p => {
+        if (p.user_id === users[idx].id && p.id !== newPartnerId) {
+          p.user_id = null;
+        }
+        if (newPartnerId && p.id === newPartnerId) {
+          p.user_id = users[idx].id;
+        }
+      });
+      DB.saveCompany(company);
+    }
+  }
+
+  DB.saveUsers(users);
+
+  // Synchroniser avec la fiche commercial si applicable
+  if (users[idx].role === 'commercial' && users[idx].commercial_id) {
+    const comms = DB.getCommerciaux();
+    const cIdx = comms.findIndex(c => c.id === users[idx].commercial_id);
+    if (cIdx !== -1) {
+      comms[cIdx].name = users[idx].name;
+      comms[cIdx].phone = users[idx].phone || '';
+      DB.saveCommerciaux(comms);
+    }
+  }
+
+  DB.logAudit(authUser, "MODIFICATION_UTILISATEUR", `Modification du compte ${users[idx].name} (${users[idx].username} — ${users[idx].role})`, "ADMIN");
+  res.json({
+    success: true,
+    user: sanitizeUser(users[idx], isSuperAdmin),
+    message: `Compte "${users[idx].name}" mis à jour avec succès.`
+  });
+});
+
+// DELETE utilisateur (CRUD complet — avec garde-fous sécurité)
+app.delete('/api/users/:id', (req, res) => {
+  const authUser = getAuthUser(req);
+  const realUser = getRealAuthUser(req);
+  if (!isPartnerOrHigher(authUser)) {
+    return res.status(403).json({
+      success: false,
+      message: "Action réservée à l'Administrateur de Plateforme ou aux Partenaires."
+    });
+  }
+
+  const users = DB.getUsers();
+  const idx = users.findIndex(u => u.id === req.params.id);
+  if (idx === -1) {
+    return res.status(404).json({ success: false, message: "Utilisateur introuvable." });
+  }
+
+  const target = users[idx];
+  if (target.id === authUser.id || (realUser && target.id === realUser.id)) {
+    return res.status(400).json({ success: false, message: "Vous ne pouvez pas supprimer votre propre compte." });
+  }
+
+  if (!isPlatformAdmin(authUser) && !['directeur', 'employe', 'commercial'].includes(target.role)) {
+    return res.status(403).json({
+      success: false,
+      message: "Seul l'Administrateur de Plateforme peut supprimer un compte Partenaire ou Administrateur."
+    });
+  }
+
+  if (target.role === 'super_admin') {
+    const otherActiveAdmins = users.filter((u, i) => i !== idx && u.role === 'super_admin' && u.active !== false);
+    if (otherActiveAdmins.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Impossible de supprimer le dernier Administrateur de Plateforme actif."
+      });
+    }
+  }
+
+  // Détacher proprement de toute fiche actionnaire liée (l'actionnaire reste intact sans compte)
+  const company = DB.getCompany();
+  if (Array.isArray(company.partners)) {
+    let changed = false;
+    company.partners.forEach(p => {
+      if (p.user_id === target.id) {
+        p.user_id = null;
+        changed = true;
+      }
+    });
+    if (changed) DB.saveCompany(company);
+  }
+
+  users.splice(idx, 1);
+  DB.saveUsers(users);
+  DB.logAudit(authUser, "SUPPRESSION_UTILISATEUR", `Suppression définitive du compte ${target.name} (${target.username} — ${target.role})`, "ADMIN");
+
+  res.json({
+    success: true,
+    message: `Compte "${target.name}" (${target.username}) supprimé définitivement.`
+  });
+});
+
 // ==========================================
 // 2. COMPANY & SETTINGS
 // ==========================================

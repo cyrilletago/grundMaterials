@@ -2362,153 +2362,290 @@
     <!-- ====================================================================
          ÉCRAN 9 : PARAMÈTRES SOCIÉTÉ
          ==================================================================== -->
+    <!-- ====================================================================
+         ÉCRAN : HUB PARAMÈTRES & ADMINISTRATION (CHAQUE BLOC A SA PAGE DÉDIÉE)
+         ==================================================================== -->
     <section id="tab-settings" class="tab-pane">
       <div class="screen-header">
         <div>
-          <h2>⚙️ Paramètres Société & Catégories de Matériaux</h2>
-          <p>Informations légales, coordonnées fiscales et gestion personnalisée des catégories de carreaux et tôles.</p>
+          <h2>⚙️ Paramètres & Administration</h2>
+          <p>Choisissez une rubrique pour ouvrir sa page de gestion dédiée.</p>
         </div>
         <div style="display:flex; gap:8px; align-items:center;">
-          <button class="btn btn-sm btn-outline-primary" onclick="openFeatureGuideModal('settings')" title="Comprendre les paramètres et la configuration des catégories">
+          <button class="btn btn-sm btn-outline-primary" onclick="openFeatureGuideModal('settings')" title="Comprendre les paramètres">
             <i class="fa-solid fa-circle-question"></i> Guide & Explication
           </button>
-          <button class="btn btn-primary" onclick="saveCompanySettings()"><i class="fa-solid fa-save"></i> Enregistrer Paramètres</button>
         </div>
       </div>
 
-      <div style="display:grid; grid-template-columns: 1fr 1fr; gap:20px; align-items:start;">
-        <!-- Carte 1 : Informations Société & Fiscalité -->
-        <div class="card">
-          <div class="card-header">
-            <div class="card-title"><i class="fa-solid fa-building text-primary"></i> Mentions Légales & Fiscalité Cameroun</div>
+      <div class="settings-hub-grid">
+        <!-- Carte 1 -> Page dédiée Société & Fiscalité -->
+        <a href="#parametres-societe" class="settings-hub-card blue" onclick="event.preventDefault(); navigateTo('parametres-societe');">
+          <div class="settings-hub-icon blue">
+            <i class="fa-solid fa-building"></i>
           </div>
-          <form id="settingsForm" onsubmit="event.preventDefault(); saveCompanySettings();">
-            <div class="form-row">
-              <div><label class="form-label">Raison Sociale :</label><input type="text" id="setCompanyName" class="form-control" required></div>
-              <div><label class="form-label">Slogan / Spécialité :</label><input type="text" id="setCompanySlogan" class="form-control"></div>
+          <div class="settings-hub-body">
+            <h3>Identité Société & Fiscalité</h3>
+            <p>Nom de l'entreprise (<strong id="hubCompanyNamePreview">GRUND MATERIALS</strong>), slogan, NUI, RCCM, taux EUR et coordonnées Mobile Money.</p>
+            <div class="settings-hub-footer">
+              <span class="status-pill blue" id="hubCompanyRateBadge">1 EUR = 655.957 FCFA</span>
+              <span class="settings-hub-link">Ouvrir la page <i class="fa-solid fa-arrow-right"></i></span>
             </div>
-            <div class="form-row" style="margin-top:10px;">
-              <div><label class="form-label">NUI (DGI Cameroun) :</label><input type="text" id="setCompanyNiu" class="form-control"></div>
-              <div><label class="form-label">RCCM :</label><input type="text" id="setCompanyRccm" class="form-control"></div>
-            </div>
-            <div class="form-row" style="margin-top:10px;">
-              <div><label class="form-label">Centre des Impôts :</label><input type="text" id="setCompanyCentreImpots" class="form-control"></div>
-              <div><label class="form-label">Taux 1 EUR en FCFA :</label><input type="number" id="setCompanyEurRate" class="form-control" step="0.001" value="655.957"></div>
-            </div>
-            <div class="form-row" style="margin-top:10px;">
-              <div><label class="form-label">Téléphones Boutique :</label><input type="text" id="setCompanyPhone" class="form-control"></div>
-              <div><label class="form-label">Adresse Boutique :</label><input type="text" id="setCompanyAddress" class="form-control"></div>
-            </div>
-            <div class="form-row" style="margin-top:10px;">
-              <div><label class="form-label">Compte MTN MoMo :</label><input type="text" id="setCompanyMomo" class="form-control"></div>
-              <div><label class="form-label">Compte Orange Money :</label><input type="text" id="setCompanyOm" class="form-control"></div>
-            </div>
-          </form>
-        </div>
+          </div>
+        </a>
 
-        <!-- Carte 2 : Gestion des Catégories de Produits -->
-        <div class="card" style="border-left:4px solid #8b5cf6;">
-          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px; border-bottom:1px solid #f1f5f9; padding-bottom:10px;">
-            <div>
-              <div style="font-weight:700; font-size:14px; color:#1e293b; display:flex; align-items:center; gap:8px;">
-                <i class="fa-solid fa-shapes text-primary"></i> Catégories de Matériaux
-              </div>
-              <div style="font-size:11px; color:#64748b;">
-                Familles et types de matériaux (Carreaux, Tôles, Accessoires)
-              </div>
+        <!-- Carte 2 -> Page dédiée Catégories de Matériaux -->
+        <a href="#parametres-categories" class="settings-hub-card purple" onclick="event.preventDefault(); navigateTo('parametres-categories');">
+          <div class="settings-hub-icon purple">
+            <i class="fa-solid fa-shapes"></i>
+          </div>
+          <div class="settings-hub-body">
+            <h3>Catégories de Matériaux</h3>
+            <p>Créer, modifier ou supprimer les familles de produits (Carreaux, Faïences, Tôles Bac Alu, Accessoires).</p>
+            <div class="settings-hub-footer">
+              <span class="status-pill purple" id="hubCategoriesCountBadge">0 catégorie(s)</span>
+              <span class="settings-hub-link">Ouvrir la page <i class="fa-solid fa-arrow-right"></i></span>
             </div>
-            <button class="btn btn-sm btn-primary" onclick="openCategoryEditModal()">
-              <i class="fa-solid fa-plus"></i> + Nouvelle Catégorie
+          </div>
+        </a>
+
+        <!-- Carte 3 -> Page dédiée Comptes Utilisateurs & Rôles (Admin Plateforme & Partenaires) -->
+        <a href="#parametres-utilisateurs" id="hubCardUsersLink" class="settings-hub-card green" onclick="event.preventDefault(); navigateTo('parametres-utilisateurs');">
+          <div class="settings-hub-icon green">
+            <i class="fa-solid fa-users-gear"></i>
+          </div>
+          <div class="settings-hub-body">
+            <h3>Comptes Utilisateurs & Rôles</h3>
+            <p>Gestion complète CRUD des utilisateurs : création, modification, réinitialisation mot de passe, activation/désactivation et suppression.</p>
+            <div class="settings-hub-footer">
+              <span class="status-pill green" id="hubUsersCountBadge">0 compte(s)</span>
+              <span class="settings-hub-link">Ouvrir la page <i class="fa-solid fa-arrow-right"></i></span>
+            </div>
+          </div>
+        </a>
+
+        <!-- Carte 4 -> Raccourci Page Actionnariat (Partenaires & Super Admin) -->
+        <a href="#actionnariat" id="hubCardActionnariatLink" class="settings-hub-card amber" onclick="event.preventDefault(); navigateTo('actionnariat');">
+          <div class="settings-hub-icon amber">
+            <i class="fa-solid fa-handshake"></i>
+          </div>
+          <div class="settings-hub-body">
+            <h3>Actionnariat & Parts Sociales</h3>
+            <p>Gérer les actionnaires (avec ou sans compte), leurs contributions et la distinction % Argent Donné vs % Final Attribué.</p>
+            <div class="settings-hub-footer">
+              <span class="status-pill amber" id="hubPartnersCountBadge">Actionnariat</span>
+              <span class="settings-hub-link">Ouvrir la page <i class="fa-solid fa-arrow-right"></i></span>
+            </div>
+          </div>
+        </a>
+
+        <!-- Carte 5 -> Raccourci Page Journal d'Audit (Partenaires & Super Admin) -->
+        <a href="#audit" id="hubCardAuditLink" class="settings-hub-card red" onclick="event.preventDefault(); navigateTo('audit');">
+          <div class="settings-hub-icon red">
+            <i class="fa-solid fa-shield-halved"></i>
+          </div>
+          <div class="settings-hub-body">
+            <h3>Journal d'Audit & Sécurité</h3>
+            <p>Consulter l'historique horodaté des connexions, modifications de comptes, ventes, mouvements de stock et opérations financières.</p>
+            <div class="settings-hub-footer">
+              <span class="status-pill red">Traçabilité complète</span>
+              <span class="settings-hub-link">Ouvrir la page <i class="fa-solid fa-arrow-right"></i></span>
+            </div>
+          </div>
+        </a>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         PAGE DÉDIÉE 1 : IDENTITÉ SOCIÉTÉ & FISCALITÉ (#parametres-societe)
+         ==================================================================== -->
+    <section id="tab-settings-company" class="tab-pane">
+      <div class="settings-back-bar">
+        <a href="#parametres" class="btn btn-sm btn-outline-primary" onclick="event.preventDefault(); navigateTo('parametres');">
+          <i class="fa-solid fa-arrow-left"></i> Retour aux Paramètres
+        </a>
+        <button class="btn btn-primary" onclick="saveCompanySettings()">
+          <i class="fa-solid fa-save"></i> Enregistrer les Paramètres
+        </button>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title"><i class="fa-solid fa-building text-primary"></i> Identité Entreprise, Mentions Légales & Fiscalité Cameroun</div>
+        </div>
+        <form id="settingsForm" onsubmit="event.preventDefault(); saveCompanySettings();">
+          <div class="form-row">
+            <div><label class="form-label">Raison Sociale / Nom Entreprise :</label><input type="text" id="setCompanyName" class="form-control" required></div>
+            <div><label class="form-label">Slogan / Spécialité :</label><input type="text" id="setCompanySlogan" class="form-control"></div>
+          </div>
+          <div class="form-row" style="margin-top:12px;">
+            <div><label class="form-label">NUI (DGI Cameroun) :</label><input type="text" id="setCompanyNiu" class="form-control"></div>
+            <div><label class="form-label">RCCM :</label><input type="text" id="setCompanyRccm" class="form-control"></div>
+          </div>
+          <div class="form-row" style="margin-top:12px;">
+            <div><label class="form-label">Centre des Impôts :</label><input type="text" id="setCompanyCentreImpots" class="form-control"></div>
+            <div><label class="form-label">Taux 1 EUR en FCFA :</label><input type="number" id="setCompanyEurRate" class="form-control" step="0.001" value="655.957"></div>
+          </div>
+          <div class="form-row" style="margin-top:12px;">
+            <div><label class="form-label">Téléphones Boutique :</label><input type="text" id="setCompanyPhone" class="form-control"></div>
+            <div><label class="form-label">Adresse Boutique :</label><input type="text" id="setCompanyAddress" class="form-control"></div>
+          </div>
+          <div class="form-row" style="margin-top:12px;">
+            <div><label class="form-label">Compte MTN MoMo :</label><input type="text" id="setCompanyMomo" class="form-control"></div>
+            <div><label class="form-label">Compte Orange Money :</label><input type="text" id="setCompanyOm" class="form-control"></div>
+          </div>
+          <div style="display:flex; justify-content:flex-end; margin-top:18px;">
+            <button type="submit" class="btn btn-primary">
+              <i class="fa-solid fa-save"></i> Enregistrer les modifications
             </button>
           </div>
+        </form>
+      </div>
+    </section>
 
-          <div class="table-responsive" style="max-height:420px; overflow-y:auto;">
-            <table class="data-table" id="tableCategoriesSettings">
-              <thead>
-                <tr>
-                  <th>Nom Catégorie</th>
-                  <th>Famille</th>
-                  <th style="text-align:center;">Articles</th>
-                  <th style="text-align:center;">Actions</th>
-                </tr>
-              </thead>
-              <tbody id="tbodyCategoriesSettings">
-                <!-- Rempli dynamiquement -->
-              </tbody>
-            </table>
+    <!-- ====================================================================
+         PAGE DÉDIÉE 2 : CATÉGORIES DE MATÉRIAUX (#parametres-categories)
+         ==================================================================== -->
+    <section id="tab-settings-categories" class="tab-pane">
+      <div class="settings-back-bar">
+        <a href="#parametres" class="btn btn-sm btn-outline-primary" onclick="event.preventDefault(); navigateTo('parametres');">
+          <i class="fa-solid fa-arrow-left"></i> Retour aux Paramètres
+        </a>
+        <button class="btn btn-primary" onclick="openCategoryEditModal()">
+          <i class="fa-solid fa-plus"></i> + Nouvelle Catégorie
+        </button>
+      </div>
+
+      <div class="table-card">
+        <div class="table-toolbar">
+          <div>
+            <div style="font-weight:800; font-size:15px; color:#1e3a8a;">
+              <i class="fa-solid fa-shapes text-primary"></i> Catégories de Matériaux
+            </div>
+            <div style="font-size:12px; color:#6b7280;">
+              Familles et types de matériaux utilisés dans le stock, la caisse et les devis.
+            </div>
+          </div>
+          <span class="status-pill purple" id="categoriesPageCountBadge">0 catégorie(s)</span>
+        </div>
+
+        <div class="table-responsive">
+          <table class="data-table" id="tableCategoriesSettings">
+            <thead>
+              <tr>
+                <th>Nom Catégorie</th>
+                <th>Famille</th>
+                <th style="text-align:center;">Articles</th>
+                <th style="text-align:center;">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="tbodyCategoriesSettings">
+              <!-- Rempli dynamiquement -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         PAGE DÉDIÉE 3 : GESTION DES UTILISATEURS CRUD COMPLET (#parametres-utilisateurs)
+         ==================================================================== -->
+    <section id="tab-settings-users" class="tab-pane">
+      <div class="settings-back-bar">
+        <a href="#parametres" class="btn btn-sm btn-outline-primary" onclick="event.preventDefault(); navigateTo('parametres');">
+          <i class="fa-solid fa-arrow-left"></i> Retour aux Paramètres
+        </a>
+        <span class="status-pill purple" id="usersActiveCountBadge">0 compte(s)</span>
+      </div>
+
+      <!-- Bloc Formulaire CRUD : Création & Modification d'un compte utilisateur -->
+      <div class="card" id="cardUsersFormBox" style="margin-bottom:20px;">
+        <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          <div>
+            <div class="card-title" id="userFormCardTitle">
+              <i class="fa-solid fa-user-plus text-primary"></i> Créer un nouveau compte utilisateur
+            </div>
+            <div style="font-size:12px; color:#6b7280; margin-top:2px;" id="usersRoleRuleHint">
+              Seul l'Administrateur de Plateforme peut gérer les comptes Actionnaires et Administrateurs. Les Partenaires gèrent le Directeur et les Employés.
+            </div>
+          </div>
+          <button type="button" id="btnCancelUserEdit" class="btn btn-sm btn-outline-secondary" style="display:none;" onclick="cancelEditUser()">
+            <i class="fa-solid fa-xmark"></i> Annuler la modification
+          </button>
+        </div>
+
+        <input type="hidden" id="editUserId" value="">
+        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:12px; align-items:end;">
+          <div>
+            <label class="form-label">Nom complet *</label>
+            <input type="text" id="newUserNameInput" class="form-control" placeholder="Ex: M. Paul KAMGA">
+          </div>
+          <div>
+            <label class="form-label">Identifiant connexion *</label>
+            <input type="text" id="newUserUsernameInput" class="form-control" placeholder="Ex: paul.directeur">
+          </div>
+          <div>
+            <label class="form-label" id="newUserPasswordLabel">Mot de passe * (min. 6 car.)</label>
+            <input type="password" id="newUserPasswordInput" class="form-control" placeholder="Mot de passe initial">
+          </div>
+          <div>
+            <label class="form-label">Rôle *</label>
+            <select id="newUserRoleSelect" class="form-control" style="font-weight:700;">
+              <!-- Rempli dynamiquement selon le rôle connecté (super_admin vs partenaire) -->
+            </select>
+          </div>
+          <div id="newUserPartnerWrap" style="display:none;">
+            <label class="form-label">Lier à un actionnaire (optionnel)</label>
+            <select id="newUserPartnerSelect" class="form-control">
+              <option value="">-- Aucun lien actionnaire --</option>
+            </select>
+          </div>
+          <div>
+            <label class="form-label">Téléphone</label>
+            <input type="text" id="newUserPhoneInput" class="form-control" placeholder="+237 6...">
+          </div>
+          <div>
+            <label class="form-label">Code PIN (caisse)</label>
+            <input type="text" id="newUserPinInput" class="form-control" placeholder="Ex: 4545" maxlength="6">
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button type="button" id="btnSubmitUserForm" class="btn btn-primary" style="width:100%;" onclick="submitNewUserForm()">
+              <i class="fa-solid fa-plus"></i> Créer le Compte
+            </button>
           </div>
         </div>
       </div>
 
-      <!-- Carte 3 : Gestion des Utilisateurs, Rôles & Gouvernance (Admin Plateforme & Partenaires) -->
-      <div class="card" id="cardUsersManagement" style="margin-top:20px; border-left:4px solid #7c3aed;">
-        <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-          <div>
-            <div class="card-title"><i class="fa-solid fa-users-gear text-primary"></i> Gestion des Comptes Utilisateurs & Rôles</div>
-            <div style="font-size:12px; color:#64748b; margin-top:2px;" id="usersRoleRuleHint">
-              Seul l'Administrateur de Plateforme peut ajouter des Actionnaires / Partenaires. Les Partenaires peuvent ajouter le Directeur et les Employés.
+      <!-- Bloc Liste & Filtres Utilisateurs (CRUD complet : Modifier, MDP, Désactiver/Activer, Supprimer) -->
+      <div class="table-card" id="cardUsersManagement">
+        <div class="table-toolbar">
+          <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; flex:1;">
+            <div class="table-search-box" style="flex:1; min-width:220px;">
+              <i class="fa-solid fa-search"></i>
+              <input type="text" id="searchUsersInput" placeholder="Rechercher par nom, identifiant, téléphone..." oninput="renderUsersManagementSection()">
             </div>
+            <select id="filterUsersRole" class="form-control" style="max-width:220px; padding:7px 12px; font-size:12.5px;" onchange="renderUsersManagementSection()">
+              <option value="">Tous les rôles</option>
+              <option value="super_admin">🛡️ Administrateur Plateforme</option>
+              <option value="partenaire">🤝 Partenaire / Actionnaire</option>
+              <option value="directeur">💼 Directeur Boutique</option>
+              <option value="employe">🛒 Employé(e) Boutique</option>
+              <option value="commercial">📣 Commercial / Apporteur</option>
+            </select>
           </div>
-          <span class="status-pill purple" id="usersActiveCountBadge">0 compte(s)</span>
+          <span class="status-pill blue" id="usersFilteredCountBadge">0 affiché(s)</span>
         </div>
 
-        <!-- Formulaire inline d'ajout de compte utilisateur -->
-        <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px; margin-bottom:14px;">
-          <div style="font-weight:700; font-size:12px; color:#1e293b; margin-bottom:8px;">
-            <i class="fa-solid fa-user-plus text-primary"></i> Créer un nouveau compte utilisateur :
-          </div>
-          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap:8px; align-items:end;">
-            <div>
-              <label class="form-label" style="font-size:11px;">Nom complet *</label>
-              <input type="text" id="newUserNameInput" class="form-control" placeholder="Ex: M. Paul KAMGA">
-            </div>
-            <div>
-              <label class="form-label" style="font-size:11px;">Identifiant connexion *</label>
-              <input type="text" id="newUserUsernameInput" class="form-control" placeholder="Ex: paul.directeur">
-            </div>
-            <div>
-              <label class="form-label" style="font-size:11px;">Mot de passe * (min. 6 car.)</label>
-              <input type="password" id="newUserPasswordInput" class="form-control" placeholder="Mot de passe initial">
-            </div>
-            <div>
-              <label class="form-label" style="font-size:11px;">Rôle *</label>
-              <select id="newUserRoleSelect" class="form-control" style="font-weight:700;">
-                <!-- Rempli dynamiquement selon le rôle connecté (super_admin vs partenaire) -->
-              </select>
-            </div>
-            <div id="newUserPartnerWrap" style="display:none;">
-              <label class="form-label" style="font-size:11px;">Lier à un actionnaire (optionnel)</label>
-              <select id="newUserPartnerSelect" class="form-control">
-                <option value="">-- Aucun lien actionnaire --</option>
-              </select>
-            </div>
-            <div>
-              <label class="form-label" style="font-size:11px;">Téléphone</label>
-              <input type="text" id="newUserPhoneInput" class="form-control" placeholder="+237 6...">
-            </div>
-            <div>
-              <label class="form-label" style="font-size:11px;">Code PIN (caisse)</label>
-              <input type="text" id="newUserPinInput" class="form-control" placeholder="Ex: 4545" maxlength="6">
-            </div>
-            <div>
-              <button type="button" class="btn btn-primary" style="width:100%;" onclick="submitNewUserForm()">
-                <i class="fa-solid fa-plus"></i> Ajouter Compte
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <!-- Tableau des comptes utilisateurs -->
-        <div class="table-responsive" style="max-height:340px; overflow-y:auto;">
+        <div class="table-responsive">
           <table class="data-table">
             <thead>
               <tr>
                 <th>Nom & Contact</th>
                 <th>Identifiant</th>
-                <th>Rôle & Périmètre</th>
+                <th>Rôle & Lien Actionnaire</th>
                 <th style="text-align:center;">Code PIN</th>
                 <th style="text-align:center;">Statut</th>
-                <th style="text-align:center;">Action</th>
+                <th style="text-align:center;">Actions (CRUD)</th>
               </tr>
             </thead>
             <tbody id="tbodyUsersManagement">
