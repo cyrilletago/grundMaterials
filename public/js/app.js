@@ -1,0 +1,8212 @@
+/**
+ * BATI-GESCOM CAMEROUN — Front-End Application Logic (Complet & Épuré)
+ * Vente directe, Commandes avec approvisionnement, Plan d'Épargne Mensualités,
+ * Réductions temporaires, Formulaires modaux complets.
+ */
+
+// Global State
+let currentUser = null;
+let usersList = [];
+let companySettings = null;
+let productsList = [];
+let categoriesList = [];
+let clientsList = [];
+let suppliersList = [];
+let customerOrdersList = [];
+let completedSalesList = [];
+let stockMovementsList = [];
+let quotesList = [];
+let currentPosCart = [];
+let modalOrderItems = [];
+let activeOrderForAction = null;
+let activeOrderForInstallment = null;
+
+// Initialize
+document.addEventListener('DOMContentLoaded', async () => {
+  await loadCompany();
+  await loadUsers();
+  await loadInitialData();
+});
+
+// API Helper
+async function api(endpoint, method = 'GET', data = null) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (currentUser) headers['x-user-id'] = currentUser.id;
+
+  const opt = { method, headers };
+  if (data && (method === 'POST' || method === 'PUT')) opt.body = JSON.stringify(data);
+
+  try {
+    const res = await fetch(endpoint, opt);
+    return await res.json();
+  } catch (err) {
+    console.error(`API Error on ${endpoint}:`, err);
+    return { success: false, message: "Erreur réseau ou serveur indisponible" };
+  }
+}
+
+// ====================================================================
+// SYSTÈME DE TOASTS IN-APP (REMPLACEMENT DES ALERTS DU NAVIGATEUR)
+// ====================================================================
+function showAppToast(title, message, type = 'success', duration = 4000) {
+  const container = document.getElementById('appToastContainer');
+  if (!container) return;
+
+  const toast = document.createElement('div');
+  toast.className = `app-toast ${type}`;
+
+  const iconMap = {
+    success: 'fa-circle-check',
+    error: 'fa-circle-xmark',
+    warning: 'fa-triangle-exclamation',
+    info: 'fa-circle-info'
+  };
+  const icon = iconMap[type] || 'fa-bell';
+
+  toast.innerHTML = `
+    <i class="fa-solid ${icon} toast-icon"></i>
+    <div class="toast-content">
+      <div class="toast-title">${title}</div>
+      <div class="toast-message">${message}</div>
+    </div>
+    <button class="toast-close" onclick="this.parentElement.remove()">&times;</button>
+  `;
+
+  container.appendChild(toast);
+
+  if (duration > 0) {
+    setTimeout(() => {
+      toast.style.opacity = '0';
+      toast.style.transform = 'translateX(100%)';
+      setTimeout(() => toast.remove(), 350);
+    }, duration);
+  }
+}
+
+// ====================================================================
+// MODALE DE CONFIRMATION AVANT TRANSACTION (AVEC RÉCAPITULATIF COMPLET)
+// ====================================================================
+let pendingTransactionCallback = null;
+
+function showTransactionConfirmModal({
+  title = "Confirmation de la Transaction",
+  opBadge = "Paiement / Encaissement",
+  amount = 0,
+  details = [],
+  onConfirm = null
+}) {
+  pendingTransactionCallback = onConfirm;
+
+  const titleEl = document.getElementById('confirmModalTitle');
+  if (titleEl) {
+    titleEl.innerHTML = `<i class="fa-solid fa-shield-halved text-warning"></i> ${title}`;
+  }
+  const badgeEl = document.getElementById('confirmOpBadge');
+  if (badgeEl) badgeEl.innerText = opBadge;
+
+  const dateEl = document.getElementById('confirmDateBadge');
+  if (dateEl) {
+    dateEl.innerHTML = `<i class="fa-solid fa-calendar-day"></i> ${new Date().toLocaleDateString('fr-FR')} ${new Date().toLocaleTimeString('fr-FR', {hour:'2-digit', minute:'2-digit'})}`;
+  }
+
+  const amountFcfa = Number(amount) || 0;
+  const eurRate = (typeof companySettings !== 'undefined' && companySettings && companySettings.eur_rate) ? Number(companySettings.eur_rate) : 655.957;
+  const amountEur = (amountFcfa / eurRate).toFixed(2);
+
+  const fcfaEl = document.getElementById('confirmAmountFcfa');
+  if (fcfaEl) fcfaEl.innerText = `${amountFcfa.toLocaleString()} FCFA`;
+
+  const eurEl = document.getElementById('confirmAmountEur');
+  if (eurEl) eurEl.innerText = `≈ ${amountEur.replace('.', ',')} € (Taux : ${eurRate})`;
+
+  const list = document.getElementById('confirmDetailsList');
+  if (list) {
+    list.innerHTML = '';
+    details.forEach(d => {
+      const item = document.createElement('div');
+      item.className = `confirm-recap-item ${d.fullWidth ? 'full-width' : ''}`;
+      let valClass = 'confirm-recap-value';
+      if (d.highlight === 'green') valClass += ' highlight-green';
+      if (d.highlight === 'red') valClass += ' highlight-red';
+
+      item.innerHTML = `
+        <div class="confirm-recap-label">${d.label}</div>
+        <div class="${valClass}">${d.value}</div>
+      `;
+      list.appendChild(item);
+    });
+  }
+
+  const modal = document.getElementById('modalConfirmTransaction');
+  if (modal) modal.style.display = 'flex';
+}
+
+function cancelTransactionConfirmation() {
+  const modal = document.getElementById('modalConfirmTransaction');
+  if (modal) modal.style.display = 'none';
+  pendingTransactionCallback = null;
+}
+
+async function executeConfirmedTransaction() {
+  const modal = document.getElementById('modalConfirmTransaction');
+  if (modal) modal.style.display = 'none';
+
+  if (typeof pendingTransactionCallback === 'function') {
+    const cb = pendingTransactionCallback;
+    pendingTransactionCallback = null;
+    await cb();
+  }
+}
+
+// ====================================================================
+// MODALE DE SUCCÈS AVEC COMPTE À REBOURS DE 3S POUR ÉDITION DU REÇU
+// ====================================================================
+let receiptCountdownTimer = null;
+let receiptCountdownSeconds = 3;
+let receiptCountdownCallback = null;
+
+function showReceiptCountdownModal({
+  title = "Paiement Enregistré avec Succès !",
+  message = "Le versement a bien été validé et comptabilisé en caisse.",
+  onPrint = null
+}) {
+  receiptCountdownCallback = onPrint;
+  receiptCountdownSeconds = 3;
+
+  const titleEl = document.getElementById('rcSuccessTitle');
+  if (titleEl) titleEl.innerText = title;
+
+  const msgEl = document.getElementById('rcSuccessMessage');
+  if (msgEl) msgEl.innerHTML = message;
+
+  const timerEl = document.getElementById('rcTimerText');
+  if (timerEl) timerEl.innerText = '3s';
+
+  const bar = document.getElementById('rcProgressBar');
+  if (bar) {
+    bar.style.transition = 'none';
+    bar.style.width = '100%';
+  }
+
+  const modal = document.getElementById('modalReceiptCountdown');
+  if (modal) modal.style.display = 'flex';
+
+  setTimeout(() => {
+    if (bar) {
+      bar.style.transition = 'width 3s linear';
+      bar.style.width = '0%';
+    }
+  }, 50);
+
+  if (receiptCountdownTimer) clearInterval(receiptCountdownTimer);
+
+  receiptCountdownTimer = setInterval(() => {
+    receiptCountdownSeconds--;
+    if (receiptCountdownSeconds > 0) {
+      const t = document.getElementById('rcTimerText');
+      if (t) t.innerText = `${receiptCountdownSeconds}s`;
+    } else {
+      clearInterval(receiptCountdownTimer);
+      receiptCountdownTimer = null;
+      triggerReceiptNow();
+    }
+  }, 1000);
+}
+
+function triggerReceiptNow() {
+  if (receiptCountdownTimer) {
+    clearInterval(receiptCountdownTimer);
+    receiptCountdownTimer = null;
+  }
+  const modal = document.getElementById('modalReceiptCountdown');
+  if (modal) modal.style.display = 'none';
+
+  if (typeof receiptCountdownCallback === 'function') {
+    const cb = receiptCountdownCallback;
+    receiptCountdownCallback = null;
+    cb();
+  }
+}
+
+function skipReceiptCountdownAndClose() {
+  if (receiptCountdownTimer) {
+    clearInterval(receiptCountdownTimer);
+    receiptCountdownTimer = null;
+  }
+  const modal = document.getElementById('modalReceiptCountdown');
+  if (modal) modal.style.display = 'none';
+  receiptCountdownCallback = null;
+}
+
+// ====================================================================
+// CONTRÔLEUR UNIVERSEL DE TABLES (RECHERCHE, TRI ET PAGINATION)
+// ====================================================================
+function createTableController(config) {
+  return {
+    items: [],
+    filteredItems: [],
+    currentPage: 1,
+    pageSize: config.defaultPageSize || 10,
+    searchQuery: '',
+    sortField: config.defaultSortField || null,
+    sortAsc: config.defaultSortAsc !== undefined ? config.defaultSortAsc : true,
+    filterFn: config.filterFn || null,
+    renderRow: config.renderRow,
+    tbodyId: config.tbodyId,
+    infoId: config.infoId,
+    btnsId: config.btnsId,
+    tableId: config.tableId,
+    emptyMessage: config.emptyMessage || "Aucun enregistrement trouvé.",
+    controllerVar: config.controllerVar,
+
+    setData(data) {
+      this.items = data || [];
+      this.applyFiltersAndSort();
+    },
+
+    setSearch(query) {
+      this.searchQuery = (query || '').toLowerCase().trim();
+      this.currentPage = 1;
+      this.applyFiltersAndSort();
+    },
+
+    setPageSize(size) {
+      this.pageSize = Number(size) || 10;
+      this.currentPage = 1;
+      this.render();
+    },
+
+    setSort(field) {
+      if (this.sortField === field) {
+        this.sortAsc = !this.sortAsc;
+      } else {
+        this.sortField = field;
+        this.sortAsc = true;
+      }
+      this.applyFiltersAndSort();
+    },
+
+    setPage(page) {
+      const maxPage = Math.max(1, Math.ceil(this.filteredItems.length / this.pageSize));
+      this.currentPage = Math.max(1, Math.min(page, maxPage));
+      this.render();
+    },
+
+    applyFiltersAndSort() {
+      let list = this.items.slice();
+
+      if (this.filterFn) {
+        list = list.filter(item => this.filterFn(item));
+      }
+
+      if (this.searchQuery) {
+        list = list.filter(item => {
+          const rowStr = Object.values(item).map(v => {
+            if (v && typeof v === 'object') return Object.values(v).join(' ');
+            return String(v || '');
+          }).join(' ').toLowerCase();
+          return rowStr.includes(this.searchQuery);
+        });
+      }
+
+      if (this.sortField) {
+        const sf = this.sortField;
+        const dir = this.sortAsc ? 1 : -1;
+        list.sort((a, b) => {
+          let va = a[sf];
+          let vb = b[sf];
+
+          if (va && typeof va === 'object' && va.name) va = va.name;
+          if (vb && typeof vb === 'object' && vb.name) vb = vb.name;
+
+          if (typeof va === 'number' && typeof vb === 'number') {
+            return (va - vb) * dir;
+          }
+
+          const sa = String(va || '').toLowerCase();
+          const sb = String(vb || '').toLowerCase();
+          return sa.localeCompare(sb) * dir;
+        });
+      }
+
+      this.filteredItems = list;
+      const maxPage = Math.max(1, Math.ceil(this.filteredItems.length / this.pageSize));
+      if (this.currentPage > maxPage) this.currentPage = maxPage;
+      this.render();
+    },
+
+    render() {
+      const tbody = document.getElementById(this.tbodyId);
+      if (!tbody) return;
+
+      const total = this.filteredItems.length;
+      if (total === 0) {
+        const ths = document.querySelectorAll(`#${this.tableId} thead th`);
+        const colCount = ths.length || 8;
+        tbody.innerHTML = `<tr><td colspan="${colCount}" style="text-align:center; padding:30px; color:#94a3b8;">${this.emptyMessage}</td></tr>`;
+        this.renderPagination(0, 0, 0, 1);
+        this.updateHeaderSortIndicators();
+        return;
+      }
+
+      const start = (this.currentPage - 1) * this.pageSize;
+      const end = Math.min(start + this.pageSize, total);
+      const pageItems = this.filteredItems.slice(start, end);
+
+      tbody.innerHTML = pageItems.map((item, idx) => this.renderRow(item, start + idx)).join('');
+
+      this.renderPagination(start + 1, end, total, Math.ceil(total / this.pageSize));
+      this.updateHeaderSortIndicators();
+    },
+
+    renderPagination(start, end, total, totalPages) {
+      const infoEl = document.getElementById(this.infoId);
+      if (infoEl) {
+        infoEl.innerText = total > 0 
+          ? `Affichage ${start} à ${end} sur ${total} élément(s)` 
+          : `Affichage 0 sur 0 élément`;
+      }
+
+      const btnsEl = document.getElementById(this.btnsId);
+      if (!btnsEl) return;
+
+      if (totalPages <= 1) {
+        btnsEl.innerHTML = '';
+        return;
+      }
+
+      let html = '';
+      html += `<button class="pagination-btn" ${this.currentPage <= 1 ? 'disabled' : ''} onclick="${this.controllerVar}.setPage(1)" title="Première page">«</button>`;
+      html += `<button class="pagination-btn" ${this.currentPage <= 1 ? 'disabled' : ''} onclick="${this.controllerVar}.setPage(${this.currentPage - 1})" title="Page précédente">‹</button>`;
+
+      const pStart = Math.max(1, this.currentPage - 2);
+      const pEnd = Math.min(totalPages, this.currentPage + 2);
+      for (let p = pStart; p <= pEnd; p++) {
+        html += `<button class="pagination-btn ${p === this.currentPage ? 'active' : ''}" onclick="${this.controllerVar}.setPage(${p})">${p}</button>`;
+      }
+
+      html += `<button class="pagination-btn" ${this.currentPage >= totalPages ? 'disabled' : ''} onclick="${this.controllerVar}.setPage(${this.currentPage + 1})" title="Page suivante">›</button>`;
+      html += `<button class="pagination-btn" ${this.currentPage >= totalPages ? 'disabled' : ''} onclick="${this.controllerVar}.setPage(${totalPages})" title="Dernière page">»</button>`;
+
+      btnsEl.innerHTML = html;
+    },
+
+    updateHeaderSortIndicators() {
+      if (!this.tableId) return;
+      const ths = document.querySelectorAll(`#${this.tableId} th`);
+      ths.forEach(th => {
+        th.classList.remove('sort-asc', 'sort-desc');
+        const onclickAttr = th.getAttribute('onclick') || '';
+        if (this.sortField && onclickAttr.includes(`'${this.sortField}'`)) {
+          th.classList.add(this.sortAsc ? 'sort-asc' : 'sort-desc');
+        }
+      });
+    }
+  };
+}
+
+// Initialisation des Table Controllers
+const stockTableCtrl = createTableController({
+  tableId: 'tableStockInventory',
+  tbodyId: 'tbodyStockInventory',
+  infoId: 'paginationStockInfo',
+  btnsId: 'paginationStockBtns',
+  controllerVar: 'stockTableCtrl',
+  defaultPageSize: 10,
+  defaultSortField: 'name',
+  emptyMessage: 'Aucun article trouvé dans l\'inventaire.',
+  renderRow: (p) => {
+    const stockVal = p.stock_actuel * (p.prix_achat_ht || 0);
+    const isLow = p.stock_actuel <= p.stock_mini;
+    const detailTtc = p.prix_vente_detail_ttc || p.prix_vente_ttc || 0;
+    const grosTtc = p.prix_vente_gros_ttc || Math.round((detailTtc * 0.88) / 25) * 25;
+    return `
+      <tr>
+        <td>
+          <strong>${p.code}</strong>
+          <div style="font-size:10px; color:#0284c7; font-family:monospace;" title="Code-barres fixe Code 128"><i class="fa-solid fa-barcode"></i> ${p.barcode || p.code}</div>
+        </td>
+        <td><strong>${p.name}</strong></td>
+        <td><span class="status-pill blue">${p.category_id}</span></td>
+        <td><small>${p.format || p.epaisseur || '-'}</small></td>
+        <td style="text-align:center;">
+          <strong style="color:${isLow ? '#dc2626' : '#059669'}; font-size:13px;">
+            ${p.stock_actuel} ${p.unite_stock || ''}
+          </strong>
+        </td>
+        <td style="text-align:center;">${p.stock_mini} ${p.unite_stock || ''}</td>
+        <td style="text-align:right; font-weight:600; color:#475569;" title="PUMP (Coût Unitaire Moyen Pondéré)">${Number(p.prix_achat_ht || 0).toLocaleString()} F</td>
+        <td style="text-align:right; font-weight:700; color:#1e3a8a;">${Number(detailTtc).toLocaleString()} F</td>
+        <td style="text-align:right; font-weight:700; color:#0f766e;"><span class="status-pill green" style="font-size:11px;">${Number(grosTtc).toLocaleString()} F</span></td>
+        <td style="text-align:right;">${Number(stockVal).toLocaleString()} F</td>
+        <td style="text-align:center;">
+          <div style="display:flex; gap:4px; justify-content:center;">
+            <button class="btn btn-sm btn-primary" onclick="openBarcodePrintModal('${p.id}')" title="Imprimer étiquettes Code-Barres Code 128 pour cet article">
+              <i class="fa-solid fa-barcode"></i>
+            </button>
+            <button class="btn btn-sm btn-secondary" onclick="openStockEntryForProduct('${p.id}')" title="Ajouter du stock / Réception (recalcul du PUMP)">
+              <i class="fa-solid fa-plus"></i>
+            </button>
+            <button class="btn btn-sm btn-outline-primary" onclick="openNewProductModal('${p.id}')" title="Modifier la fiche article, prix et spécifications">
+              <i class="fa-solid fa-pen-to-square"></i>
+            </button>
+          </div>
+        </td>
+      </tr>
+    `;
+  }
+});
+
+const salesTableCtrl = createTableController({
+  tableId: 'tableSalesHistory',
+  tbodyId: 'tbodySalesHistory',
+  infoId: 'paginationSalesInfo',
+  btnsId: 'paginationSalesBtns',
+  controllerVar: 'salesTableCtrl',
+  defaultPageSize: 25,
+  defaultSortField: 'date',
+  defaultSortAsc: false,
+  emptyMessage: 'Aucune vente enregistrée pour le moment.',
+  renderRow: (s) => `
+    <tr>
+      <td><strong style="color:#1e3a8a;">${s.invoice_number}</strong></td>
+      <td><small>${new Date(s.date).toLocaleString('fr-FR')}</small></td>
+      <td><strong>${s.client ? s.client.name : 'Client Comptoir'}</strong></td>
+      <td><small>${s.vendeur_name || '-'}</small></td>
+      <td><span class="status-pill gray">${(s.reglement && s.reglement.mode ? s.reglement.mode : 'especes').toUpperCase()}</span></td>
+      <td style="text-align:right;"><strong style="color:#0f766e;">${Number(s.total_ttc).toLocaleString()} FCFA</strong></td>
+      <td style="text-align:right; color:#64748b; font-size:12px;">${s.total_eur} €</td>
+      <td><span class="status-pill blue">${s.bon_sortie_id || '-'}</span></td>
+      <td style="text-align:center;">
+        <button class="btn btn-sm btn-secondary" onclick="printSaleById('${s.id}')" title="Imprimer la Facture">
+          <i class="fa-solid fa-print"></i> Facture
+        </button>
+      </td>
+    </tr>
+  `
+});
+
+const movementsTableCtrl = createTableController({
+  tableId: 'tableStockMovements',
+  tbodyId: 'tbodyStockMovements',
+  infoId: 'paginationMovementsInfo',
+  btnsId: 'paginationMovementsBtns',
+  controllerVar: 'movementsTableCtrl',
+  defaultPageSize: 25,
+  defaultSortField: 'date',
+  defaultSortAsc: false,
+  emptyMessage: 'Aucun mouvement de stock enregistré.',
+  renderRow: (m) => {
+    const isPositive = m.quantite > 0;
+    return `
+      <tr>
+        <td><small>${new Date(m.date).toLocaleString('fr-FR')}</small></td>
+        <td><span class="status-pill ${isPositive ? 'green' : (m.type === 'SORTIE_EXCEPTIONNELLE_CASSE' ? 'red' : 'amber')}">${m.type}</span></td>
+        <td><strong>${m.product_name}</strong></td>
+        <td style="text-align:right; font-weight:800; color:${isPositive ? '#059669' : '#dc2626'};">
+          ${isPositive ? '+' : ''}${m.quantite}
+        </td>
+        <td><span class="status-pill gray">${m.depot_id || 'BOUTIQUE'}</span></td>
+        <td>${m.user_name || '-'}</td>
+        <td><small><strong>${m.reference_document || '-'}</strong></small></td>
+        <td><small>${m.motif || '-'}</small></td>
+      </tr>
+    `;
+  }
+});
+
+const quotesTableCtrl = createTableController({
+  tableId: 'tableQuotes',
+  tbodyId: 'tbodyQuotesList',
+  infoId: 'paginationQuotesInfo',
+  btnsId: 'paginationQuotesBtns',
+  controllerVar: 'quotesTableCtrl',
+  defaultPageSize: 10,
+  defaultSortField: 'date',
+  defaultSortAsc: false,
+  emptyMessage: 'Aucun devis créé pour le moment.',
+  renderRow: (q) => {
+    const itemsSummary = q.items ? q.items.map(it => `${it.quantite}x ${it.name || it.designation}`).join(', ') : '-';
+    const truncatedSummary = itemsSummary.length > 45 ? itemsSummary.slice(0, 42) + '...' : itemsSummary;
+    return `
+      <tr>
+        <td><strong style="color:#1e3a8a;">${q.quote_number}</strong></td>
+        <td>${new Date(q.date).toLocaleDateString('fr-FR')}</td>
+        <td><span class="status-pill gray">${q.validite_jours || 15} jours</span></td>
+        <td>
+          <strong>${q.client ? q.client.name : 'Client'}</strong>
+          ${q.client && q.client.phone ? `<br><small style="color:#64748b;">📞 ${q.client.phone}</small>` : ''}
+        </td>
+        <td title="${itemsSummary}"><small>${truncatedSummary}</small></td>
+        <td style="text-align:right;"><strong style="color:#0f766e;">${Number(q.total_ttc).toLocaleString()} FCFA</strong></td>
+        <td style="text-align:right; color:#64748b; font-size:12px;">${q.total_eur} €</td>
+        <td><small>${q.vendeur_name || 'Boutique'}</small></td>
+        <td>
+          <span class="status-pill ${q.statut === 'CONVERTI' ? 'green' : (q.statut === 'EXPIRE' ? 'red' : 'amber')}">
+            ${q.statut === 'CONVERTI' ? 'Converti' : (q.statut === 'EN_ATTENTE' ? 'En Attente' : q.statut)}
+          </span>
+        </td>
+        <td style="text-align:center;">
+          <div style="display:flex; gap:6px; justify-content:center; flex-wrap:wrap;">
+            <button class="btn btn-sm btn-secondary" onclick="viewPrintReceipt('quote', '${q.id}')" title="Imprimer la Facture Proforma">
+              <i class="fa-solid fa-print"></i> Proforma
+            </button>
+            ${q.statut !== 'CONVERTI' ? `
+              <button class="btn btn-sm btn-success" onclick="convertQuoteToSale('${q.id}')" title="Encaisser en vente directe">
+                <i class="fa-solid fa-bolt"></i> Vendre
+              </button>
+              <button class="btn btn-sm btn-warning" onclick="convertQuoteToOrder('${q.id}')" title="Passer en commande appro ou mensualités">
+                <i class="fa-solid fa-truck-ramp-box"></i> Commande
+              </button>
+            ` : ''}
+          </div>
+        </td>
+      </tr>
+    `;
+  }
+});
+
+const accountingTableCtrl = createTableController({
+  tableId: 'tableAccounting',
+  tbodyId: 'tbodyAccountingList',
+  infoId: 'paginationAccountingInfo',
+  btnsId: 'paginationAccountingBtns',
+  controllerVar: 'accountingTableCtrl',
+  defaultPageSize: 25,
+  defaultSortField: 'date',
+  defaultSortAsc: false,
+  emptyMessage: 'Aucune écriture comptable trouvée.',
+  renderRow: (e) => {
+    const isEntree = e.type === 'ENTREE';
+    const isAnnule = e.statut === 'ANNULE';
+    return `
+      <tr>
+        <td><small>${new Date(e.date).toLocaleDateString('fr-FR')}</small></td>
+        <td><strong style="color:#1e3a8a;">${e.numero_ecriture}</strong></td>
+        <td>
+          <strong style="${isAnnule ? 'text-decoration:line-through; color:#94a3b8;' : ''}">${e.libelle}</strong>
+          ${e.notes ? `<br><small style="color:#64748b;">${e.notes}</small>` : ''}
+        </td>
+        <td>${e.tiers || '-'}</td>
+        <td><span class="status-pill gray">${e.categorie_label || e.categorie}</span></td>
+        <td>
+          <small><strong>${e.compte_label || e.compte}</strong></small>
+          ${e.financement_mode === 'FONDS_PROPRES_ASSOCIE' ? `<br><span class="status-pill purple" style="font-size:10px; padding:1px 5px; margin-top:2px; display:inline-block;">Fonds Propres Associé</span>` : ''}
+        </td>
+        <td style="text-align:right; font-weight:700; color:#059669;">
+          ${isEntree && !isAnnule ? `+ ${Number(e.montant).toLocaleString()} F` : '-'}
+        </td>
+        <td style="text-align:right; font-weight:700; color:#dc2626;">
+          ${!isEntree && !isAnnule ? `- ${Number(e.montant).toLocaleString()} F` : '-'}
+        </td>
+        <td><small>${e.enregistre_par}</small></td>
+        <td><small>${e.reference_piece || '-'}</small></td>
+        <td style="text-align:center;">
+          ${!isAnnule ? `
+            <button class="btn btn-sm btn-secondary" onclick="deleteAccountingEntry('${e.id}')" title="Annuler cette écriture">
+              <i class="fa-solid fa-ban text-danger"></i>
+            </button>
+          ` : `<span class="status-pill red">Annulé</span>`}
+        </td>
+      </tr>
+    `;
+  }
+});
+
+const auditTableCtrl = createTableController({
+  tableId: 'tableAudit',
+  tbodyId: 'tbodyAuditLogs',
+  infoId: 'paginationAuditInfo',
+  btnsId: 'paginationAuditBtns',
+  controllerVar: 'auditTableCtrl',
+  defaultPageSize: 15,
+  defaultSortField: 'timestamp',
+  defaultSortAsc: false,
+  emptyMessage: 'Aucune trace d\'audit enregistrée.',
+  renderRow: (l) => `
+    <tr>
+      <td><small>${new Date(l.timestamp).toLocaleString('fr-FR')}</small></td>
+      <td><strong>${l.user_name}</strong></td>
+      <td><span class="status-pill gray">${l.user_role}</span></td>
+      <td><strong>${l.action}</strong></td>
+      <td>${l.details}</td>
+    </tr>
+  `
+});
+
+// Handlers globaux pour recherche et tri
+function sortStockTable(field) { stockTableCtrl.setSort(field); }
+function onStockSearchInput() { stockTableCtrl.setSearch(document.getElementById('searchStockInput').value); }
+function onStockPageSizeChange() { stockTableCtrl.setPageSize(document.getElementById('pageSizeStockSelect').value); }
+
+function sortSalesTable(field) { salesTableCtrl.setSort(field); }
+function onSalesSearchInput() { salesTableCtrl.setSearch(document.getElementById('searchSalesInput').value); }
+function onSalesPageSizeChange() { salesTableCtrl.setPageSize(document.getElementById('pageSizeSalesSelect').value); }
+function printSaleById(saleId) {
+  const s = completedSalesList.find(x => x.id === saleId);
+  if (s) viewPrintReceipt('invoice', s);
+}
+
+function sortMovementsTable(field) { movementsTableCtrl.setSort(field); }
+function onMovementsSearchInput() { movementsTableCtrl.setSearch(document.getElementById('searchMovementsInput').value); }
+function onMovementsPageSizeChange() { movementsTableCtrl.setPageSize(document.getElementById('pageSizeMovementsSelect').value); }
+function onStockMovementsFilterChange() {
+  const flt = document.getElementById('filterMovementType').value;
+  movementsTableCtrl.filterFn = flt ? (m => {
+    if (flt === 'ENTREE') return m.quantite > 0;
+    if (flt === 'SORTIE') return m.quantite < 0 && m.type !== 'SORTIE_EXCEPTIONNELLE_CASSE';
+    if (flt === 'CASSE') return m.type === 'SORTIE_EXCEPTIONNELLE_CASSE';
+    return true;
+  }) : null;
+  movementsTableCtrl.applyFiltersAndSort();
+}
+
+function sortQuotesTable(field) { quotesTableCtrl.setSort(field); }
+function onQuotesSearchInput() { quotesTableCtrl.setSearch(document.getElementById('searchQuotesInput').value); }
+function onQuotesPageSizeChange() { quotesTableCtrl.setPageSize(document.getElementById('pageSizeQuotesSelect').value); }
+
+function sortAccountingTable(field) { accountingTableCtrl.setSort(field); }
+function onAccountingSearchInput() { accountingTableCtrl.setSearch(document.getElementById('searchAccountingInput').value); }
+function onAccountingPageSizeChange() { accountingTableCtrl.setPageSize(document.getElementById('pageSizeAccountingSelect').value); }
+
+function sortAuditTable(field) { auditTableCtrl.setSort(field); }
+function onAuditSearchInput() { auditTableCtrl.setSearch(document.getElementById('searchAuditInput').value); }
+function onAuditPageSizeChange() { auditTableCtrl.setPageSize(document.getElementById('pageSizeAuditSelect').value); }
+
+// ====================================================================
+// 1. NAVIGATION & GESTION DES ACCÈS PAR RÔLE
+// ====================================================================
+function toggleMobileSidebar() {
+  const sidebar = document.querySelector('.app-sidebar');
+  const backdrop = document.getElementById('sidebarBackdrop');
+  if (!sidebar) return;
+  const isOpen = sidebar.classList.toggle('open');
+  if (backdrop) backdrop.classList.toggle('active', isOpen);
+}
+
+function closeMobileSidebar() {
+  const sidebar = document.querySelector('.app-sidebar');
+  const backdrop = document.getElementById('sidebarBackdrop');
+  if (sidebar) sidebar.classList.remove('open');
+  if (backdrop) backdrop.classList.remove('active');
+}
+
+function isPlatformAdminUser(user = currentUser) {
+  return Boolean(user && user.role === 'super_admin');
+}
+
+function isPartnerOrHigherUser(user = currentUser) {
+  return Boolean(user && ['super_admin', 'partenaire', 'admin'].includes(user.role));
+}
+
+function isDirectorOrHigherUser(user = currentUser) {
+  return Boolean(user && ['super_admin', 'partenaire', 'admin', 'directeur'].includes(user.role));
+}
+
+function getRoleDisplayMeta(role) {
+  switch (role) {
+    case 'super_admin':
+      return { label: 'Admin Plateforme', shortTag: 'Admin Plateforme', avatarClass: 'admin', badgeClass: 'purple', color: '#dc2626', icon: 'fa-shield-halved text-danger' };
+    case 'partenaire':
+    case 'admin':
+      return { label: 'Partenaire / Actionnaire', shortTag: 'Partenaire', avatarClass: 'admin', badgeClass: 'purple', color: '#7c3aed', icon: 'fa-crown text-warning' };
+    case 'directeur':
+      return { label: 'Directeur Boutique', shortTag: 'Directeur', avatarClass: 'employe', badgeClass: 'blue', color: '#1d4ed8', icon: 'fa-briefcase text-primary' };
+    case 'commercial':
+      return { label: 'Commercial / Prescripteur', shortTag: 'Commercial', avatarClass: 'commercial', badgeClass: 'amber', color: '#059669', icon: 'fa-handshake text-info' };
+    default:
+      return { label: 'Employé(e) Boutique', shortTag: 'Employé', avatarClass: 'employe', badgeClass: 'green', color: '#0284c7', icon: 'fa-user-check text-success' };
+  }
+}
+
+function switchTab(tabId) {
+  closeMobileSidebar();
+
+  // Garde-fous d'accès par rôle
+  if (currentUser) {
+    if (currentUser.role === 'commercial') {
+      if (tabId !== 'tab-commerciaux') {
+        showAppToast("Espace Réservé", "Votre profil commercial a accès uniquement à votre espace personnel.", "info", 3000);
+        tabId = 'tab-commerciaux';
+      }
+    } else if (currentUser.role === 'employe') {
+      const allowedEmploye = [
+        'tab-caisse',
+        'tab-pos',
+        'tab-orders',
+        'tab-partners',
+        'tab-stock',
+        'tab-quotes',
+        'tab-commerciaux',
+        'tab-sales-history'
+      ];
+      if (!allowedEmploye.includes(tabId)) {
+        showAppToast("Accès Réservé", "Cette section est réservée à la Direction et aux Partenaires.", "warning", 3000);
+        tabId = 'tab-caisse';
+      }
+    } else if (currentUser.role === 'directeur') {
+      const allowedDirecteur = [
+        'tab-caisse',
+        'tab-pos',
+        'tab-orders',
+        'tab-partners',
+        'tab-stock',
+        'tab-quotes',
+        'tab-commerciaux',
+        'tab-sales-history',
+        'tab-stock-history',
+        'tab-dashboard',
+        'tab-settings'
+      ];
+      if (!allowedDirecteur.includes(tabId)) {
+        showAppToast("Accès Réservé", "La comptabilité actionnaires et l'audit sont réservés aux Partenaires et à l'Administrateur de Plateforme.", "warning", 3500);
+        tabId = 'tab-dashboard';
+      }
+    }
+  }
+
+  document.querySelectorAll('.tab-pane').forEach(el => el.classList.remove('active'));
+  document.querySelectorAll('.sidebar-nav .nav-item').forEach(el => el.classList.remove('active'));
+
+  const targetPane = document.getElementById(tabId);
+  if (targetPane) targetPane.classList.add('active');
+
+  const targetBtn = document.querySelector(`.sidebar-nav [data-tab="${tabId}"]`);
+  if (targetBtn) targetBtn.classList.add('active');
+
+  const isComm = currentUser && currentUser.role === 'commercial';
+  const titles = {
+    'tab-pos': '⚡ Ventes & Comptoir (Stock & Commandes)',
+    'tab-orders': '🚚 Commandes Fournisseurs & Approvisionnements',
+    'tab-commerciaux': isComm ? '🤝 Mon Espace Commercial & Commissions' : '🤝 Commerciaux & Apporteurs d\'Affaires',
+    'tab-quotes': '📜 Devis & Factures Proformas',
+    'tab-stock': '📦 Stock & Réceptions Fournisseurs',
+    'tab-sales-history': '🧾 Historique des Ventes & Encaissements',
+    'tab-stock-history': '📦 Mouvements & Historique de Stock',
+    'tab-caisse': '💵 Caisse & Règlements Journaliers',
+    'tab-partners': '👥 Clients, Crédits & Fournisseurs',
+    'tab-actionnariat': '🤝 Actionnariat & Contributions des Partenaires',
+    'tab-depenses': '💸 Dépenses & Charges d\'Exploitation',
+    'tab-comptabilite': '📒 Comptabilité Générale & Trésorerie',
+    'tab-dashboard': '📊 Tableau de Bord & Indicateurs',
+    'tab-audit': '🛡️ Journal d\'Audit & Contrôle',
+    'tab-settings': '⚙️ Paramètres Société & Catégories'
+  };
+  document.getElementById('topBarTitle').innerText = titles[tabId] || getCompanyDisplayName();
+
+  if (tabId === 'tab-pos') loadPosCatalog();
+  if (tabId === 'tab-orders') loadSupplierOrders();
+  if (tabId === 'tab-commerciaux') loadCommerciaux();
+  if (tabId === 'tab-quotes') loadQuotes();
+  if (tabId === 'tab-stock') loadStockInventory();
+  if (tabId === 'tab-sales-history') loadSalesHistory();
+  if (tabId === 'tab-stock-history') loadStockMovements();
+  if (tabId === 'tab-caisse') loadDailyCash();
+  if (tabId === 'tab-partners') { loadClients(); loadSuppliers(); loadClientCredits(); }
+  if (tabId === 'tab-actionnariat') loadActionnariatTab();
+  if (tabId === 'tab-depenses') loadExpensesTab();
+  if (tabId === 'tab-comptabilite') loadAccounting();
+  if (tabId === 'tab-dashboard') loadDashboard();
+  if (tabId === 'tab-audit') loadAuditLogs();
+  if (tabId === 'tab-settings') { populateSettingsForm(); loadCategoriesSettings(); renderUsersManagementSection(); }
+
+  // Support direct URL hash navigation and browser history
+  const routeAliases = {
+    'tab-caisse': 'caisse',
+    'tab-pos': 'ventes',
+    'tab-orders': 'commandes',
+    'tab-commerciaux': 'commerciaux',
+    'tab-quotes': 'devis',
+    'tab-stock': 'stock',
+    'tab-sales-history': 'historique-ventes',
+    'tab-stock-history': 'historique-stock',
+    'tab-partners': 'clients',
+    'tab-actionnariat': 'actionnariat',
+    'tab-depenses': 'depenses',
+    'tab-comptabilite': 'comptabilite',
+    'tab-dashboard': 'dashboard',
+    'tab-audit': 'audit',
+    'tab-settings': 'parametres'
+  };
+  const targetHash = '#' + (routeAliases[tabId] || tabId);
+  if (window.location.hash !== targetHash && !window.location.hash.startsWith('#client-detail') && !window.location.hash.startsWith('#fournisseur-detail') && !window.location.hash.startsWith('#commercial-detail')) {
+    if (history.pushState) {
+      history.pushState(null, null, targetHash);
+    } else {
+      window.location.hash = targetHash;
+    }
+  }
+}
+
+function getCompanyDisplayName() {
+  return (companySettings && companySettings.name && companySettings.name.trim()) ? companySettings.name.trim() : 'GRUND MATERIALS';
+}
+
+function applyCompanyBranding(comp) {
+  if (!comp) return;
+  const companyName = (comp.name && comp.name.trim()) ? comp.name.trim() : 'GRUND MATERIALS';
+  document.title = `${companyName} — Gestion Boutique & Matériaux`;
+
+  const elSidebarName = document.getElementById('sidebarCompanyName');
+  if (elSidebarName) elSidebarName.innerText = companyName;
+
+  const elFooterCompany = document.getElementById('sidebarFooterCompany');
+  if (elFooterCompany) elFooterCompany.innerText = `${companyName} • Douala`;
+
+  const elShowroomPhone = document.getElementById('cardShowroomPhone');
+  if (elShowroomPhone && comp.phone) elShowroomPhone.innerText = comp.phone.split('/')[0].trim();
+
+  const elCardSlogan = document.getElementById('cardBrandSlogan');
+  if (elCardSlogan && comp.slogan) elCardSlogan.innerText = comp.slogan;
+
+  document.querySelectorAll('.dynamic-company-name').forEach(el => {
+    el.innerText = companyName;
+  });
+
+  const elRate = document.getElementById('headerEurRate');
+  if (elRate && comp.eur_rate) {
+    elRate.innerText = Number(comp.eur_rate).toLocaleString();
+  }
+}
+
+async function loadCompany() {
+  const res = await api('/api/company');
+  if (res.success && res.company) {
+    companySettings = res.company;
+    applyCompanyBranding(companySettings);
+    populateSettingsForm();
+  }
+}
+
+async function loadUsers() {
+  const res = await api('/api/users');
+  if (res.success && res.users) {
+    usersList = res.users;
+
+    const savedId = localStorage.getItem('bati_user_id');
+    currentUser = usersList.find(u => u.id === savedId) || usersList[0];
+
+    updateUserSelectDropdowns();
+    applyRolePermissions();
+  }
+}
+
+function updateUserSelectDropdowns() {
+  if (!currentUser && usersList && usersList.length > 0) {
+    currentUser = usersList[0];
+  }
+  if (!currentUser) return;
+
+  // Calcul des initiales (ex: Béatrice FOTSO -> BF)
+  const nameParts = (currentUser.name || 'U').split(' ').filter(Boolean);
+  const initials = nameParts.length >= 2 
+    ? (nameParts[0][0] + nameParts[nameParts.length - 1][0]).toUpperCase()
+    : (nameParts[0].substring(0, 2)).toUpperCase();
+
+  // Déterminer l'affichage selon le rôle (super_admin, partenaire, directeur, employe, commercial)
+  const meta = getRoleDisplayMeta(currentUser.role);
+  const roleType = meta.avatarClass;
+  const roleText = meta.label;
+  const roleBadgeClass = meta.badgeClass;
+
+  // Mise à jour de l'avatar Top Bar
+  const circleTop = document.getElementById('topbarAvatarCircle');
+  if (circleTop) {
+    circleTop.className = `avatar-circle ${roleType}`;
+  }
+  const initSpan = document.getElementById('topbarAvatarInitials');
+  if (initSpan) initSpan.innerText = initials;
+
+  const nameSpan = document.getElementById('topbarAvatarName');
+  if (nameSpan) nameSpan.innerText = currentUser.name;
+
+  const roleSpan = document.getElementById('topbarAvatarRole');
+  if (roleSpan) roleSpan.innerText = roleText;
+
+  // Mise à jour du Popover Profil
+  const popCircle = document.getElementById('popoverAvatarCircle');
+  if (popCircle) {
+    popCircle.className = `popover-avatar-lg ${roleType}`;
+    popCircle.innerText = initials;
+  }
+  const popName = document.getElementById('popoverUserName');
+  if (popName) popName.innerText = currentUser.name;
+
+  const popBadge = document.getElementById('popoverUserBadge');
+  if (popBadge) {
+    popBadge.innerText = roleText;
+    popBadge.className = `status-pill ${roleBadgeClass}`;
+  }
+
+  const popPhone = document.getElementById('popoverUserPhone');
+  if (popPhone) popPhone.innerText = currentUser.phone || '';
+
+  const popSub = document.getElementById('popoverUserSub');
+  if (popSub) popSub.innerText = currentUser.roleLabel || '';
+
+  // Bannière commerciale dans le popover si profil commercial
+  const commBanner = document.getElementById('popoverCommercialCard');
+  const commCode = document.getElementById('popoverCommCode');
+  if (currentUser.role === 'commercial') {
+    if (commBanner) commBanner.style.display = 'block';
+    if (commCode) commCode.innerText = currentUser.code_promo || 'PROMO';
+  } else {
+    if (commBanner) commBanner.style.display = 'none';
+  }
+
+  // Liste des utilisateurs pour bascule rapide dans le popover
+  const listContainer = document.getElementById('popoverUsersList');
+  if (listContainer) {
+    listContainer.innerHTML = '';
+    usersList.forEach(u => {
+      if (u.active === false) return;
+      const isCur = u.id === currentUser.id;
+      const uMeta = getRoleDisplayMeta(u.role);
+      const uRoleTag = uMeta.shortTag;
+      const uInitials = (u.name || 'U').split(' ').filter(Boolean).map(p => p[0]).slice(0, 2).join('').toUpperCase();
+
+      const item = document.createElement('div');
+      item.className = `popover-user-item ${isCur ? 'active' : ''}`;
+      item.onclick = () => {
+        switchActiveUser(u.id);
+        const popover = document.getElementById('profileDropdownPopover');
+        if (popover) popover.style.display = 'none';
+        const chevron = document.getElementById('topbarAvatarChevron');
+        if (chevron) chevron.style.transform = 'rotate(0deg)';
+      };
+      item.innerHTML = `
+        <div style="display:flex; align-items:center; gap:8px;">
+          <div style="width:24px; height:24px; border-radius:50%; background:${uMeta.color}; color:white; font-size:10px; font-weight:800; display:flex; align-items:center; justify-content:center;">
+            ${uInitials}
+          </div>
+          <div>
+            <div style="font-weight:700; font-size:12px; line-height:1.2;">${u.name}</div>
+            <div style="font-size:10px; color:#64748b;">${uRoleTag}</div>
+          </div>
+        </div>
+        ${isCur ? '<i class="fa-solid fa-check text-primary" style="font-size:13px;"></i>' : ''}
+      `;
+      listContainer.appendChild(item);
+    });
+  }
+
+  // Support rétrocompatible pour d'anciens sélecteurs si présents
+  const sidebarSel = document.getElementById('activeUserSelect');
+  const topbarSel = document.getElementById('topBarUserSelect');
+  [sidebarSel, topbarSel].forEach(sel => {
+    if (sel) {
+      sel.innerHTML = '';
+      usersList.forEach(u => {
+        const opt = document.createElement('option');
+        opt.value = u.id;
+        opt.innerText = `${u.name} [${u.role}]`;
+        if (currentUser && u.id === currentUser.id) opt.selected = true;
+        sel.appendChild(opt);
+      });
+      sel.value = currentUser.id;
+    }
+  });
+}
+
+function toggleProfilePopover(e) {
+  if (e) e.stopPropagation();
+  const popover = document.getElementById('profileDropdownPopover');
+  if (!popover) return;
+  const isShown = popover.style.display !== 'none';
+  popover.style.display = isShown ? 'none' : 'block';
+  const chevron = document.getElementById('topbarAvatarChevron');
+  if (chevron) {
+    chevron.style.transform = isShown ? 'rotate(0deg)' : 'rotate(180deg)';
+  }
+}
+
+// Fermer le popover au clic en dehors
+document.addEventListener('click', (e) => {
+  const container = document.getElementById('topbarProfileContainer');
+  const popover = document.getElementById('profileDropdownPopover');
+  if (popover && popover.style.display !== 'none') {
+    if (!container || !container.contains(e.target)) {
+      popover.style.display = 'none';
+      const chevron = document.getElementById('topbarAvatarChevron');
+      if (chevron) chevron.style.transform = 'rotate(0deg)';
+    }
+  }
+});
+
+function openProfileEditModal() {
+  const popover = document.getElementById('profileDropdownPopover');
+  if (popover) popover.style.display = 'none';
+  const chevron = document.getElementById('topbarAvatarChevron');
+  if (chevron) chevron.style.transform = 'rotate(0deg)';
+
+  if (!currentUser) return;
+  document.getElementById('inputProfileName').value = currentUser.name || '';
+  document.getElementById('inputProfilePhone').value = currentUser.phone || '';
+  document.getElementById('inputProfilePin').value = currentUser.pin || '';
+
+  const commBox = document.getElementById('commercialProfileDetails');
+  const commCodeDisplay = document.getElementById('profileCodePromoDisplay');
+  if (currentUser.role === 'commercial' && currentUser.code_promo) {
+    commBox.style.display = 'block';
+    commCodeDisplay.innerText = currentUser.code_promo;
+  } else {
+    commBox.style.display = 'none';
+  }
+
+  const modal = document.getElementById('modalEditProfile');
+  if (modal) modal.style.display = 'flex';
+}
+
+function closeProfileEditModal() {
+  const modal = document.getElementById('modalEditProfile');
+  if (modal) modal.style.display = 'none';
+}
+
+async function saveUserProfile(e) {
+  e.preventDefault();
+  const name = document.getElementById('inputProfileName').value.trim();
+  const phone = document.getElementById('inputProfilePhone').value.trim();
+  const pin = document.getElementById('inputProfilePin').value.trim();
+
+  if (!name) {
+    alert("Le nom est obligatoire.");
+    return;
+  }
+
+  const res = await api('/api/users/profile', {
+    method: 'PUT',
+    body: JSON.stringify({ name, phone, pin })
+  });
+
+  if (res.success && res.user) {
+    currentUser = { ...currentUser, ...res.user };
+    const uIdx = usersList.findIndex(u => u.id === currentUser.id);
+    if (uIdx !== -1) usersList[uIdx] = { ...usersList[uIdx], ...res.user };
+
+    // Si commercial, rafraîchir la liste des commerciaux
+    if (currentUser.role === 'commercial') {
+      await loadCommerciaux();
+    }
+
+    updateUserSelectDropdowns();
+    closeProfileEditModal();
+    showCustomConfirmModal({
+      title: "Profil Mis à Jour",
+      iconClass: "fa-solid fa-circle-check text-success",
+      message: "Vos informations personnelles ont été enregistrées avec succès.",
+      confirmText: "Parfait",
+      hideCancel: true
+    });
+  } else {
+    alert(res.message || "Erreur lors de la mise à jour du profil");
+  }
+}
+
+function switchActiveUser(userId) {
+  if (!usersList || usersList.length === 0) {
+    api('/api/users').then(res => {
+      if (res.success && res.users) {
+        usersList = res.users;
+        doSwitch(userId);
+      }
+    });
+  } else {
+    doSwitch(userId);
+  }
+
+  function doSwitch(id) {
+    const target = usersList.find(u => u.id === id);
+    if (target) {
+      currentUser = target;
+      stockAlertDismissed = false;
+      localStorage.setItem('bati_user_id', currentUser.id);
+      updateUserSelectDropdowns();
+      applyRolePermissions();
+
+      showUserSwitchToast(currentUser);
+
+      // Redirection / rafraîchissement automatique par profil
+      const activePane = document.querySelector('.tab-pane.active');
+      const activeTabId = activePane ? activePane.id : '';
+      if (currentUser.role === 'employe') {
+        switchTab('tab-caisse');
+      } else if (currentUser.role === 'commercial') {
+        switchTab('tab-commerciaux');
+      } else if (currentUser.role === 'directeur') {
+        if (['tab-actionnariat', 'tab-depenses', 'tab-comptabilite', 'tab-audit'].includes(activeTabId)) {
+          switchTab('tab-dashboard');
+        }
+      } else if (isPartnerOrHigherUser()) {
+        if (activeTabId === 'tab-actionnariat') loadActionnariatTab();
+        if (activeTabId === 'tab-depenses') loadExpensesTab();
+        if (activeTabId === 'tab-comptabilite') loadAccounting();
+        if (activeTabId === 'tab-settings') renderUsersManagementSection();
+      }
+    }
+  }
+}
+
+function showUserSwitchToast(user) {
+  const existing = document.querySelector('.user-toast');
+  if (existing) existing.remove();
+
+  const toast = document.createElement('div');
+  toast.className = 'user-toast';
+  const meta = getRoleDisplayMeta(user.role);
+  const iconClass = meta.icon;
+  const roleTitle = user.roleLabel || meta.label;
+
+  toast.innerHTML = `
+    <i class="fa-solid ${iconClass}" style="font-size:18px;"></i>
+    <div>
+      <div style="font-weight:700; font-size:13px;">Profil actif : ${user.name}</div>
+      <div style="font-size:11px; color:#94a3b8;">${roleTitle}</div>
+    </div>
+  `;
+  document.body.appendChild(toast);
+
+  setTimeout(() => {
+    toast.style.transition = 'opacity 0.5s ease';
+    toast.style.opacity = '0';
+    setTimeout(() => toast.remove(), 500);
+  }, 3500);
+}
+
+function updatePartnerGovernanceButtons() {
+  const isSuperAdmin = isPlatformAdminUser();
+  const btnAddP = document.getElementById('btnAddNewPartner');
+  const btnContrib = document.getElementById('btnAddPartnerContribHeader');
+  const btnShares = document.getElementById('btnPartnerSharesConfig');
+  const hint = document.getElementById('partnerAdminOnlyHint');
+  const accPartnerWrap = document.getElementById('accPartnerSelectWrap');
+
+  if (btnAddP) btnAddP.style.display = isSuperAdmin ? 'inline-flex' : 'none';
+  if (btnContrib) btnContrib.style.display = isSuperAdmin ? 'inline-flex' : 'none';
+  if (btnShares) btnShares.style.display = isSuperAdmin ? 'inline-flex' : 'none';
+  if (hint) hint.style.display = isSuperAdmin ? 'none' : 'inline-flex';
+  // Les opérations Actionnaires passent exclusivement par l'onglet dédié Actionnariat
+  if (accPartnerWrap) accPartnerWrap.style.display = 'none';
+}
+
+function applyRolePermissions() {
+  if (!currentUser) return;
+  const role = currentUser.role;
+
+  // 1. RÔLE COMMERCIAL : ESPACE UNIQUE & STRICTEMENT RESTREINT
+  if (role === 'commercial') {
+    document.querySelectorAll('.app-sidebar .nav-item').forEach(btn => {
+      const tab = btn.getAttribute('data-tab');
+      if (tab === 'tab-commerciaux') {
+        btn.style.display = 'flex';
+        const labelSpan = btn.querySelector('.nav-item-content span');
+        if (labelSpan) labelSpan.innerText = 'Mon Espace Commercial';
+      } else {
+        btn.style.display = 'none';
+      }
+    });
+
+    document.querySelectorAll('.nav-section-title').forEach(t => t.style.display = 'none');
+    const secBoutique = document.getElementById('secTitleBoutique');
+    if (secBoutique) {
+      secBoutique.style.display = 'block';
+      secBoutique.innerText = 'ESPACE COMMERCIAL';
+    }
+
+    const globalHeader = document.getElementById('commerciauxGlobalHeader');
+    if (globalHeader) globalHeader.style.display = 'none';
+    const globalKpis = document.getElementById('commerciauxGlobalKpis');
+    if (globalKpis) globalKpis.style.display = 'none';
+    const globalTableCard = document.getElementById('commerciauxGlobalTableCard');
+    if (globalTableCard) globalTableCard.style.display = 'none';
+    const personalView = document.getElementById('commercialPersonalView');
+    if (personalView) personalView.style.display = 'block';
+
+    checkStockAlerts();
+    renderCommercialPersonalDashboard();
+    switchTab('tab-commerciaux');
+    return;
+  }
+
+  // Si on n'est PAS commercial :
+  const personalView = document.getElementById('commercialPersonalView');
+  if (personalView) personalView.style.display = 'none';
+  const globalHeader = document.getElementById('commerciauxGlobalHeader');
+  if (globalHeader) globalHeader.style.display = 'flex';
+  const globalKpis = document.getElementById('commerciauxGlobalKpis');
+  if (globalKpis) globalKpis.style.display = 'grid';
+  const globalTableCard = document.getElementById('commerciauxGlobalTableCard');
+  if (globalTableCard) globalTableCard.style.display = 'block';
+  const commNavBtn = document.getElementById('navItemCommerciauxLabel');
+  if (commNavBtn) commNavBtn.innerText = 'Commerciaux & Apporteurs';
+
+  // 2. RÔLE EMPLOYÉ(E) BOUTIQUE : OPÉRATIONS COMPTOIR UNIQUEMENT
+  if (role === 'employe') {
+    const secBoutique = document.getElementById('secTitleBoutique');
+    if (secBoutique) {
+      secBoutique.style.display = 'block';
+      secBoutique.innerText = 'OPÉRATIONS BOUTIQUE';
+    }
+    const secHist = document.getElementById('secTitleHistoriques');
+    if (secHist) secHist.style.display = 'block';
+    const secFinance = document.getElementById('secTitleFinance');
+    if (secFinance) secFinance.style.display = 'none';
+
+    const allowedTabsEmploye = [
+      'tab-caisse',
+      'tab-pos',
+      'tab-orders',
+      'tab-partners',
+      'tab-stock',
+      'tab-quotes',
+      'tab-commerciaux',
+      'tab-sales-history'
+    ];
+
+    document.querySelectorAll('.app-sidebar .nav-item').forEach(btn => {
+      const tab = btn.getAttribute('data-tab');
+      btn.style.display = allowedTabsEmploye.includes(tab) ? 'flex' : 'none';
+    });
+
+    document.querySelectorAll('.role-admin-only').forEach(el => el.style.display = 'none');
+
+    renderCommerciauxTable();
+    updateCommerciauxKpis();
+    checkStockAlerts();
+    return;
+  }
+
+  // 3. RÔLE DIRECTEUR BOUTIQUE : OPÉRATIONS + STOCK + TABLEAU DE BORD + PARAMÈTRES BOUTIQUE (SANS ACTIONNARIAT/COMPTA)
+  if (role === 'directeur') {
+    document.querySelectorAll('.nav-section-title').forEach(t => t.style.display = 'block');
+    const secBoutique = document.getElementById('secTitleBoutique');
+    if (secBoutique) secBoutique.innerText = 'OPÉRATIONS BOUTIQUE';
+
+    const allowedTabsDirecteur = [
+      'tab-caisse',
+      'tab-pos',
+      'tab-orders',
+      'tab-partners',
+      'tab-stock',
+      'tab-quotes',
+      'tab-commerciaux',
+      'tab-sales-history',
+      'tab-stock-history',
+      'tab-dashboard',
+      'tab-settings'
+    ];
+
+    document.querySelectorAll('.app-sidebar .nav-item').forEach(btn => {
+      const tab = btn.getAttribute('data-tab');
+      btn.style.display = allowedTabsDirecteur.includes(tab) ? 'flex' : 'none';
+    });
+
+    const usersCard = document.getElementById('cardUsersManagement');
+    if (usersCard) usersCard.style.display = 'none';
+
+    renderCommerciauxTable();
+    updateCommerciauxKpis();
+    checkStockAlerts();
+    return;
+  }
+
+  // 4. RÔLES PARTENAIRE / ACTIONNAIRE & ADMINISTRATEUR DE PLATEFORME (super_admin) : ACCÈS COMPLET FINANCE & GOUVERNANCE
+  if (isPartnerOrHigherUser()) {
+    document.querySelectorAll('.nav-section-title').forEach(t => t.style.display = 'block');
+    const secBoutique = document.getElementById('secTitleBoutique');
+    if (secBoutique) secBoutique.innerText = 'OPÉRATIONS BOUTIQUE';
+
+    document.querySelectorAll('.app-sidebar .nav-item').forEach(btn => {
+      btn.style.display = 'flex';
+    });
+
+    const badgeText = isPlatformAdminUser() ? 'Plateforme' : 'Partenaire';
+    const badgeBg = isPlatformAdminUser() ? '#dc2626' : '#7c3aed';
+    document.querySelectorAll('.role-admin-only').forEach(el => {
+      el.style.display = 'flex';
+      let badge = el.querySelector('.role-pill-badge');
+      if (!badge) {
+        badge = document.createElement('span');
+        badge.className = 'role-pill-badge';
+        el.appendChild(badge);
+      }
+      badge.style.cssText = `font-size:9px; background:${badgeBg}; color:#ffffff; padding:2px 5px; border-radius:4px; margin-left:auto; font-weight:700;`;
+      badge.innerText = badgeText;
+    });
+
+    updatePartnerGovernanceButtons();
+    renderUsersManagementSection();
+    renderCommerciauxTable();
+    updateCommerciauxKpis();
+    checkStockAlerts();
+  }
+}
+
+/* ==========================================================================
+   GESTION DES UTILISATEURS & RÔLES (ADMIN PLATEFORME vs PARTENAIRES)
+   ========================================================================== */
+function renderUsersManagementSection() {
+  const card = document.getElementById('cardUsersManagement');
+  if (!card) return;
+
+  if (!isPartnerOrHigherUser()) {
+    card.style.display = 'none';
+    return;
+  }
+  card.style.display = 'block';
+
+  const isSuperAdmin = isPlatformAdminUser();
+  const hint = document.getElementById('usersRoleRuleHint');
+  if (hint) {
+    hint.innerHTML = isSuperAdmin
+      ? '<strong style="color:#dc2626;">Mode Administrateur Plateforme :</strong> Vous pouvez ajouter des <strong>Actionnaires / Partenaires</strong>, le <strong>Directeur</strong>, les <strong>Employés</strong> et gérer tous les comptes.'
+      : '<strong style="color:#7c3aed;">Mode Partenaire :</strong> Vous pouvez ajouter le <strong>Directeur</strong> et les <strong>Employés</strong>. L\'ajout d\'Actionnaires / Partenaires est réservé à l\'Administrateur de Plateforme.';
+  }
+
+  // Remplir le sélecteur de rôles autorisés pour l'utilisateur connecté
+  const roleSel = document.getElementById('newUserRoleSelect');
+  if (roleSel) {
+    const prev = roleSel.value;
+    const roleOptions = isSuperAdmin
+      ? [
+          { value: 'partenaire', label: '🤝 Partenaire / Actionnaire' },
+          { value: 'directeur', label: '💼 Directeur / Gérant Boutique' },
+          { value: 'employe', label: '🛒 Employé(e) Boutique' },
+          { value: 'super_admin', label: '🛡️ Administrateur de Plateforme' }
+        ]
+      : [
+          { value: 'directeur', label: '💼 Directeur / Gérant Boutique' },
+          { value: 'employe', label: '🛒 Employé(e) Boutique' }
+        ];
+    roleSel.innerHTML = roleOptions.map(o => `<option value="${o.value}">${o.label}</option>`).join('');
+    if (prev && roleOptions.some(o => o.value === prev)) roleSel.value = prev;
+  }
+
+  const countBadge = document.getElementById('usersActiveCountBadge');
+  if (countBadge) countBadge.innerText = `${(usersList || []).length} compte(s)`;
+
+  const tbody = document.getElementById('tbodyUsersManagement');
+  if (!tbody) return;
+
+  tbody.innerHTML = (usersList || []).map(u => {
+    const m = getRoleDisplayMeta(u.role);
+    const isSelf = currentUser && u.id === currentUser.id;
+    const canToggle = !isSelf && (isSuperAdmin || ['directeur', 'employe', 'commercial'].includes(u.role));
+    return `
+      <tr>
+        <td>
+          <strong>${u.name}</strong>
+          ${u.phone ? `<br><small style="color:#64748b;"><i class="fa-solid fa-phone"></i> ${u.phone}</small>` : ''}
+        </td>
+        <td><code style="font-size:12px; color:#0f172a;">${u.username || '-'}</code></td>
+        <td>
+          <span class="status-pill ${m.badgeClass}" style="font-size:11px; font-weight:700;">${m.label}</span>
+          ${u.code_promo ? `<div style="font-size:10px; color:#b45309; font-family:monospace;">Code: ${u.code_promo}</div>` : ''}
+        </td>
+        <td style="text-align:center; font-family:monospace; font-weight:700;">${u.pin || '----'}</td>
+        <td style="text-align:center;">
+          <span class="status-pill ${u.active !== false ? 'green' : 'red'}">${u.active !== false ? 'Actif' : 'Désactivé'}</span>
+        </td>
+        <td style="text-align:center;">
+          ${canToggle ? `
+            <button type="button" class="btn btn-sm ${u.active !== false ? 'btn-warning' : 'btn-success'}" style="padding:2px 8px; font-size:11px;" onclick="toggleUserActiveStatus('${u.id}', ${u.active === false ? 'true' : 'false'})">
+              <i class="fa-solid ${u.active !== false ? 'fa-user-slash' : 'fa-user-check'}"></i> ${u.active !== false ? 'Désactiver' : 'Réactiver'}
+            </button>
+          ` : `<span style="font-size:11px; color:#94a3b8;">${isSelf ? 'Compte actif' : '🔒 Protégé'}</span>`}
+        </td>
+      </tr>
+    `;
+  }).join('');
+}
+
+async function submitNewUserForm() {
+  const name = document.getElementById('newUserNameInput')?.value.trim();
+  const username = document.getElementById('newUserUsernameInput')?.value.trim();
+  const role = document.getElementById('newUserRoleSelect')?.value;
+  const phone = document.getElementById('newUserPhoneInput')?.value.trim();
+  const pin = document.getElementById('newUserPinInput')?.value.trim();
+
+  if (!name || !username || !role) {
+    showAppToast("Champs requis", "Veuillez renseigner le nom, l'identifiant et le rôle.", "warning");
+    return;
+  }
+
+  const res = await api('/api/users', 'POST', {
+    name,
+    username,
+    role,
+    phone,
+    pin: pin || undefined,
+    password: '123'
+  });
+
+  if (res.success && res.user) {
+    document.getElementById('newUserNameInput').value = '';
+    document.getElementById('newUserUsernameInput').value = '';
+    document.getElementById('newUserPhoneInput').value = '';
+    document.getElementById('newUserPinInput').value = '';
+    await loadUsers();
+    renderUsersManagementSection();
+    showAppToast(
+      "Compte Créé",
+      `${res.user.name} (${res.user.roleLabel}) ajouté ! Identifiant: ${res.user.username} • PIN: ${res.user.pin}`,
+      "success",
+      6000
+    );
+  } else {
+    showAppToast("Création refusée", res.message || "Impossible de créer ce compte.", "error", 4500);
+  }
+}
+
+async function toggleUserActiveStatus(userId, nextActive) {
+  const res = await api(`/api/users/${userId}/status`, 'PUT', { active: nextActive });
+  if (res.success) {
+    await loadUsers();
+    renderUsersManagementSection();
+    showAppToast("Statut mis à jour", res.message, "success", 3000);
+  } else {
+    showAppToast("Action refusée", res.message || "Modification impossible.", "error", 4000);
+  }
+}
+
+/* ==========================================================================
+   GESTION DES ALERTES DE STOCK CRITIQUE (TOUS SAUF LES COMMERCIAUX)
+   ========================================================================== */
+let stockAlertDismissed = false;
+
+function checkStockAlerts() {
+  const badge = document.getElementById('badgeLowStock');
+  const banner = document.getElementById('globalStockAlertBanner');
+
+  // RÈGLE FORMELLE DU CAHIER DES CHARGES :
+  // Les commerciaux NE DOIVENT JAMAIS voir les alertes de stock, ni le badge, ni la bannière
+  if (currentUser && currentUser.role === 'commercial') {
+    if (badge) badge.style.display = 'none';
+    if (banner) banner.style.display = 'none';
+    return;
+  }
+
+  if (!productsList || productsList.length === 0) {
+    if (badge) badge.style.display = 'none';
+    if (banner) banner.style.display = 'none';
+    return;
+  }
+
+  // Filtrer tous les produits dont le stock actuel est <= stock_mini
+  const lowStockItems = productsList.filter(p => {
+    const act = Number(p.stock_actuel) || 0;
+    const min = Number(p.stock_mini) || 0;
+    return act <= min;
+  });
+
+  // 1. Badge d'alerte sur la sidebar (Stock & Réceptions)
+  if (badge) {
+    if (lowStockItems.length > 0) {
+      badge.innerText = lowStockItems.length;
+      badge.style.display = 'inline-block';
+      badge.title = `${lowStockItems.length} article(s) sous le seuil d'alerte de stock`;
+    } else {
+      badge.style.display = 'none';
+    }
+  }
+
+  // 2. Bannière visuelle persistante en haut de l'espace de travail
+  if (banner) {
+    if (lowStockItems.length > 0 && !stockAlertDismissed) {
+      const msg = document.getElementById('stockAlertMessage');
+      const list = document.getElementById('stockAlertList');
+      if (msg) {
+        msg.innerHTML = `<strong>${lowStockItems.length} article(s)</strong> ont atteint ou dépassé le seuil de réapprovisionnement :`;
+      }
+      if (list) {
+        const sample = lowStockItems.slice(0, 3).map(p => {
+          const act = Number(p.stock_actuel) || 0;
+          const unite = p.unite_stock || 'unités';
+          return `${p.name} (${act <= 0 ? 'RUPTURE 0 ' + unite : act + ' ' + unite + ' restants, seuil mini: ' + p.stock_mini})`;
+        }).join(' • ');
+        const extra = lowStockItems.length > 3 ? ` et ${lowStockItems.length - 3} autre(s)...` : '';
+        list.innerText = sample + extra;
+      }
+      banner.style.display = 'flex';
+    } else {
+      banner.style.display = 'none';
+    }
+  }
+}
+
+function dismissStockAlertBanner() {
+  stockAlertDismissed = true;
+  const banner = document.getElementById('globalStockAlertBanner');
+  if (banner) banner.style.display = 'none';
+}
+
+async function loadInitialData() {
+  await Promise.all([
+    loadCategories(),
+    loadClients(),
+    loadSuppliers(),
+    loadPosCatalog(),
+    loadSupplierOrders(),
+    loadCommerciaux(),
+    loadClientCredits(),
+    loadSalesHistory()
+  ]);
+
+  // Vérifier et afficher les alertes de stock (pour employés et direction)
+  checkStockAlerts();
+
+  // Routage initial basé sur l'URL ou selon rôle
+  handleAppRouting();
+}
+
+window.addEventListener('hashchange', () => {
+  handleAppRouting();
+});
+
+function navigateTo(route, params = {}) {
+  let newHash = '';
+  if (route === 'caisse' || route === 'tab-caisse') {
+    newHash = '#caisse';
+  } else if (route === 'ventes' || route === 'pos' || route === 'tab-pos') {
+    newHash = '#ventes';
+  } else if (route === 'commandes' || route === 'orders' || route === 'tab-orders') {
+    newHash = '#commandes';
+  } else if (route === 'clients') {
+    newHash = '#clients';
+  } else if (route === 'client-detail') {
+    newHash = `#client-detail?id=${params.id || activeDetailClientId || ''}`;
+  } else if (route === 'credits') {
+    newHash = '#credits';
+  } else if (route === 'layaways' || route === 'mensualites') {
+    newHash = '#mensualites';
+  } else if (route === 'fournisseurs' || route === 'suppliers') {
+    newHash = '#fournisseurs';
+  } else if (route === 'fournisseur-detail') {
+    newHash = `#fournisseur-detail?id=${params.id || activeDetailSupplierId || ''}`;
+  } else if (route === 'commerciaux' || route === 'tab-commerciaux') {
+    newHash = '#commerciaux';
+  } else if (route === 'commercial-detail') {
+    newHash = `#commercial-detail?id=${params.id || activeDetailCommercialId || ''}`;
+  } else if (route === 'stock' || route === 'tab-stock') {
+    newHash = '#stock';
+  } else if (route === 'quotes' || route === 'devis' || route === 'tab-quotes') {
+    newHash = '#devis';
+  } else if (route === 'sales-history' || route === 'tab-sales-history') {
+    newHash = '#historique-ventes';
+  } else if (route === 'stock-history' || route === 'tab-stock-history') {
+    newHash = '#historique-stock';
+  } else if (route === 'actionnariat' || route === 'tab-actionnariat') {
+    newHash = '#actionnariat';
+  } else if (route === 'depenses' || route === 'tab-depenses') {
+    newHash = '#depenses';
+  } else if (route === 'comptabilite' || route === 'tab-comptabilite') {
+    newHash = '#comptabilite';
+  } else if (route === 'dashboard' || route === 'tab-dashboard') {
+    newHash = '#dashboard';
+  } else if (route === 'audit' || route === 'tab-audit') {
+    newHash = '#audit';
+  } else if (route === 'settings' || route === 'parametres' || route === 'tab-settings') {
+    newHash = '#parametres';
+  } else {
+    newHash = '#' + route;
+  }
+
+  if (window.location.hash !== newHash) {
+    if (history.pushState) {
+      history.pushState(null, null, newHash);
+      handleAppRouting();
+    } else {
+      window.location.hash = newHash;
+    }
+  } else {
+    handleAppRouting();
+  }
+}
+
+function handleAppRouting() {
+  const fullHash = (window.location.hash || '').replace('#', '').trim();
+  if (!fullHash) {
+    // Par défaut : la vendeuse arrive directement sur la caisse du jour, le commercial sur son espace
+    if (currentUser && currentUser.role === 'commercial') {
+      navigateTo('commerciaux');
+    } else {
+      navigateTo('caisse');
+    }
+    return;
+  }
+
+  const [routePart, queryPart] = fullHash.split('?');
+  const params = {};
+  if (queryPart) {
+    const pairs = queryPart.split('&');
+    pairs.forEach(p => {
+      const [k, v] = p.split('=');
+      if (k) params[k] = decodeURIComponent(v || '');
+    });
+  }
+
+  switch (routePart) {
+    case 'caisse':
+    case 'tab-caisse':
+      switchTab('tab-caisse');
+      break;
+
+    case 'ventes':
+    case 'pos':
+    case 'tab-pos':
+      switchTab('tab-pos');
+      break;
+
+    case 'commandes':
+    case 'orders':
+    case 'tab-orders':
+      switchTab('tab-orders');
+      break;
+
+    case 'clients':
+      switchTab('tab-partners');
+      switchPartnersSubtab('clients');
+      break;
+
+    case 'client-detail':
+      if (params.id) {
+        openClientDetailPage(params.id, false);
+      } else {
+        navigateTo('clients');
+      }
+      break;
+
+    case 'credits':
+      switchTab('tab-partners');
+      switchPartnersSubtab('credits');
+      break;
+
+    case 'layaways':
+    case 'mensualites':
+      switchTab('tab-partners');
+      switchPartnersSubtab('layaways');
+      break;
+
+    case 'fournisseurs':
+    case 'suppliers':
+      switchTab('tab-partners');
+      switchPartnersSubtab('suppliers');
+      break;
+
+    case 'fournisseur-detail':
+      if (params.id) {
+        openSupplierDetailPage(params.id, false);
+      } else {
+        navigateTo('fournisseurs');
+      }
+      break;
+
+    case 'commerciaux':
+    case 'tab-commerciaux':
+      switchTab('tab-commerciaux');
+      showCommerciauxGlobalList();
+      break;
+
+    case 'commercial-detail':
+      if (params.id) {
+        openCommercialDetailPage(params.id, false);
+      } else {
+        navigateTo('commerciaux');
+      }
+      break;
+
+    case 'stock':
+    case 'tab-stock':
+      switchTab('tab-stock');
+      break;
+
+    case 'devis':
+    case 'quotes':
+    case 'tab-quotes':
+      switchTab('tab-quotes');
+      break;
+
+    case 'historique-ventes':
+    case 'sales-history':
+    case 'tab-sales-history':
+      switchTab('tab-sales-history');
+      break;
+
+    case 'historique-stock':
+    case 'stock-history':
+    case 'tab-stock-history':
+      switchTab('tab-stock-history');
+      break;
+
+    case 'actionnariat':
+    case 'tab-actionnariat':
+      switchTab('tab-actionnariat');
+      break;
+
+    case 'depenses':
+    case 'tab-depenses':
+      switchTab('tab-depenses');
+      break;
+
+    case 'comptabilite':
+    case 'tab-comptabilite':
+      switchTab('tab-comptabilite');
+      break;
+
+    case 'dashboard':
+    case 'tab-dashboard':
+      switchTab('tab-dashboard');
+      break;
+
+    case 'audit':
+    case 'tab-audit':
+      switchTab('tab-audit');
+      break;
+
+    case 'parametres':
+    case 'settings':
+    case 'tab-settings':
+      switchTab('tab-settings');
+      break;
+
+    default:
+      if (document.getElementById(routePart)) {
+        switchTab(routePart);
+      } else {
+        switchTab('tab-caisse');
+      }
+      break;
+  }
+}
+
+async function loadCategories() {
+  const res = await api('/api/categories');
+  if (res.success) {
+    categoriesList = res.categories;
+    populateCategorySelects();
+  }
+}
+
+let quickClientTargetSelectId = null;
+let quickSupplierTargetSelectId = null;
+
+async function loadClients() {
+  const res = await api('/api/clients');
+  if (res.success && res.clients) {
+    clientsList = res.clients;
+    populateClientSelects();
+    renderClientsTable(clientsList);
+  }
+}
+
+function populateClientSelects() {
+  const selects = ['posClientSelect', 'orderClientSelect', 'creditClientSelect', 'quoteClientSelect'];
+  selects.forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const currentVal = el.value;
+    el.innerHTML = '';
+
+    if (id === 'quoteClientSelect') {
+      const defaultOpt = document.createElement('option');
+      defaultOpt.value = '';
+      defaultOpt.innerText = '-- Choisir un client existant ou + Nouveau Client --';
+      el.appendChild(defaultOpt);
+    }
+
+    clientsList.forEach(c => {
+      const opt = document.createElement('option');
+      opt.value = c.id;
+      opt.innerText = `${c.name} (${c.phone || c.city || 'Douala'})`;
+      el.appendChild(opt);
+    });
+
+    if (currentVal && clientsList.some(c => c.id === currentVal)) {
+      el.value = currentVal;
+    }
+  });
+}
+
+function renderClientsTable(list) {
+  const tbody = document.getElementById('tbodyClientsList');
+  if (!tbody) return;
+  tbody.innerHTML = '';
+  if (!list || list.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:15px; color:#94a3b8;">Aucun client trouvé.</td></tr>';
+    return;
+  }
+  list.forEach(c => {
+    // Calcul encours crédit restant pour ce client
+    const clientCredits = (clientCreditsList || []).filter(cred => {
+      return (cred.client_id && cred.client_id === c.id) ||
+             (cred.client_name && cred.client_name.toLowerCase() === c.name.toLowerCase());
+    });
+    const creditRemaining = clientCredits.reduce((sum, cred) => {
+      if (cred.statut !== 'SOLDE') return sum + (Number(cred.solde_restant_du) || 0);
+      return sum;
+    }, 0);
+
+    const linkedComm = (commerciauxList || []).find(cm => cm.client_id === c.id || (c.commercial_id && cm.id === c.commercial_id));
+    const promoCode = linkedComm ? linkedComm.code_promo : (c.code_promo || '');
+    const avoir = Number(c.avoir_disponible) || 0;
+
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>
+        <strong>${c.name}</strong>
+        ${promoCode ? `<span class="badge" style="background:#fef3c7; color:#b45309; border:1px solid #f59e0b; font-size:10px; font-weight:800; margin-left:6px; font-family:monospace;">⭐ Parrain: ${promoCode}</span>` : ''}
+        <br>
+        <small style="color:#64748b;">
+          ${c.niu ? 'NIU: ' + c.niu : 'Particulier'}
+          ${avoir > 0 ? ` • <strong style="color:#059669;">Avoir: ${avoir.toLocaleString()} F</strong>` : ''}
+        </small>
+      </td>
+      <td><i class="fa-solid fa-phone text-muted"></i> ${c.phone || '-'}</td>
+      <td>${c.city || 'Douala'}${c.address ? ' — ' + c.address : ''}</td>
+      <td style="text-align:right; font-weight:700; color:${creditRemaining > 0 ? '#dc2626' : '#059669'};">
+        ${creditRemaining > 0 ? Number(creditRemaining).toLocaleString() + ' FCFA' : '<span style="color:#64748b; font-weight:normal;">Aucun</span>'}
+      </td>
+      <td style="text-align:center; white-space:nowrap;">
+        <button class="btn btn-sm btn-outline-primary" style="padding:2px 8px; font-size:11px; margin-right:4px;" onclick="navigateTo('client-detail', { id: '${c.id}' })" title="Voir la fiche détaillée du client">
+          <i class="fa-solid fa-id-card"></i> Fiche
+        </button>
+        <button class="btn btn-sm btn-primary" style="padding:2px 8px; font-size:11px;" onclick="serveClientAtPos('${c.id}')" title="Initier une vente pour ce client">
+          <i class="fa-solid fa-cart-shopping"></i> Vente
+        </button>
+      </td>
+    `;
+    tbody.appendChild(tr);
+  });
+}
+
+function filterClientsTable() {
+  const q = (document.getElementById('searchClientsInput')?.value || '').toLowerCase().trim();
+  if (!q) {
+    renderClientsTable(clientsList);
+    return;
+  }
+  const filtered = clientsList.filter(c => 
+    (c.name && c.name.toLowerCase().includes(q)) ||
+    (c.phone && c.phone.toLowerCase().includes(q)) ||
+    (c.city && c.city.toLowerCase().includes(q)) ||
+    (c.address && c.address.toLowerCase().includes(q)) ||
+    (c.niu && c.niu.toLowerCase().includes(q))
+  );
+  renderClientsTable(filtered);
+}
+
+function serveClientAtPos(clientId) {
+  switchTab('tab-pos');
+  const sel = document.getElementById('posClientSelect');
+  if (sel) sel.value = clientId;
+}
+
+async function loadSuppliers() {
+  const res = await api('/api/suppliers');
+  if (res.success && res.suppliers) {
+    suppliersList = res.suppliers;
+    populateSupplierSelects();
+    renderSuppliersTable(suppliersList);
+  }
+}
+
+function populateSupplierSelects() {
+  const selects = ['orderSupplierSelect', 'entrySupplierSelect'];
+  selects.forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const currentVal = el.value;
+    el.innerHTML = '';
+    suppliersList.forEach(s => {
+      const opt = document.createElement('option');
+      opt.value = s.id;
+      opt.innerText = `${s.name} (${s.category})`;
+      el.appendChild(opt);
+    });
+    if (currentVal && suppliersList.some(s => s.id === currentVal)) {
+      el.value = currentVal;
+    }
+  });
+}
+
+function renderSuppliersTable(list) {
+  const tbody = document.getElementById('tbodySuppliersList');
+  if (!tbody) return;
+  tbody.innerHTML = '';
+  if (!list || list.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:15px; color:#94a3b8;">Aucun fournisseur trouvé.</td></tr>';
+    return;
+  }
+  list.forEach(s => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td><strong>${s.name}</strong></td>
+      <td><span class="status-pill blue">${s.category || 'Matériaux'}</span></td>
+      <td><i class="fa-solid fa-phone text-muted"></i> ${s.phone || '-'} <br><small style="color:#64748b;">${s.city || 'Douala'}</small></td>
+      <td><small>${s.contribuable || '-'}</small></td>
+      <td style="text-align:center;">
+        <button class="btn btn-sm btn-outline-primary" style="padding:2px 8px; font-size:11px;" onclick="navigateTo('fournisseur-detail', { id: '${s.id}' })" title="Voir la fiche détaillée de l'usine partenaire">
+          <i class="fa-solid fa-industry"></i> Fiche
+        </button>
+      </td>
+    `;
+    tbody.appendChild(tr);
+  });
+}
+
+function filterSuppliersTable() {
+  const q = (document.getElementById('searchSuppliersInput')?.value || '').toLowerCase().trim();
+  if (!q) {
+    renderSuppliersTable(suppliersList);
+    return;
+  }
+  const filtered = suppliersList.filter(s => 
+    (s.name && s.name.toLowerCase().includes(q)) ||
+    (s.phone && s.phone.toLowerCase().includes(q)) ||
+    (s.category && s.category.toLowerCase().includes(q)) ||
+    (s.city && s.city.toLowerCase().includes(q)) ||
+    (s.contribuable && s.contribuable.toLowerCase().includes(q))
+  );
+  renderSuppliersTable(filtered);
+}
+
+// ==========================================
+// FORMULAIRES RAPIDES : CLIENT & FOURNISSEUR
+// ==========================================
+
+function openQuickClientModal(targetSelectId = null) {
+  quickClientTargetSelectId = targetSelectId;
+  document.getElementById('quickClientName').value = '';
+  document.getElementById('quickClientPhone').value = '';
+  document.getElementById('quickClientCity').value = 'Douala';
+  document.getElementById('quickClientAddress').value = '';
+  document.getElementById('quickClientNiu').value = '';
+  
+  const modal = document.getElementById('modalQuickClient');
+  if (modal) modal.style.display = 'flex';
+  setTimeout(() => {
+    document.getElementById('quickClientName')?.focus();
+  }, 100);
+}
+
+function closeQuickClientModal() {
+  const modal = document.getElementById('modalQuickClient');
+  if (modal) modal.style.display = 'none';
+  quickClientTargetSelectId = null;
+}
+
+async function submitQuickClient() {
+  const name = document.getElementById('quickClientName').value.trim();
+  const phone = document.getElementById('quickClientPhone').value.trim();
+  const city = document.getElementById('quickClientCity').value.trim() || 'Douala';
+  const address = document.getElementById('quickClientAddress').value.trim();
+  const niu = document.getElementById('quickClientNiu').value.trim();
+
+  if (!name) {
+    showAppToast("Nom Obligatoire", "Veuillez renseigner le nom complet ou l'entreprise du client.", "warning");
+    document.getElementById('quickClientName').focus();
+    return;
+  }
+
+  const payload = { name, phone, city, address, niu };
+  const res = await api('/api/clients', 'POST', payload);
+
+  if (res.success && res.client) {
+    const newClient = res.client;
+    await loadClients();
+
+    // Auto-select in caller dropdown
+    if (quickClientTargetSelectId) {
+      const targetEl = document.getElementById(quickClientTargetSelectId);
+      if (targetEl) {
+        targetEl.value = newClient.id;
+        if (quickClientTargetSelectId === 'quoteClientSelect') {
+          onQuoteClientChange();
+        }
+      }
+    }
+
+    closeQuickClientModal();
+    showAppToast("Client Enregistré", `Client "${newClient.name}" enregistré avec succès et sélectionné !`, "success", 4000);
+  } else {
+    showAppToast("Erreur", res.message || "Erreur lors de l'enregistrement du client.", "error");
+  }
+}
+
+function openQuickSupplierModal(targetSelectId = null) {
+  quickSupplierTargetSelectId = targetSelectId;
+  document.getElementById('quickSupplierName').value = '';
+  document.getElementById('quickSupplierPhone').value = '';
+  document.getElementById('quickSupplierCity').value = 'Douala';
+  document.getElementById('quickSupplierCategory').value = 'Tôles Bac Alu & Gouttières';
+  document.getElementById('quickSupplierContribuable').value = '';
+
+  const modal = document.getElementById('modalQuickSupplier');
+  if (modal) modal.style.display = 'flex';
+  setTimeout(() => {
+    document.getElementById('quickSupplierName')?.focus();
+  }, 100);
+}
+
+function closeQuickSupplierModal() {
+  const modal = document.getElementById('modalQuickSupplier');
+  if (modal) modal.style.display = 'none';
+  quickSupplierTargetSelectId = null;
+}
+
+async function submitQuickSupplier() {
+  const name = document.getElementById('quickSupplierName').value.trim();
+  const phone = document.getElementById('quickSupplierPhone').value.trim();
+  const city = document.getElementById('quickSupplierCity').value.trim() || 'Douala';
+  const category = document.getElementById('quickSupplierCategory').value.trim() || 'Matériaux de construction';
+  const contribuable = document.getElementById('quickSupplierContribuable').value.trim();
+
+  if (!name) {
+    showAppToast("Nom Obligatoire", "Veuillez renseigner le nom de l'usine ou du fournisseur.", "warning");
+    document.getElementById('quickSupplierName').focus();
+    return;
+  }
+
+  const payload = { name, phone, city, category, contribuable };
+  const res = await api('/api/suppliers', 'POST', payload);
+
+  if (res.success && res.supplier) {
+    const newSup = res.supplier;
+    await loadSuppliers();
+
+    if (quickSupplierTargetSelectId) {
+      const targetEl = document.getElementById(quickSupplierTargetSelectId);
+      if (targetEl) targetEl.value = newSup.id;
+    }
+
+    closeQuickSupplierModal();
+    showAppToast("Fournisseur Enregistré", `Fournisseur "${newSup.name}" enregistré avec succès !`, "success", 4000);
+  } else {
+    showAppToast("Erreur", res.message || "Erreur lors de l'enregistrement du fournisseur.", "error");
+  }
+}
+
+// ====================================================================
+// 2. ÉCRAN 1 : VENTE DIRECTE EN BOUTIQUE & RÉDUCTIONS TEMPORAIRES
+// ====================================================================
+async function loadPosCatalog() {
+  const res = await api('/api/products');
+  if (res.success && res.products) {
+    productsList = res.products;
+    renderPosCatalog(productsList);
+    populateProductSelects();
+    checkStockAlerts();
+  }
+}
+
+function filterPosCatalog() {
+  const query = document.getElementById('posSearchInput').value.toLowerCase().trim();
+  const cat = document.getElementById('posCatSelect').value;
+
+  const filtered = productsList.filter(p => {
+    const matchCat = (cat === 'all' || p.category_id === cat);
+    const matchQuery = (
+      p.name.toLowerCase().includes(query) ||
+      p.code.toLowerCase().includes(query) ||
+      (p.barcode && p.barcode.includes(query))
+    );
+    return matchCat && matchQuery;
+  });
+
+  renderPosCatalog(filtered);
+}
+
+let currentPosTariff = 'DETAIL';
+
+function toggleTileCalculator() {
+  const box = document.getElementById('boxTileCalculator');
+  const icon = document.getElementById('iconToggleCalc');
+  const label = document.getElementById('labelToggleCalc');
+  if (!box) return;
+
+  if (box.style.display === 'none' || !box.style.display) {
+    box.style.display = 'block';
+    if (icon) icon.className = 'fa-solid fa-chevron-up';
+    if (label) label.innerText = 'Masquer le calculateur';
+  } else {
+    box.style.display = 'none';
+    if (icon) icon.className = 'fa-solid fa-chevron-down';
+    if (label) label.innerText = 'Ouvrir le calculateur';
+  }
+}
+
+function setPosTariff(tariff) {
+  currentPosTariff = tariff;
+  const btnDetail = document.getElementById('btnTariffDetail');
+  const btnGros = document.getElementById('btnTariffGros');
+  const labelActive = document.getElementById('activeTariffLabel');
+
+  if (tariff === 'GROS') {
+    if (btnDetail) btnDetail.className = 'btn btn-sm btn-outline-primary';
+    if (btnGros) btnGros.className = 'btn btn-sm btn-primary';
+    if (labelActive) {
+      labelActive.innerText = 'Prix Gros (Chantier / BTP)';
+      labelActive.style.color = '#0f766e';
+    }
+  } else {
+    if (btnDetail) btnDetail.className = 'btn btn-sm btn-primary';
+    if (btnGros) btnGros.className = 'btn btn-sm btn-outline-primary';
+    if (labelActive) {
+      labelActive.innerText = 'Prix Détail (Particulier)';
+      labelActive.style.color = '#2563eb';
+    }
+  }
+
+  // Mettre à jour les articles déjà présents dans le panier
+  currentPosCart.forEach(it => {
+    if (!it.is_prestation) {
+      const prod = productsList.find(p => p.id === it.product_id);
+      if (prod) {
+        const detailTtc = prod.prix_vente_detail_ttc || prod.prix_vente_ttc;
+        const grosTtc = prod.prix_vente_gros_ttc || Math.round((detailTtc * 0.88) / 25) * 25;
+        it.tariff = tariff;
+        it.prix_unitaire_ttc = (tariff === 'GROS') ? grosTtc : detailTtc;
+        it.prix_unitaire_ht = Math.round(it.prix_unitaire_ttc / 1.1925);
+      }
+    }
+  });
+
+  renderPosCart();
+}
+
+function toggleItemTariff(productId) {
+  const item = currentPosCart.find(it => it.product_id === productId);
+  if (!item || item.is_prestation) return;
+  const prod = productsList.find(p => p.id === productId);
+  if (!prod) return;
+
+  const detailTtc = prod.prix_vente_detail_ttc || prod.prix_vente_ttc;
+  const grosTtc = prod.prix_vente_gros_ttc || Math.round((detailTtc * 0.88) / 25) * 25;
+
+  if (item.tariff === 'GROS') {
+    item.tariff = 'DETAIL';
+    item.prix_unitaire_ttc = detailTtc;
+  } else {
+    item.tariff = 'GROS';
+    item.prix_unitaire_ttc = grosTtc;
+  }
+  item.prix_unitaire_ht = Math.round(item.prix_unitaire_ttc / 1.1925);
+  renderPosCart();
+}
+
+function renderPosCatalog(products) {
+  const tbody = document.getElementById('tbodyPosCatalog');
+  tbody.innerHTML = '';
+
+  products.forEach(p => {
+    const isLow = p.stock_actuel <= p.stock_mini;
+    const isOut = p.stock_actuel <= 0;
+
+    let stockBadge = '';
+    if (isOut) {
+      stockBadge = '<span class="status-pill red">Épuisé en boutique</span>';
+    } else if (isLow) {
+      stockBadge = `<span class="status-pill amber">${p.stock_actuel} ${p.unite_stock} (Bas)</span>`;
+    } else {
+      stockBadge = `<span class="status-pill green">${p.stock_actuel} ${p.unite_stock}</span>`;
+    }
+
+    const detailTtc = p.prix_vente_detail_ttc || p.prix_vente_ttc;
+    const grosTtc = p.prix_vente_gros_ttc || Math.round((detailTtc * 0.88) / 25) * 25;
+
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td><strong>${p.name}</strong><br><small style="color:#64748b;">${p.code}</small></td>
+      <td><small>${p.format || p.epaisseur || 'Standard'}</small></td>
+      <td>${stockBadge}</td>
+      <td style="text-align:right;"><strong>${Number(detailTtc).toLocaleString()} F</strong></td>
+      <td style="text-align:right;"><span class="status-pill green" style="font-size:11px;">${Number(grosTtc).toLocaleString()} F</span></td>
+      <td>
+        <button class="btn btn-sm btn-primary" onclick="addToPosCart('${p.id}')" ${isOut ? 'disabled title="Stock épuisé, passer commande"' : ''}>
+          <i class="fa-solid fa-plus"></i> Servir
+        </button>
+      </td>
+    `;
+    tbody.appendChild(tr);
+  });
+}
+
+function addToPosCart(productId) {
+  const prod = productsList.find(p => p.id === productId);
+  if (!prod) return;
+
+  const detailTtc = prod.prix_vente_detail_ttc || prod.prix_vente_ttc;
+  const grosTtc = prod.prix_vente_gros_ttc || Math.round((detailTtc * 0.88) / 25) * 25;
+  const unitTtc = (currentPosTariff === 'GROS') ? grosTtc : detailTtc;
+  const unitHt = Math.round(unitTtc / 1.1925);
+
+  const existing = currentPosCart.find(it => it.product_id === productId);
+  if (existing) {
+    existing.quantite += 1;
+  } else {
+    currentPosCart.push({
+      product_id: prod.id,
+      code: prod.code,
+      name: prod.name,
+      format: prod.format || prod.epaisseur || "",
+      unite_vente: prod.unite_vente,
+      tariff: currentPosTariff,
+      prix_unitaire_ht: unitHt,
+      prix_unitaire_ttc: unitTtc,
+      quantite: 1,
+      stock_dispo: Number(prod.stock_actuel) || 0
+    });
+  }
+
+  renderPosCart();
+}
+
+function updateCartQty(productId, qty) {
+  const item = currentPosCart.find(it => it.product_id === productId);
+  if (!item) return;
+
+  const val = parseFloat(qty);
+  if (val <= 0) {
+    currentPosCart = currentPosCart.filter(it => it.product_id !== productId);
+  } else {
+    item.quantite = val;
+  }
+  renderPosCart();
+}
+
+function removeCartItem(productId) {
+  currentPosCart = currentPosCart.filter(it => it.product_id !== productId);
+  renderPosCart();
+}
+
+function clearPosCart() {
+  currentPosCart = [];
+  document.getElementById('posDiscountInput').value = 0;
+  document.getElementById('posDiscountMotifInput').value = '';
+  clearPosCommercialCode();
+  renderPosCart();
+}
+
+/* Vérification code commercial / apporteur / client parrain + anti-auto-parrainage */
+let activePosCommercial = null;
+async function verifyPosCommercialCode() {
+  const input = document.getElementById('posCommercialCodeInput');
+  const feedback = document.getElementById('posCommercialFeedback');
+  const details = document.getElementById('posCommercialDetails');
+  if (!input || !feedback) return;
+
+  const code = input.value.trim().toUpperCase();
+  if (!code) {
+    feedback.innerHTML = '';
+    if (details) details.style.display = 'none';
+    activePosCommercial = null;
+    return;
+  }
+
+  try {
+    const res = await api(`/api/commerciaux/check-code/${encodeURIComponent(code)}`);
+    if (res.success && res.commercial) {
+      // Vérifier l'anti-auto-parrainage par rapport au client acheteur sélectionné
+      const buyerId = document.getElementById('posClientSelect')?.value || '';
+      const buyerObj = (clientsList || []).find(cl => cl.id === buyerId);
+      const buyerPhone = buyerObj && buyerObj.phone ? String(buyerObj.phone).replace(/\D/g, '') : '';
+      const commPhone = res.commercial.phone ? String(res.commercial.phone).replace(/\D/g, '') : '';
+      const isSelfReferral = Boolean(
+        (res.commercial.client_id && buyerId && res.commercial.client_id === buyerId) ||
+        (res.commercial.client_id && buyerPhone && buyerPhone.length >= 8 && buyerPhone === commPhone)
+      );
+
+      if (isSelfReferral) {
+        activePosCommercial = null;
+        feedback.innerHTML = `<span style="color:#dc2626;"><i class="fa-solid fa-ban"></i> Auto-parrainage interdit</span>`;
+        if (details) {
+          details.style.display = 'block';
+          details.innerHTML = `<span style="color:#dc2626;"><strong>${res.commercial.name}</strong> ne peut pas utiliser son propre code promo sur sa propre facture.</span>`;
+        }
+        return;
+      }
+
+      activePosCommercial = res.commercial;
+      const isClientParrain = res.commercial.type_apporteur === 'CLIENT_PARRAIN';
+      feedback.innerHTML = `<span style="color:#059669;"><i class="fa-solid fa-check-circle"></i> ${isClientParrain ? 'Client Parrain' : 'Apporteur Reconnu'}</span>`;
+      if (details) {
+        details.style.display = 'block';
+        details.innerHTML = `<strong>${res.commercial.name}</strong> (${res.commercial.profession || 'Artisan'}) • Commission : <strong>${res.commercial.taux_commission}%</strong>`;
+      }
+    } else {
+      activePosCommercial = null;
+      feedback.innerHTML = `<span style="color:#dc2626;"><i class="fa-solid fa-times-circle"></i> Inexistant</span>`;
+      if (details) details.style.display = 'none';
+    }
+  } catch (err) {
+    activePosCommercial = null;
+  }
+}
+
+function onPosClientChanged() {
+  populatePosReferralClients();
+  // Revérifier immédiatement si le code promo saisi appartient au nouveau client sélectionné
+  const input = document.getElementById('posCommercialCodeInput');
+  if (input && input.value.trim()) {
+    verifyPosCommercialCode();
+  }
+}
+
+function populatePosReferralClients() {
+  const sel = document.getElementById('posReferralClientSelect');
+  if (!sel) return;
+  const buyerId = document.getElementById('posClientSelect')?.value || '';
+  const prev = sel.value;
+  sel.innerHTML = '<option value="">-- Choisir le client parrain --</option>';
+  (clientsList || []).forEach(c => {
+    if (c.is_default || c.id === 'CLI-001' || c.id === buyerId) return;
+    const opt = document.createElement('option');
+    opt.value = c.id;
+    const badge = c.code_promo ? ` [Code: ${c.code_promo}]` : ' [Nouveau Parrain • 1%]';
+    opt.innerText = `${c.name}${c.phone ? ' (' + c.phone + ')' : ''}${badge}`;
+    sel.appendChild(opt);
+  });
+  if (prev && Array.from(sel.options).some(o => o.value === prev)) {
+    sel.value = prev;
+  }
+}
+
+function togglePosClientReferralBox() {
+  const box = document.getElementById('posClientReferralBox');
+  if (!box) return;
+  const willShow = box.style.display === 'none' || !box.style.display;
+  box.style.display = willShow ? 'block' : 'none';
+  if (willShow) populatePosReferralClients();
+}
+
+async function applyClientReferralAtPos() {
+  const sel = document.getElementById('posReferralClientSelect');
+  const refClientId = sel ? sel.value : '';
+  if (!refClientId) {
+    showAppToast("Sélection requise", "Veuillez choisir le client qui a recommandé l'acheteur.", "warning", 3000);
+    return;
+  }
+
+  const buyerId = document.getElementById('posClientSelect')?.value || '';
+  if (refClientId === buyerId) {
+    showAppToast("Auto-parrainage interdit", "Un client ne peut pas se recommander lui-même.", "error", 3500);
+    return;
+  }
+
+  const res = await api(`/api/clients/${refClientId}/promote-commercial`, 'POST', { taux_commission: 1 });
+  if (res.success && res.commercial) {
+    await Promise.all([loadClients(), loadCommerciaux(), loadUsers()]);
+    const codeInput = document.getElementById('posCommercialCodeInput');
+    if (codeInput) codeInput.value = res.commercial.code_promo;
+    const box = document.getElementById('posClientReferralBox');
+    if (box) box.style.display = 'none';
+    await verifyPosCommercialCode();
+
+    const pinInfo = (res.user && res.user.pin) ? ` (PIN Espace Commercial : ${res.user.pin})` : '';
+    showAppToast(
+      res.already_exists ? "Parrain Appliqué" : "Client Promu Commercial (1%)",
+      `Code promo ${res.commercial.code_promo} appliqué pour ${res.commercial.name}${pinInfo}.`,
+      "success",
+      5500
+    );
+  } else {
+    showAppToast("Erreur Parrainage", res.message || "Impossible d'activer ce parrain.", "error", 4000);
+  }
+}
+
+function clearPosCommercialCode() {
+  const input = document.getElementById('posCommercialCodeInput');
+  const feedback = document.getElementById('posCommercialFeedback');
+  const details = document.getElementById('posCommercialDetails');
+  const box = document.getElementById('posClientReferralBox');
+  if (input) input.value = '';
+  if (feedback) feedback.innerHTML = '';
+  if (details) details.style.display = 'none';
+  if (box) box.style.display = 'none';
+  activePosCommercial = null;
+}
+
+function renderPosCart() {
+  const tbody = document.getElementById('tbodyPosCart');
+  tbody.innerHTML = '';
+
+  if (currentPosCart.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:20px; color:#94a3b8;">Le panier est vide. Cliquez sur [+] pour ajouter un article.</td></tr>';
+    const banner = document.getElementById('cartStockSplitBanner');
+    if (banner) banner.style.display = 'none';
+    updatePosTotals();
+    return;
+  }
+
+  let totalDispoSum = 0;
+  let totalOrderSum = 0;
+
+  currentPosCart.forEach(it => {
+    const prod = productsList.find(p => p.id === it.product_id);
+    const stockActuel = prod ? Math.max(0, Number(prod.stock_actuel) || 0) : 0;
+    const requested = Number(it.quantite) || 0;
+    const dispo = Math.min(requested, stockActuel);
+    const manquant = Math.max(0, requested - dispo);
+
+    totalDispoSum += dispo;
+    totalOrderSum += manquant;
+
+    const lineTotal = it.prix_unitaire_ttc * requested;
+    const isGros = it.tariff === 'GROS';
+    const tr = document.createElement('tr');
+
+    tr.innerHTML = `
+      <td>
+        <strong>${it.name}</strong>
+        ${!it.is_prestation ? `
+          <div style="margin-top:2px;">
+            <span class="status-pill ${isGros ? 'green' : 'blue'}" style="font-size:10px; padding:1px 5px; cursor:pointer;" onclick="toggleItemTariff('${it.product_id}')" title="Cliquer pour basculer Détail / Gros">${isGros ? 'Tarif Gros' : 'Tarif Détail'} ⇄</span>
+            ${manquant > 0 ? `
+              <span class="badge" style="background:#fee2e2; color:#b91c1c; font-size:10px; margin-left:4px;">
+                <i class="fa-solid fa-truck"></i> ${manquant} à commander
+              </span>
+              <span class="badge" style="background:#dcfce7; color:#15803d; font-size:10px;">
+                <i class="fa-solid fa-check"></i> ${dispo} en stock
+              </span>
+            ` : `
+              <span class="badge" style="background:#dcfce7; color:#15803d; font-size:10px; margin-left:4px;">
+                <i class="fa-solid fa-check"></i> Dispo (${dispo})
+              </span>
+            `}
+          </div>
+        ` : ''}
+        <small style="color:#64748b;">${it.unite_vente}</small>
+      </td>
+      <td><input type="number" class="form-control" style="width:65px; padding:4px;" value="${it.quantite}" min="0.1" step="any" onchange="updateCartQty('${it.product_id}', this.value)"></td>
+      <td>${Number(it.prix_unitaire_ttc).toLocaleString()} F</td>
+      <td><strong>${Number(lineTotal).toLocaleString()} F</strong></td>
+      <td><button class="btn btn-sm btn-danger" onclick="removeCartItem('${it.product_id}')"><i class="fa-solid fa-trash"></i></button></td>
+    `;
+    tbody.appendChild(tr);
+  });
+
+  const banner = document.getElementById('cartStockSplitBanner');
+  if (banner) {
+    if (totalOrderSum > 0) {
+      banner.style.display = 'block';
+      const elDispo = document.getElementById('cartStockDispoCount');
+      const elOrder = document.getElementById('cartStockOrderCount');
+      if (elDispo) elDispo.innerText = `${totalDispoSum} article(s)`;
+      if (elOrder) elOrder.innerText = `${totalOrderSum} article(s) à approvisionner`;
+    } else {
+      banner.style.display = 'none';
+    }
+  }
+
+  updatePosTotals();
+}
+
+function updatePosTotals() {
+  let subtotal = 0;
+  currentPosCart.forEach(it => {
+    subtotal += (it.prix_unitaire_ttc * it.quantite);
+  });
+
+  const discount = parseFloat(document.getElementById('posDiscountInput').value) || 0;
+  const netTotal = Math.max(0, subtotal - discount);
+
+  document.getElementById('posSubtotalDisplay').innerText = Number(subtotal).toLocaleString() + " FCFA";
+  document.getElementById('posTotalDisplay').innerText = Number(netTotal).toLocaleString() + " FCFA";
+
+  document.getElementById('directCashReceived').value = netTotal;
+  computeDirectChange();
+}
+
+function toggleDirectPayFields() {
+  const mode = document.querySelector('input[name="directPayMode"]:checked')?.value || 'especes';
+  document.getElementById('directCashField').style.display = (mode === 'especes') ? 'block' : 'none';
+  document.getElementById('directMomoField').style.display = (mode !== 'especes') ? 'block' : 'none';
+}
+
+function computeDirectChange() {
+  const total = parseFloat(document.getElementById('posTotalDisplay').innerText.replace(/[^0-9]/g, '')) || 0;
+  const received = parseFloat(document.getElementById('directCashReceived').value) || 0;
+  const change = Math.max(0, received - total);
+  document.getElementById('directChangeDisplay').innerText = Number(change).toLocaleString() + " FCFA";
+}
+
+/* Modal Vente à Crédit */
+let pendingCreditSaleData = null;
+
+function openCreditConfirmModal(totalNet, received) {
+  pendingCreditSaleData = {
+    totalNet,
+    received: Math.max(0, received),
+    remaining: Math.max(0, totalNet - received)
+  };
+
+  document.getElementById('creditTotalSaleDisplay').innerText = Number(totalNet).toLocaleString() + " FCFA";
+  document.getElementById('creditImmediatePayDisplay').innerText = Number(received).toLocaleString() + " FCFA";
+  document.getElementById('creditRemainingDisplay').innerText = Number(totalNet - received).toLocaleString() + " FCFA";
+
+  // Preselect client from POS or fallback
+  const posClientVal = document.getElementById('posClientSelect').value;
+  const credClientSel = document.getElementById('creditClientSelect');
+  if (credClientSel && posClientVal) {
+    credClientSel.value = posClientVal;
+  }
+
+  // Default due date = +30 days
+  const dueDate = new Date();
+  dueDate.setDate(dueDate.getDate() + 30);
+  document.getElementById('creditDueDateInput').value = dueDate.toISOString().split('T')[0];
+
+  document.getElementById('modalCreditConfirm').style.display = 'flex';
+}
+
+function closeCreditConfirmModal() {
+  document.getElementById('modalCreditConfirm').style.display = 'none';
+  pendingCreditSaleData = null;
+}
+
+function openCreditSaleModalDirect() {
+  if (currentPosCart.length === 0) {
+    showAppToast("Panier Vide", "Veuillez ajouter des articles avant d'enregistrer une vente à crédit.", "warning");
+    return;
+  }
+  const discount = parseFloat(document.getElementById('posDiscountInput').value) || 0;
+  let totalGross = 0;
+  currentPosCart.forEach(it => { totalGross += (it.prix_unitaire_ttc * it.quantite); });
+  const totalNet = Math.max(0, totalGross - discount);
+  const received = parseFloat(document.getElementById('directCashReceived').value) || 0;
+  openCreditConfirmModal(totalNet, received);
+}
+
+async function confirmCreditSaleExecution() {
+  if (!pendingCreditSaleData) return;
+
+  const clientId = document.getElementById('creditClientSelect').value;
+  const clientObj = clientsList.find(c => c.id === clientId);
+  if (!clientObj || clientObj.name === 'Client Comptoir Particulier') {
+    alert("Pour une vente à crédit, veuillez sélectionner ou créer une fiche client nominative avec son numéro de téléphone.");
+    return;
+  }
+
+  const dueDate = document.getElementById('creditDueDateInput').value;
+  if (!dueDate) {
+    alert("Veuillez sélectionner la date limite de paiement (échéance).");
+    return;
+  }
+
+  const notes = document.getElementById('creditNotesInput').value.trim();
+  const discount = parseFloat(document.getElementById('posDiscountInput').value) || 0;
+  const motifRemise = document.getElementById('posDiscountMotifInput').value.trim();
+  const mode = document.querySelector('input[name="directPayMode"]:checked')?.value || 'especes';
+  const momoPhone = document.getElementById('directMomoPhone')?.value || '';
+  const momoRef = document.getElementById('directMomoRef')?.value || '';
+  const commCode = document.getElementById('posCommercialCodeInput')?.value.trim();
+
+  const payload = {
+    client: clientObj,
+    items: currentPosCart,
+    remise_globale_fcfa: discount,
+    motif_remise: motifRemise,
+    mode_reglement: mode,
+    montant_recu: pendingCreditSaleData.received,
+    montant_paye_immediat: pendingCreditSaleData.received,
+    is_credit_sale: true,
+    date_echeance: dueDate,
+    commercial_code: commCode || (activePosCommercial ? activePosCommercial.code_promo : ''),
+    momo_phone: momoPhone,
+    transaction_ref: momoRef,
+    observations: notes || "Vente à crédit accordée au comptoir"
+  };
+
+  const res = await api('/api/sales/direct', 'POST', payload);
+  if (res.success && res.sale) {
+    closeCreditConfirmModal();
+    clearPosCart();
+    await loadPosCatalog();
+    await loadDailyCash();
+    await loadClients();
+
+    showAppToast(
+      "Vente à Crédit Enregistrée",
+      `Facture ${res.invoiceNumber} enregistrée avec échéance au ${dueDate}. Reste dû : ${pendingCreditSaleData.remaining.toLocaleString()} FCFA.`,
+      "success",
+      5000
+    );
+
+    showReceiptCountdownModal({
+      title: "🤝 Vente à Crédit Enregistrée !",
+      message: `
+        Facture N° : <strong>${res.invoiceNumber}</strong><br>
+        Client : <strong>${clientObj.name}</strong><br>
+        Montant total TTC : <strong>${pendingCreditSaleData.totalNet.toLocaleString()} FCFA</strong><br>
+        Acompte payé ce jour : <strong style="color:#059669;">${pendingCreditSaleData.received.toLocaleString()} FCFA</strong><br>
+        Reste dû à crédit : <strong style="color:#dc2626;">${pendingCreditSaleData.remaining.toLocaleString()} FCFA</strong><br>
+        Date limite de paiement : <strong>${dueDate}</strong>
+      `,
+      onPrint: () => {
+        viewPrintReceipt('invoice', res.sale);
+      }
+    });
+  } else {
+    alert("Erreur : " + (res.message || "Impossible d'enregistrer la vente à crédit."));
+  }
+}
+
+async function executeDirectSale() {
+  if (currentPosCart.length === 0) {
+    showAppToast("Panier Vide", "Veuillez ajouter au moins un produit au panier avant d'encaisser.", "warning");
+    return;
+  }
+
+  const clientId = document.getElementById('posClientSelect').value;
+  const clientObj = clientsList.find(c => c.id === clientId) || { name: "Client Comptoir Particulier" };
+  const mode = document.querySelector('input[name="directPayMode"]:checked')?.value || 'especes';
+  const discount = parseFloat(document.getElementById('posDiscountInput').value) || 0;
+  const motifRemise = document.getElementById('posDiscountMotifInput').value.trim();
+  const received = parseFloat(document.getElementById('directCashReceived').value) || 0;
+  const momoPhone = document.getElementById('directMomoPhone')?.value || '';
+  const momoRef = document.getElementById('directMomoRef')?.value || '';
+
+  let totalGross = 0;
+  currentPosCart.forEach(it => { totalGross += (it.prix_unitaire_ttc * it.quantite); });
+  const totalNet = Math.max(0, totalGross - discount);
+
+  // Si le montant payé en espèces est inférieur au total à payer : PROMPT à l'utilisateur
+  if (mode === 'especes' && received < totalNet) {
+    const manque = totalNet - received;
+    if (confirm(`Attention : Le montant reçu (${received.toLocaleString()} FCFA) est inférieur au total net à payer (${totalNet.toLocaleString()} FCFA).\n\nReste non payé : ${manque.toLocaleString()} FCFA.\n\nEst-ce normal ? Cliquez sur [OK] pour enregistrer comme Vente à Crédit avec échéance.`)) {
+      openCreditConfirmModal(totalNet, received);
+      return;
+    } else {
+      document.getElementById('directCashReceived').focus();
+      return;
+    }
+  }
+
+  const change = (mode === 'especes') ? Math.max(0, received - totalNet) : 0;
+  const commCode = document.getElementById('posCommercialCodeInput')?.value.trim();
+
+  // Confirmation avant d'enregistrer la vente comptoir
+  showTransactionConfirmModal({
+    title: "Confirmation d'Encaissement Vente Comptoir",
+    opBadge: "Vente Directe Boutique",
+    amount: totalNet,
+    details: [
+      { label: "Client", value: `<strong>${clientObj.name}</strong>` },
+      { label: "Articles au panier", value: `${currentPosCart.length} article(s) différent(s)` },
+      { label: "Mode de règlement", value: `<span class="status-pill blue">${mode.toUpperCase()}</span>` },
+      ...(discount > 0 ? [{ label: "Déduction temporaire accordée", value: `-${discount.toLocaleString()} FCFA (${motifRemise || 'Remise'})` }] : []),
+      ...(activePosCommercial ? [{ label: "Apporteur / Commercial", value: `<strong>${activePosCommercial.name}</strong> (Code: ${activePosCommercial.code_promo})` }] : []),
+      ...(mode === 'especes' ? [
+        { label: "Espèces reçues", value: `${received.toLocaleString()} FCFA` },
+        { label: "Monnaie à rendre", value: `<strong>${change.toLocaleString()} FCFA</strong>`, highlight: 'green' }
+      ] : [
+        { label: "Téléphone Mobile Money", value: momoPhone || '-' },
+        { label: "Référence Transaction", value: momoRef || '-' }
+      ])
+    ],
+    onConfirm: async () => {
+      const payload = {
+        client: clientObj,
+        items: currentPosCart,
+        remise_globale_fcfa: discount,
+        motif_remise: motifRemise,
+        mode_reglement: mode,
+        montant_recu: received,
+        montant_paye_immediat: received,
+        is_credit_sale: false,
+        commercial_code: commCode || (activePosCommercial ? activePosCommercial.code_promo : ''),
+        momo_phone: momoPhone,
+        transaction_ref: momoRef,
+        observations: motifRemise ? `Déduction temporaire accordée : ${motifRemise}` : "Vente directe comptoir"
+      };
+
+      const res = await api('/api/sales/direct', 'POST', payload);
+      if (res.success && res.sale) {
+        clearPosCart();
+        await loadPosCatalog();
+        await loadDailyCash();
+        await loadCommerciaux();
+
+        showAppToast(
+          "Vente Enregistrée",
+          `Facture ${res.invoiceNumber} enregistrée. Encaissement de ${totalNet.toLocaleString()} FCFA validé.` +
+          (res.has_backorder ? " (Des articles manquants ont été envoyés en approvisionnement usine)." : ""),
+          "success",
+          5000
+        );
+
+        showReceiptCountdownModal({
+          title: "🧾 Vente Enregistrée avec Succès !",
+          message: `
+            Facture N° : <strong>${res.invoiceNumber}</strong><br>
+            Montant réglé : <strong>${totalNet.toLocaleString()} FCFA</strong> (${mode.toUpperCase()})<br>
+            ${change > 0 ? `Monnaie rendue : <strong>${change.toLocaleString()} FCFA</strong><br>` : ''}
+            ${res.has_backorder ? `<span style="color:#c2410c; font-weight:700;"><i class="fa-solid fa-truck"></i> Reliquat usine envoyé en commandes fournisseurs.</span>` : ''}
+          `,
+          onPrint: () => {
+            viewPrintReceipt('invoice', res.sale);
+          }
+        });
+      } else {
+        showAppToast("Erreur", res.message || "Erreur lors de la vente.", "error");
+      }
+    }
+  });
+}
+
+async function saveCartAsQuote() {
+  if (!currentPosCart || currentPosCart.length === 0) {
+    showAppToast("Panier Vide", "Veuillez ajouter des articles dans le panier avant de le sauvegarder en devis.", "warning");
+    return;
+  }
+
+  // Client actif sélectionné au comptoir
+  const clientSel = document.getElementById('posClientSelect');
+  const clientId = clientSel ? clientSel.value : '';
+  const client = clientsList.find(c => c.id === clientId) || {
+    id: "CLI-COMPTOIR",
+    name: "Client Comptoir Particulier",
+    phone: "",
+    city: "Douala"
+  };
+
+  const discount = Number(document.getElementById('posDiscountInput')?.value) || 0;
+  const discountMotif = document.getElementById('posDiscountMotifInput')?.value || '';
+
+  const items = currentPosCart.map(it => ({
+    product_id: it.product_id,
+    code: it.code,
+    name: it.name,
+    format: it.format || "",
+    quantite: it.quantite,
+    tariff: it.tariff || currentPosTariff,
+    prix_unitaire_ht: it.prix_unitaire_ht,
+    prix_unitaire_ttc: it.prix_unitaire_ttc,
+    total_ht: it.prix_unitaire_ht * it.quantite,
+    total_ttc: it.prix_unitaire_ttc * it.quantite,
+    is_prestation: !!it.is_prestation
+  }));
+
+  const payload = {
+    client_id: client.id,
+    client: client,
+    items: items,
+    remise_globale_fcfa: discount,
+    motif_remise: discountMotif,
+    observations: `Devis proforma généré depuis le panier comptoir (${currentPosTariff === 'GROS' ? 'Tarif Gros BTP' : 'Tarif Détail'})`,
+    validite_jours: 15
+  };
+
+  const res = await api('/api/quotes', 'POST', payload);
+  if (res.success && res.quote) {
+    showTransactionConfirmModal({
+      title: "Devis Sauvegardé avec Succès !",
+      opBadge: "PROFORMA CRÉÉE EN BASE DE DONNÉES",
+      amount: res.quote.total_ttc,
+      details: [
+        { label: "N° Devis Proforma", value: `<strong>${res.quote.quote_number}</strong>` },
+        { label: "Client Destinataire", value: res.quote.client.name },
+        { label: "Validité de l'offre", value: `${res.quote.validite_jours} jours` },
+        { label: "Nombre d'articles", value: `${items.length} ligne(s)` },
+        { label: "Grille appliquée", value: currentPosTariff === 'GROS' ? 'Tarif Gros (BTP)' : 'Tarif Détail' }
+      ],
+      confirmText: "🖨️ Imprimer la Proforma",
+      cancelText: "Garder le panier",
+      onConfirm: () => {
+        viewPrintReceipt('quote', res.quote.id);
+        clearPosCart();
+      }
+    });
+
+    showAppToast(
+      "Devis Enregistré",
+      `Le devis ${res.quote.quote_number} (${res.quote.total_ttc.toLocaleString()} FCFA) a été généré avec succès.`,
+      "success",
+      4000
+    );
+  } else {
+    showAppToast("Erreur", res.message || "Erreur lors de la sauvegarde du devis.", "error");
+  }
+}
+
+function renderPosCart() {
+  const tbody = document.getElementById('tbodyPosCart');
+  tbody.innerHTML = '';
+
+  if (currentPosCart.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:20px; color:#94a3b8;">Le panier est vide. Cliquez sur [+] pour ajouter un article.</td></tr>';
+    updatePosTotals();
+    return;
+  }
+
+  currentPosCart.forEach(it => {
+    const lineTotal = it.prix_unitaire_ttc * it.quantite;
+    const isGros = it.tariff === 'GROS';
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>
+        <strong>${it.name}</strong>
+        ${!it.is_prestation ? `<br><span class="status-pill ${isGros ? 'green' : 'blue'}" style="font-size:10px; padding:1px 5px; cursor:pointer;" onclick="toggleItemTariff('${it.product_id}')" title="Cliquer pour basculer Détail / Gros">${isGros ? 'Tarif Gros' : 'Tarif Détail'} ⇄</span>` : ''}
+        <small style="color:#64748b; margin-left:4px;">${it.unite_vente}</small>
+      </td>
+      <td><input type="number" class="form-control" style="width:65px; padding:4px;" value="${it.quantite}" min="0.1" step="any" onchange="updateCartQty('${it.product_id}', this.value)"></td>
+      <td>${Number(it.prix_unitaire_ttc).toLocaleString()} F</td>
+      <td><strong>${Number(lineTotal).toLocaleString()} F</strong></td>
+      <td><button class="btn btn-sm btn-danger" onclick="removeCartItem('${it.product_id}')"><i class="fa-solid fa-trash"></i></button></td>
+    `;
+    tbody.appendChild(tr);
+  });
+
+  updatePosTotals();
+}
+
+function updatePosTotals() {
+  let subtotal = 0;
+  currentPosCart.forEach(it => {
+    subtotal += (it.prix_unitaire_ttc * it.quantite);
+  });
+
+  const discount = parseFloat(document.getElementById('posDiscountInput').value) || 0;
+  const netTotal = Math.max(0, subtotal - discount);
+
+  document.getElementById('posSubtotalDisplay').innerText = Number(subtotal).toLocaleString() + " FCFA";
+  document.getElementById('posTotalDisplay').innerText = Number(netTotal).toLocaleString() + " FCFA";
+
+  document.getElementById('directCashReceived').value = netTotal;
+  computeDirectChange();
+}
+
+function toggleDirectPayFields() {
+  const mode = document.querySelector('input[name="directPayMode"]:checked')?.value || 'especes';
+  document.getElementById('directCashField').style.display = (mode === 'especes') ? 'block' : 'none';
+  document.getElementById('directMomoField').style.display = (mode !== 'especes') ? 'block' : 'none';
+}
+
+function computeDirectChange() {
+  const total = parseFloat(document.getElementById('posTotalDisplay').innerText.replace(/[^0-9]/g, '')) || 0;
+  const received = parseFloat(document.getElementById('directCashReceived').value) || 0;
+  const change = Math.max(0, received - total);
+  document.getElementById('directChangeDisplay').innerText = Number(change).toLocaleString() + " FCFA";
+}
+
+async function executeDirectSale() {
+  if (currentPosCart.length === 0) {
+    showAppToast("Panier Vide", "Veuillez ajouter au moins un produit au panier avant d'encaisser.", "warning");
+    return;
+  }
+
+  const clientId = document.getElementById('posClientSelect').value;
+  const clientObj = clientsList.find(c => c.id === clientId) || { name: "Client Comptoir Particulier" };
+  const mode = document.querySelector('input[name="directPayMode"]:checked')?.value || 'especes';
+  const discount = parseFloat(document.getElementById('posDiscountInput').value) || 0;
+  const motifRemise = document.getElementById('posDiscountMotifInput').value.trim();
+  const received = parseFloat(document.getElementById('directCashReceived').value) || 0;
+  const momoPhone = document.getElementById('directMomoPhone')?.value || '';
+  const momoRef = document.getElementById('directMomoRef')?.value || '';
+
+  let totalGross = 0;
+  currentPosCart.forEach(it => { totalGross += (it.prix_unitaire_ttc * it.quantite); });
+  const totalNet = Math.max(0, totalGross - discount);
+
+  if (mode === 'especes' && received < totalNet) {
+    showAppToast("Montant Espèces Insuffisant", `Le montant reçu (${received.toLocaleString()} F) est inférieur au total à payer (${totalNet.toLocaleString()} F).`, "warning");
+    document.getElementById('directCashReceived').focus();
+    return;
+  }
+
+  const change = (mode === 'especes') ? Math.max(0, received - totalNet) : 0;
+
+  // Confirmation avant d'enregistrer la vente comptoir
+  showTransactionConfirmModal({
+    title: "Confirmation d'Encaissement Vente Comptoir",
+    opBadge: "Vente Directe Boutique",
+    amount: totalNet,
+    details: [
+      { label: "Client", value: `<strong>${clientObj.name}</strong>` },
+      { label: "Articles au panier", value: `${currentPosCart.length} article(s) différent(s)` },
+      { label: "Mode de règlement", value: `<span class="status-pill blue">${mode.toUpperCase()}</span>` },
+      ...(discount > 0 ? [{ label: "Déduction temporaire accordée", value: `-${discount.toLocaleString()} FCFA (${motifRemise || 'Remise'})` }] : []),
+      ...(mode === 'especes' ? [
+        { label: "Espèces reçues", value: `${received.toLocaleString()} FCFA` },
+        { label: "Monnaie à rendre", value: `<strong>${change.toLocaleString()} FCFA</strong>`, highlight: 'green' }
+      ] : [
+        { label: "Téléphone Mobile Money", value: momoPhone || '-' },
+        { label: "Référence Transaction", value: momoRef || '-' }
+      ])
+    ],
+    onConfirm: async () => {
+      const payload = {
+        client: clientObj,
+        items: currentPosCart,
+        remise_globale_fcfa: discount,
+        motif_remise: motifRemise,
+        mode_reglement: mode,
+        montant_recu: received,
+        momo_phone: momoPhone,
+        transaction_ref: momoRef,
+        observations: motifRemise ? `Déduction temporaire accordée : ${motifRemise}` : "Vente directe comptoir"
+      };
+
+      const res = await api('/api/sales/direct', 'POST', payload);
+      if (res.success && res.sale) {
+        clearPosCart();
+        await loadPosCatalog();
+        await loadDailyCash();
+        await loadCommerciaux();
+
+        showAppToast(
+          "Vente Enregistrée",
+          `Facture ${res.invoiceNumber} enregistrée. Encaissement de ${totalNet.toLocaleString()} FCFA validé.`,
+          "success",
+          5000
+        );
+
+        showReceiptCountdownModal({
+          title: "🧾 Vente Enregistrée avec Succès !",
+          message: `
+            Facture N° : <strong>${res.invoiceNumber}</strong><br>
+            Montant réglé : <strong>${totalNet.toLocaleString()} FCFA</strong> (${mode.toUpperCase()})<br>
+            ${change > 0 ? `Monnaie rendue : <strong>${change.toLocaleString()} FCFA</strong>` : ''}
+          `,
+          onPrint: () => {
+            viewPrintReceipt('invoice', res.sale);
+          }
+        });
+      } else {
+        showAppToast("Erreur", res.message || "Erreur lors de la vente.", "error");
+      }
+    }
+  });
+}
+
+// Prestation de service modal
+function openServiceModal() {
+  document.getElementById('serviceNameInput').value = 'Transport & Livraison Chantier';
+  document.getElementById('servicePriceInput').value = '15000';
+  document.getElementById('modalService').style.display = 'flex';
+}
+function closeServiceModal() {
+  document.getElementById('modalService').style.display = 'none';
+}
+function addServiceToCart() {
+  const name = document.getElementById('serviceNameInput').value.trim();
+  const qty = parseFloat(document.getElementById('serviceQtyInput').value) || 1;
+  const price = parseFloat(document.getElementById('servicePriceInput').value) || 0;
+
+  if (!name || price <= 0) {
+    alert("Veuillez renseigner le nom de la prestation et son prix.");
+    return;
+  }
+
+  currentPosCart.push({
+    product_id: "SRV-" + Date.now(),
+    code: "PRESTATION",
+    name: name,
+    format: "Service",
+    unite_vente: "prestation",
+    prix_unitaire_ht: Math.round(price / 1.1925),
+    prix_unitaire_ttc: price,
+    quantite: qty,
+    stock_dispo: 9999,
+    is_prestation: true
+  });
+
+  closeServiceModal();
+  renderPosCart();
+}
+
+function runTileCalculator() {
+  const m2 = parseFloat(document.getElementById('calcSurfaceM2').value) || 0;
+  const formatVal = document.getElementById('calcFormatSelect').value;
+  let ctnSurface = 1.44;
+  if (formatVal === '1.60') ctnSurface = 1.60;
+  if (formatVal === '1.00') ctnSurface = 1.00;
+
+  if (m2 <= 0) {
+    document.getElementById('calcResultDisplay').innerHTML = "Saisissez la surface du client pour connaître le nombre de cartons et de colle.";
+    return;
+  }
+
+  const m2Net = m2 * 1.10;
+  const cartons = Math.ceil(m2Net / ctnSurface);
+  const glueBags = Math.ceil(m2Net / 5);
+
+  document.getElementById('calcResultDisplay').innerHTML = `
+    <strong>${cartons} Cartons requis</strong> (soit ${(cartons * ctnSurface).toFixed(2)} m² avec 10% de marge de coupe).<br>
+    <span style="font-size:11px;">+ Prévoir environ <strong>${glueBags} sacs de colle C2TE (25kg)</strong> et 1 sachet de croisillons.</span>
+  `;
+}
+
+// ====================================================================
+// 3. ÉCRAN 2 : COMMANDES, APPROVISIONNEMENT & MENSUALITÉS CLIENTS
+// "recueillir les avances des clients qui souhaitent payer en mensualités"
+// ====================================================================
+async function loadCustomerOrders() {
+  const res = await api('/api/orders');
+  if (res.success && res.orders) {
+    customerOrdersList = res.orders;
+    renderCustomerOrdersPipeline(customerOrdersList);
+  }
+}
+
+function renderCustomerOrdersPipeline(orders) {
+  const col1 = document.getElementById('colStep1Body');
+  const col2 = document.getElementById('colStep2Body');
+  const col3 = document.getElementById('colStep3Body');
+
+  col1.innerHTML = '';
+  col2.innerHTML = '';
+  col3.innerHTML = '';
+
+  let count1 = 0, count2 = 0, count3 = 0;
+
+  orders.forEach(order => {
+    const card = document.createElement('div');
+    card.className = 'order-card';
+    const isLayaway = (order.type_commande === 'PLAN_EPARGNE_MENSUALITES');
+
+    // ÉTAPE 1 : EN ATTENTE FOURNISSEUR OU EN COURS DE PAIEMENT MENSUALITÉS
+    if (order.statut === 'EN_ATTENTE_FOURNISSEUR' || order.statut === 'EN_COURS_DE_PAIEMENT_MENSUALITES') {
+      count1++;
+
+      const typeBadge = isLayaway 
+        ? '<span class="status-pill purple"><i class="fa-solid fa-calendar-check"></i> Plan Mensualités</span>'
+        : '<span class="status-pill amber"><i class="fa-solid fa-hourglass-half"></i> Fournisseur</span>';
+
+      card.innerHTML = `
+        <div class="order-card-header">
+          <span class="order-number">${order.order_number}</span>
+          ${typeBadge}
+        </div>
+        <div class="order-client">${order.client.name}</div>
+        <div style="font-size:11px; color:#64748b; margin-top:2px;">
+          ${isLayaway ? 'Épargne progressive • Retrait quand solde = 0' : `Fournisseur : <strong>${order.supplier.name}</strong> • Délai : ${order.delai_estime_jours}j`}
+        </div>
+
+        <div class="order-amounts">
+          <div>Total commande : <strong>${Number(order.total_ttc).toLocaleString()} FCFA</strong></div>
+          <div style="color:#059669;">Cumul payé : <strong>${Number(order.cumul_versements || order.acompte_verse).toLocaleString()} FCFA</strong> (${(order.versements || []).length} tranche(s))</div>
+          <div style="color:#dc2626; font-size:13px; font-weight:800;">Solde restant : ${Number(order.solde_restant).toLocaleString()} FCFA</div>
+        </div>
+
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px;">
+          <button class="btn btn-sm btn-secondary" onclick="viewPrintReceipt('order_deposit', '${order.id}')" title="Imprimer reçu">
+            <i class="fa-solid fa-print"></i> Reçu
+          </button>
+          
+          <div style="display:flex; gap:6px;">
+            <!-- Bouton Enregistrer une nouvelle Mensualité / Avance -->
+            <button class="btn btn-sm btn-warning" onclick="openInstallmentModal('${order.id}')" title="Encaisser une mensualité">
+              <i class="fa-solid fa-plus"></i> Mensualité
+            </button>
+            
+            ${!isLayaway ? `
+              <button class="btn btn-sm btn-success" onclick="openReceiveModal('${order.id}')">
+                <i class="fa-solid fa-box-open"></i> Réceptionner
+              </button>
+            ` : `
+              <span class="status-pill red" title="Retrait interdit tant que non soldé"><i class="fa-solid fa-lock"></i> Bloqué</span>
+            `}
+          </div>
+        </div>
+      `;
+      col1.appendChild(card);
+    }
+    // ÉTAPE 2 : REÇU EN BOUTIQUE OU SOLDÉ INTÉGRALEMENT (PRÊT POUR RETRAIT)
+    else if (order.statut === 'RECU_EN_BOUTIQUE' || order.statut === 'SOLDE_COMPLET_PRET_A_ENLEVER') {
+      count2++;
+      const isReadyPick = (order.solde_restant === 0);
+
+      card.innerHTML = `
+        <div class="order-card-header">
+          <span class="order-number">${order.order_number}</span>
+          <span class="status-pill green"><i class="fa-solid fa-circle-check"></i> Prêt pour enlèvement</span>
+        </div>
+        <div class="order-client">${order.client.name}</div>
+        <div style="font-size:11px; color:#15803d; font-weight:700; margin:4px 0;">
+          <i class="fa-solid fa-box"></i> Marchandise disponible en boutique !
+        </div>
+        
+        <div class="order-amounts">
+          <div>Total réglé : <strong>${Number(order.cumul_versements || order.acompte_verse).toLocaleString()} FCFA</strong></div>
+          <div>Solde restant : <strong style="color:${isReadyPick ? '#059669' : '#dc2626'}; font-size:13px;">${Number(order.solde_restant).toLocaleString()} FCFA</strong></div>
+        </div>
+
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px;">
+          <button class="btn btn-sm btn-secondary" onclick="viewPrintReceipt('order_deposit', '${order.id}')">
+            <i class="fa-solid fa-print"></i> Reçu
+          </button>
+          <button class="btn btn-sm btn-primary" onclick="openDeliverModal('${order.id}')">
+            <i class="fa-solid fa-handshake"></i> Remettre au Client
+          </button>
+        </div>
+      `;
+      col2.appendChild(card);
+    }
+    // ÉTAPE 3 : MARCHANDISE ENLEVÉE & SOLDÉE
+    else if (order.statut === 'LIVRE_ET_SOLDE') {
+      count3++;
+      card.innerHTML = `
+        <div class="order-card-header">
+          <span class="order-number">${order.order_number}</span>
+          <span class="status-pill gray">Enlevé & Soldé</span>
+        </div>
+        <div class="order-client">${order.client.name}</div>
+        <div style="font-size:11px; color:#64748b;">Facture : ${order.facture_numero || '-'} • Bon : ${order.bon_sortie_numero || '-'}</div>
+        <div class="order-amounts">
+          <div>Total réglé : <strong>${Number(order.total_ttc).toLocaleString()} FCFA</strong></div>
+        </div>
+        <div style="text-align:right; margin-top:6px;">
+          <button class="btn btn-sm btn-secondary" onclick="viewPrintReceipt('final_invoice', '${order.id}')">
+            <i class="fa-solid fa-receipt"></i> Facture Finale
+          </button>
+        </div>
+      `;
+      col3.appendChild(card);
+    }
+  });
+
+  document.getElementById('countColStep1').innerText = count1;
+  document.getElementById('countColStep2').innerText = count2;
+  document.getElementById('countColStep3').innerText = count3;
+  document.getElementById('badgeOrdersPending').innerText = count1 + count2;
+}
+
+// Modal Nouvelle Commande / Mensualités
+function openNewOrderModal() {
+  modalOrderItems = [];
+  document.getElementById('orderAcompteInput').value = '';
+  document.getElementById('orderDiscountInput').value = '0';
+  document.getElementById('tbodyOrderItems').innerHTML = '<tr><td colspan="5" style="text-align:center; color:#94a3b8; padding:12px;">Aucun article ajouté.</td></tr>';
+  toggleOrderTypeFields();
+  updateOrderBalance();
+  document.getElementById('modalNewOrder').style.display = 'flex';
+}
+function closeNewOrderModal() {
+  document.getElementById('modalNewOrder').style.display = 'none';
+}
+
+function toggleOrderTypeFields() {
+  const type = document.querySelector('input[name="orderTypeRadio"]:checked')?.value || 'COMMANDE_APPRO_FOURNISSEUR';
+  const isSupplier = (type === 'COMMANDE_APPRO_FOURNISSEUR');
+  document.getElementById('divOrderSupplier').style.display = isSupplier ? 'block' : 'none';
+  document.getElementById('divOrderDelai').style.display = isSupplier ? 'block' : 'none';
+}
+
+function populateProductSelects() {
+  const el = document.getElementById('orderProductSelect');
+  const elLoss = document.getElementById('lossProductSelect');
+  const elEntry = document.getElementById('entryProductSelect');
+
+  if (el) el.innerHTML = '';
+  if (elLoss) elLoss.innerHTML = '';
+  if (elEntry) elEntry.innerHTML = '';
+
+  productsList.forEach(p => {
+    const opt = document.createElement('option');
+    opt.value = p.id;
+    opt.innerText = `${p.name} (${p.format || p.epaisseur || ''}) — ${Number(p.prix_vente_ttc).toLocaleString()} F`;
+    if (el) el.appendChild(opt);
+
+    const opt2 = document.createElement('option');
+    opt2.value = p.id;
+    opt2.innerText = `${p.name} [Stock: ${p.stock_actuel} ${p.unite_stock}]`;
+    if (elLoss) elLoss.appendChild(opt2);
+
+    const opt3 = document.createElement('option');
+    opt3.value = p.id;
+    opt3.innerText = `${p.name} (${p.code}) — Actuel: ${p.stock_actuel} ${p.unite_stock}`;
+    if (elEntry) elEntry.appendChild(opt3);
+  });
+}
+
+function addOrderItem() {
+  const pId = document.getElementById('orderProductSelect').value;
+  const qty = parseFloat(document.getElementById('orderQtyInput').value) || 1;
+  const prod = productsList.find(p => p.id === pId);
+  if (!prod) return;
+
+  const existing = modalOrderItems.find(it => it.product_id === pId);
+  if (existing) {
+    existing.quantite += qty;
+  } else {
+    modalOrderItems.push({
+      product_id: prod.id,
+      code: prod.code,
+      name: prod.name,
+      format: prod.format || prod.epaisseur || "",
+      unite_vente: prod.unite_vente,
+      prix_unitaire_ht: prod.prix_vente_ht,
+      prix_unitaire_ttc: prod.prix_vente_ttc,
+      quantite: qty
+    });
+  }
+
+  renderModalOrderItems();
+}
+
+function renderModalOrderItems() {
+  const tbody = document.getElementById('tbodyOrderItems');
+  tbody.innerHTML = '';
+
+  let total = 0;
+  modalOrderItems.forEach((it, idx) => {
+    const lineTotal = it.prix_unitaire_ttc * it.quantite;
+    total += lineTotal;
+
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td><strong>${it.name}</strong></td>
+      <td>${it.quantite} ${it.unite_vente}</td>
+      <td>${Number(it.prix_unitaire_ttc).toLocaleString()} F</td>
+      <td><strong>${Number(lineTotal).toLocaleString()} F</strong></td>
+      <td><button class="btn btn-sm btn-danger" onclick="modalOrderItems.splice(${idx}, 1); renderModalOrderItems();"><i class="fa-solid fa-trash"></i></button></td>
+    `;
+    tbody.appendChild(tr);
+  });
+
+  document.getElementById('orderTotalDisplay').innerText = Number(total).toLocaleString() + " FCFA";
+  updateOrderBalance();
+}
+
+function updateOrderBalance() {
+  let subtotal = 0;
+  modalOrderItems.forEach(it => { subtotal += (it.prix_unitaire_ttc * it.quantite); });
+  const discount = parseFloat(document.getElementById('orderDiscountInput').value) || 0;
+  const netTotal = Math.max(0, subtotal - discount);
+  const acompte = parseFloat(document.getElementById('orderAcompteInput').value) || 0;
+  const balance = Math.max(0, netTotal - acompte);
+
+  document.getElementById('orderTotalDisplay').innerText = Number(netTotal).toLocaleString() + " FCFA";
+  document.getElementById('orderBalanceDisplay').innerText = Number(balance).toLocaleString() + " FCFA";
+}
+
+async function submitNewOrder() {
+  if (modalOrderItems.length === 0) {
+    showAppToast("Panier Vide", "Veuillez ajouter au moins un article à la commande.", "warning");
+    return;
+  }
+
+  const clientId = document.getElementById('orderClientSelect').value;
+  const clientObj = clientsList.find(c => c.id === clientId) || { name: "Client Particulier" };
+  const type = document.querySelector('input[name="orderTypeRadio"]:checked')?.value || 'COMMANDE_APPRO_FOURNISSEUR';
+  const supplierId = document.getElementById('orderSupplierSelect').value;
+  const suppObj = suppliersList.find(s => s.id === supplierId) || { name: "Fournisseur Partenaire" };
+  const delai = document.getElementById('orderDelaiInput').value;
+  const discount = parseFloat(document.getElementById('orderDiscountInput').value) || 0;
+  const acompte = parseFloat(document.getElementById('orderAcompteInput').value) || 0;
+  const mode = document.getElementById('orderAcompteModeSelect').value;
+
+  if (acompte <= 0) {
+    showAppToast("Acompte Obligatoire", "Veuillez saisir le montant de l'acompte initial versé par le client.", "error");
+    document.getElementById('orderAcompteInput').focus();
+    return;
+  }
+
+  let totalGross = 0;
+  modalOrderItems.forEach(it => { totalGross += (it.prix_vente_ttc || it.prix_unitaire_ttc) * it.quantite; });
+  const netTotal = Math.max(0, totalGross - discount);
+  const soldeRestant = Math.max(0, netTotal - acompte);
+
+  const typeLabel = type === 'PLAN_EPARGNE_MENSUALITES'
+    ? "Plan d'Épargne Mensualités"
+    : "Approvisionnement Fournisseur";
+
+  // Étape 1 : Confirmation avec récapitulatif
+  showTransactionConfirmModal({
+    title: "Confirmation d'Acompte / Nouvelle Commande",
+    opBadge: typeLabel,
+    amount: acompte,
+    details: [
+      { label: "Type d'opération", value: `<strong>${typeLabel}</strong>` },
+      { label: "Client", value: `<strong>${clientObj.name}</strong> (${clientObj.phone || '-'})` },
+      { label: "Nombre d'articles", value: `${modalOrderItems.length} référence(s)` },
+      { label: "Fournisseur sollicité", value: suppObj.name },
+      { label: "Total TTC Commande", value: `<strong>${netTotal.toLocaleString()} FCFA</strong>` },
+      { label: "Canal Acompte", value: `<span class="status-pill blue">${mode.toUpperCase()}</span>` },
+      { 
+        label: "Solde restant dû après acompte", 
+        value: soldeRestant === 0 ? "🎉 0 FCFA (Entièrement Réglé)" : `${soldeRestant.toLocaleString()} FCFA`, 
+        fullWidth: true,
+        highlight: soldeRestant === 0 ? 'green' : 'red' 
+      }
+    ],
+    onConfirm: async () => {
+      const payload = {
+        client: clientObj,
+        type_commande: type,
+        items: modalOrderItems,
+        remise_globale_fcfa: discount,
+        motif_remise: discount > 0 ? "Déduction temporaire sur commande" : "",
+        acompte_verse: acompte,
+        acompte_mode: mode,
+        supplier_id: supplierId,
+        delai_jours: delai,
+        observations: type === 'PLAN_EPARGNE_MENSUALITES' ? "Plan d'épargne mensualités (retrait à solde nul)" : "Commande réapprovisionnement fournisseur"
+      };
+
+      const res = await api('/api/orders', 'POST', payload);
+      if (res.success && res.order) {
+        closeNewOrderModal();
+        await loadCustomerOrders();
+        await loadDailyCash();
+
+        // Toast in-app
+        showAppToast(
+          "Commande Enregistrée",
+          `Commande ${res.order.order_number} créée. Acompte de ${acompte.toLocaleString()} FCFA validé.`,
+          "success",
+          5000
+        );
+
+        // Compte à rebours 3s avant impression du reçu / carnet d'épargne
+        showReceiptCountdownModal({
+          title: "✅ Acompte Enregistré avec Succès !",
+          message: `
+            Commande <strong>${res.order.order_number}</strong> enregistrée pour <strong>${clientObj.name}</strong>.<br>
+            Acompte initial : <strong>${acompte.toLocaleString()} FCFA</strong> (${mode.toUpperCase()}) • Reste à payer : <strong style="color:#dc2626;">${res.order.solde_restant.toLocaleString()} FCFA</strong>.
+          `,
+          onPrint: () => {
+            viewPrintReceipt('order_deposit', res.order);
+          }
+        });
+      } else {
+        showAppToast("Erreur", res.message || "Erreur lors de l'enregistrement de la commande.", "error");
+      }
+    }
+  });
+}
+
+// Modal Enregistrer Mensualité / Avance Client
+function openInstallmentModal(orderId) {
+  const order = customerOrdersList.find(o => o.id === orderId);
+  if (!order) return;
+
+  activeOrderForInstallment = order;
+  document.getElementById('instOrderNumber').innerText = `Commande ${order.order_number}`;
+  document.getElementById('instClientName').innerText = `Client : ${order.client.name} • Tél: ${order.client.phone || '-'}`;
+  document.getElementById('instTotalOrder').innerText = Number(order.total_ttc).toLocaleString() + " F";
+  document.getElementById('instCumulPaid').innerText = Number(order.cumul_versements || order.acompte_verse).toLocaleString() + " F";
+  document.getElementById('instBalanceRemaining').innerText = Number(order.solde_restant).toLocaleString() + " F";
+
+  document.getElementById('instAmountInput').value = '';
+  document.getElementById('instRefInput').value = '';
+  document.getElementById('instPhoneInput').value = order.client.phone || '';
+  document.getElementById('modalAddInstallment').style.display = 'flex';
+}
+function closeInstallmentModal() {
+  document.getElementById('modalAddInstallment').style.display = 'none';
+  activeOrderForInstallment = null;
+}
+
+async function submitInstallmentPayment() {
+  if (!activeOrderForInstallment) return;
+
+  const amount = parseFloat(document.getElementById('instAmountInput').value) || 0;
+  const mode = document.getElementById('instModeSelect').value;
+  const ref = document.getElementById('instRefInput').value.trim();
+  const phone = document.getElementById('instPhoneInput').value.trim();
+  const notes = document.getElementById('instNotesInput').value.trim();
+
+  if (amount <= 0) {
+    showAppToast("Montant Invalide", "Veuillez renseigner un montant de versement supérieur à 0 FCFA.", "error");
+    document.getElementById('instAmountInput').focus();
+    return;
+  }
+
+  const order = activeOrderForInstallment;
+  if (amount > order.solde_restant) {
+    showAppToast("Dépassement du solde", `Le montant saisi (${amount.toLocaleString()} FCFA) dépasse le solde restant dû (${order.solde_restant.toLocaleString()} FCFA).`, "warning");
+    return;
+  }
+
+  const nouveauSolde = Math.max(0, order.solde_restant - amount);
+  const trancheNum = (order.versements ? order.versements.length : 0) + 1;
+  const isSolded = (nouveauSolde === 0);
+
+  // Étape 1 : Confirmation avec petit récapitulatif
+  showTransactionConfirmModal({
+    title: "Confirmation du Paiement de Mensualité",
+    opBadge: order.type_commande === 'PLAN_EPARGNE_MENSUALITES' ? "Plan d'Épargne Mensualités" : "Acompte Commande Fournisseur",
+    amount: amount,
+    details: [
+      { label: "N° Commande", value: `<strong>${order.order_number}</strong>` },
+      { label: "Client", value: `<strong>${order.client.name}</strong> (${order.client.phone || '-'})` },
+      { label: "Tranche versée", value: `Tranche N°${trancheNum}` },
+      { label: "Canal de règlement", value: `<span class="status-pill blue">${mode.toUpperCase()}</span> ${ref ? '(' + ref + ')' : ''}` },
+      { label: "Cumul déjà versé", value: `${Number(order.cumul_versements || order.acompte_verse || 0).toLocaleString()} FCFA` },
+      { 
+        label: "Nouveau solde restant après paiement", 
+        value: isSolded ? "🎉 0 FCFA (COMMANDE INTÉGRALEMENT SOLDÉE)" : `${nouveauSolde.toLocaleString()} FCFA`, 
+        fullWidth: true,
+        highlight: isSolded ? 'green' : 'red' 
+      },
+      ...(notes ? [{ label: "Notes / Justification", value: notes, fullWidth: true }] : [])
+    ],
+    onConfirm: async () => {
+      const payload = {
+        montant: amount,
+        mode: mode,
+        ref: ref,
+        phone: phone,
+        observations: notes
+      };
+
+      const res = await api(`/api/orders/${order.id}/add-installment`, 'POST', payload);
+      if (res.success && res.order) {
+        closeInstallmentModal();
+        await loadCustomerOrders();
+        await loadDailyCash();
+
+        // Étape 2 : Toast in-app sur l'application (pas dans l'onglet du navigateur)
+        showAppToast(
+          isSolded ? "Commande Soldée !" : "Mensualité Enregistrée",
+          `Versement de ${amount.toLocaleString()} FCFA enregistré pour ${order.client.name}.`,
+          "success",
+          5000
+        );
+
+        // Étape 3 : Délai de 3 secondes avant génération et impression du reçu officiel
+        showReceiptCountdownModal({
+          title: isSolded ? "🎉 Commande Intégralement Soldée !" : "✅ Versement Enregistré avec Succès !",
+          message: `
+            Le versement de <strong>${amount.toLocaleString()} FCFA</strong> a bien été comptabilisé en caisse.<br>
+            Client : <strong>${order.client.name}</strong> • Reste à payer : <strong style="color:${isSolded ? '#059669' : '#dc2626'};">${res.order.solde_restant.toLocaleString()} FCFA</strong>.
+          `,
+          onPrint: () => {
+            viewPrintReceipt('order_deposit', res.order);
+          }
+        });
+      } else {
+        showAppToast("Erreur", res.message || "Erreur lors de l'enregistrement de la mensualité.", "error");
+      }
+    }
+  });
+}
+
+// Modal Réception Fournisseur
+function openReceiveModal(orderId) {
+  const order = customerOrdersList.find(o => o.id === orderId);
+  if (!order) return;
+
+  activeOrderForAction = order;
+  document.getElementById('receiveOrderTitle').innerText = `Commande ${order.order_number} (${order.client.name})`;
+  document.getElementById('receiveOrderSubtitle').innerText = `Fournisseur : ${order.supplier.name} • Total : ${order.total_ttc.toLocaleString()} FCFA`;
+  document.getElementById('receiveSupplierBlInput').value = '';
+  document.getElementById('receiveObservationsInput').value = '';
+  document.getElementById('modalReceiveSupplier').style.display = 'flex';
+}
+function closeReceiveModal() {
+  document.getElementById('modalReceiveSupplier').style.display = 'none';
+  activeOrderForAction = null;
+}
+
+async function submitSupplierReception() {
+  if (!activeOrderForAction) return;
+
+  const bl = document.getElementById('receiveSupplierBlInput').value;
+  const obs = document.getElementById('receiveObservationsInput').value;
+
+  const res = await api(`/api/orders/${activeOrderForAction.id}/receive-supplier`, 'POST', {
+    bl_fournisseur_ref: bl,
+    observations: obs
+  });
+
+  if (res.success) {
+    alert(`RÉCEPTION EFFECTUÉE AVEC SUCCÈS !\n\nLa marchandise a été ajoutée à notre inventaire boutique.\nLa commande est prête pour être livrée au client.`);
+    closeReceiveModal();
+    loadCustomerOrders();
+    loadStockInventory();
+  } else {
+    alert("Erreur lors de la réception : " + res.message);
+  }
+}
+
+// Modal Livraison Client
+function openDeliverModal(orderId) {
+  const order = customerOrdersList.find(o => o.id === orderId);
+  if (!order) return;
+
+  activeOrderForAction = order;
+  document.getElementById('deliverOrderTitle').innerText = `Commande ${order.order_number}`;
+  document.getElementById('deliverClientName').innerText = `Client : ${order.client.name} • Tél: ${order.client.phone || '-'}`;
+  document.getElementById('deliverBalanceDue').innerText = Number(order.solde_restant).toLocaleString() + " FCFA";
+  document.getElementById('deliverRefInput').value = '';
+  document.getElementById('deliverCarrierInput').value = order.client.name;
+  document.getElementById('modalDeliverClient').style.display = 'flex';
+}
+function closeDeliverModal() {
+  document.getElementById('modalDeliverClient').style.display = 'none';
+  activeOrderForAction = null;
+}
+
+async function submitClientDelivery() {
+  if (!activeOrderForAction) return;
+
+  const order = activeOrderForAction;
+  const mode = document.getElementById('deliverPayModeSelect').value;
+  const ref = document.getElementById('deliverRefInput').value;
+  const carrier = document.getElementById('deliverCarrierInput').value;
+  const soldeRestant = order.solde_restant || 0;
+
+  showTransactionConfirmModal({
+    title: "Confirmation Livraison & Règlement du Solde",
+    opBadge: "Enlèvement Marchandise",
+    amount: soldeRestant,
+    details: [
+      { label: "N° Commande", value: `<strong>${order.order_number}</strong>` },
+      { label: "Client Destinataire", value: `<strong>${order.client.name}</strong>` },
+      { label: "Réceptionnaire / Transporteur", value: carrier || order.client.name },
+      { label: "Mode de règlement du solde", value: `<span class="status-pill blue">${mode.toUpperCase()}</span> ${ref ? '(' + ref + ')' : ''}` },
+      { label: "Reste à payer encaissé", value: `<strong>${soldeRestant.toLocaleString()} FCFA</strong>`, highlight: 'green' },
+      { label: "Action Stock", value: "Sortie définitive des articles du stock boutique", fullWidth: true }
+    ],
+    onConfirm: async () => {
+      const res = await api(`/api/orders/${order.id}/deliver-client`, 'POST', {
+        mode_reglement_solde: mode,
+        solde_ref: ref,
+        montant_solde_recu: soldeRestant,
+        solde_regle_complet: true,
+        observations: `Remis à ${carrier}`
+      });
+
+      if (res.success) {
+        closeDeliverModal();
+        await loadCustomerOrders();
+        await loadStockInventory();
+        await loadDailyCash();
+
+        showAppToast(
+          "Livraison Effectuée",
+          `Facture ${res.invoiceNumber} générée. Stock déduit et solde de ${soldeRestant.toLocaleString()} FCFA encaissé.`,
+          "success",
+          5000
+        );
+
+        showReceiptCountdownModal({
+          title: "📦 Commande Livrée & Soldée !",
+          message: `
+            Facture Finale : <strong>${res.invoiceNumber}</strong><br>
+            Bon de Sortie : <strong>${res.exitNumber}</strong><br>
+            Marchandise remise à <strong>${carrier || order.client.name}</strong>.
+          `,
+          onPrint: () => {
+            viewPrintReceipt('final_invoice', order.id);
+          }
+        });
+      } else {
+        showAppToast("Erreur", res.message || "Erreur lors de la livraison", "error");
+      }
+    }
+  });
+}
+
+// ====================================================================
+// 4. ÉCRAN 3 : STOCK, RÉCEPTIONS & CRÉATION ARTICLES (FORMULAIRES MODAUX)
+// ====================================================================
+async function loadStockInventory() {
+  const res = await api('/api/products');
+  if (res.success && res.products) {
+    productsList = res.products;
+    const badge = document.getElementById('stockCountBadge');
+    if (badge) badge.innerText = `${productsList.length} articles référencés`;
+
+    stockTableCtrl.setData(productsList);
+    populateProductSelects();
+    checkStockAlerts();
+  }
+}
+
+async function loadStockMovements() {
+  const res = await api('/api/stock/movements');
+  if (res.success && res.movements) {
+    stockMovementsList = res.movements;
+    movementsTableCtrl.setData(stockMovementsList);
+  }
+}
+
+async function loadSalesHistory() {
+  const res = await api('/api/sales');
+  if (res.success && res.sales) {
+    completedSalesList = res.sales;
+    salesTableCtrl.setData(completedSalesList);
+  }
+}
+
+// FORMULAIRE MODAL D'ENTRÉE DE STOCK (Réception)
+function openStockEntryModal() {
+  document.getElementById('entryQuantityInput').value = '';
+  document.getElementById('entryBlNumberInput').value = '';
+  document.getElementById('entryObservationsInput').value = '';
+  autoFillEntryPrice();
+  document.getElementById('modalStockEntry').style.display = 'flex';
+}
+
+function openStockEntryForProduct(productId) {
+  openStockEntryModal();
+  document.getElementById('entryProductSelect').value = productId;
+  autoFillEntryPrice();
+}
+
+function closeStockEntryModal() {
+  document.getElementById('modalStockEntry').style.display = 'none';
+}
+
+function autoFillEntryPrice() {
+  const pId = document.getElementById('entryProductSelect').value;
+  const prod = productsList.find(p => p.id === pId);
+  if (prod) {
+    document.getElementById('entryPriceInput').value = prod.dernier_prix_achat || prod.prix_achat_ht || '';
+    updatePumpPreview();
+  }
+}
+
+function updatePumpPreview() {
+  const pId = document.getElementById('entryProductSelect')?.value;
+  const prod = productsList.find(p => p.id === pId);
+  const box = document.getElementById('boxPumpPreview');
+  if (!prod || !box) return;
+
+  const oldStock = prod.stock_actuel || 0;
+  const oldPrice = prod.prix_achat_ht || 0;
+  const newQty = Number(document.getElementById('entryQuantityInput')?.value) || 0;
+  const newPrice = Number(document.getElementById('entryPriceInput')?.value) || 0;
+
+  if (newQty <= 0 && newPrice <= 0) {
+    box.style.display = 'none';
+    return;
+  }
+
+  box.style.display = 'block';
+  document.getElementById('pumpOldStock').innerText = `${oldStock} ${prod.unite_stock || ''}`;
+  document.getElementById('pumpOldPrice').innerText = `${oldPrice.toLocaleString()} F`;
+  document.getElementById('pumpNewQty').innerText = `${newQty} ${prod.unite_stock || ''}`;
+  document.getElementById('pumpNewPrice').innerText = `${newPrice.toLocaleString()} F`;
+
+  const totalStock = oldStock + newQty;
+  let newPump = oldPrice;
+  if (totalStock > 0 && newPrice > 0) {
+    newPump = Math.round(((Math.max(0, oldStock) * oldPrice) + (newQty * newPrice)) / totalStock);
+  } else if (newPrice > 0) {
+    newPump = newPrice;
+  }
+
+  const elResult = document.getElementById('pumpResult');
+  if (elResult) {
+    elResult.innerText = `${newPump.toLocaleString()} FCFA`;
+    if (newPump > oldPrice && oldStock > 0) {
+      elResult.title = `Hausse du coût moyen : +${(newPump - oldPrice).toLocaleString()} FCFA`;
+    } else if (newPump < oldPrice && oldStock > 0) {
+      elResult.title = `Baisse du coût moyen : ${(newPump - oldPrice).toLocaleString()} FCFA`;
+    }
+  }
+}
+
+async function submitStockEntryForm() {
+  const pId = document.getElementById('entryProductSelect').value;
+  const qty = parseFloat(document.getElementById('entryQuantityInput').value) || 0;
+  const price = parseFloat(document.getElementById('entryPriceInput').value) || 0;
+  const supplierId = document.getElementById('entrySupplierSelect').value;
+  const blNumber = document.getElementById('entryBlNumberInput').value.trim();
+  const obs = document.getElementById('entryObservationsInput').value.trim();
+
+  if (!pId || qty <= 0) {
+    showAppToast("Quantité Requise", "Veuillez sélectionner un article et renseigner une quantité positive.", "warning");
+    return;
+  }
+
+  const payload = {
+    product_id: pId,
+    quantite: qty,
+    prix_achat_ht: price,
+    supplier_id: supplierId,
+    num_bl_fournisseur: blNumber,
+    observations: obs
+  };
+
+  const res = await api('/api/stock/entry', 'POST', payload);
+  if (res.success && res.product) {
+    closeStockEntryModal();
+    await loadStockInventory();
+    await loadStockMovements();
+    await loadPosCatalog();
+
+    showAppToast(
+      "Réception Marchandise Enregistrée",
+      `+${qty} ${res.product.unite_stock} reçus pour ${res.product.name}.\nNouveau PUMP recalculé : ${Number(res.new_pump || res.product.prix_achat_ht).toLocaleString()} FCFA.`,
+      "success",
+      5000
+    );
+  } else {
+    showAppToast("Erreur", res.message || "Erreur lors de l'entrée en stock.", "error");
+  }
+}
+
+let editingProductId = null;
+
+// FORMULAIRE MODAL DE CRÉATION ET MODIFICATION D'ARTICLE
+function openNewProductModal(prodId = null) {
+  editingProductId = prodId;
+  const isEdit = !!prodId;
+  const bcInput = document.getElementById('prodBarcodeInput');
+  const lockBadge = document.getElementById('prodBarcodeLockBadge');
+  const btnScan = document.getElementById('btnScanProdBarcode');
+  const btnRegen = document.getElementById('btnRegenProdBarcode');
+  const btnUnlock = document.getElementById('btnUnlockProdBarcode');
+  const unlockFlag = document.getElementById('prodBarcodeUnlockedFlag');
+  if (unlockFlag) unlockFlag.value = '0';
+
+  if (isEdit) {
+    const p = productsList.find(pr => pr.id === prodId);
+    if (!p) return;
+    document.getElementById('prodNameInput').value = p.name || '';
+    document.getElementById('prodCodeInput').value = p.code || '';
+    if (bcInput) {
+      bcInput.value = p.barcode || p.code || '';
+      bcInput.readOnly = true;
+      bcInput.style.background = '#f1f5f9';
+    }
+    if (lockBadge) lockBadge.style.display = 'inline';
+    if (btnScan) btnScan.style.display = 'none';
+    if (btnRegen) btnRegen.style.display = 'none';
+    if (btnUnlock) btnUnlock.style.display = isPartnerOrHigherUser() ? 'inline-flex' : 'none';
+
+    document.getElementById('prodCategorySelect').value = p.category_id || 'cat_carreaux_sol';
+    document.getElementById('prodUniteSelect').value = p.unite_stock || 'carton';
+    document.getElementById('prodFormatInput').value = p.format || p.epaisseur || '';
+    document.getElementById('prodSurfaceM2Input').value = p.surface_par_carton_m2 || 1.44;
+    document.getElementById('prodPiecesInput').value = p.pieces_par_carton || 4;
+
+    const buyPrice = p.prix_achat_ht || 0;
+    const detailTtc = p.prix_vente_detail_ttc || p.prix_vente_ttc || 0;
+    const grosTtc = p.prix_vente_gros_ttc || Math.round((detailTtc * 0.88) / 25) * 25;
+
+    document.getElementById('prodBuyPriceInput').value = buyPrice;
+    document.getElementById('prodSellDetailTtcInput').value = detailTtc;
+    document.getElementById('prodSellGrosTtcInput').value = grosTtc;
+    document.getElementById('prodInitialStockInput').value = p.stock_actuel || 0;
+    document.getElementById('prodMinStockInput').value = p.stock_mini || 10;
+    document.getElementById('prodNuanceInput').value = p.nuance || '';
+  } else {
+    document.getElementById('prodNameInput').value = '';
+    const nextCode = 'ART-' + String(productsList.length + 1).padStart(3, '0');
+    document.getElementById('prodCodeInput').value = nextCode;
+    if (bcInput) {
+      bcInput.value = nextCode;
+      bcInput.readOnly = false;
+      bcInput.style.background = '#ffffff';
+    }
+    if (lockBadge) lockBadge.style.display = 'none';
+    if (btnScan) btnScan.style.display = 'inline-flex';
+    if (btnRegen) btnRegen.style.display = 'inline-flex';
+    if (btnUnlock) btnUnlock.style.display = 'none';
+
+    document.getElementById('prodBuyPriceInput').value = '';
+    document.getElementById('prodSellDetailTtcInput').value = '';
+    document.getElementById('prodSellGrosTtcInput').value = '';
+    document.getElementById('prodInitialStockInput').value = '0';
+    document.getElementById('prodMinStockInput').value = '10';
+    document.getElementById('prodNuanceInput').value = '';
+  }
+
+  toggleProdTypeFields();
+  calculateSellMargins();
+  if (typeof updateProductBarcodePreview === 'function') updateProductBarcodePreview();
+  document.getElementById('modalNewProduct').style.display = 'flex';
+}
+
+function closeNewProductModal() {
+  document.getElementById('modalNewProduct').style.display = 'none';
+  editingProductId = null;
+}
+
+function toggleProdTypeFields() {
+  const cat = document.getElementById('prodCategorySelect')?.value || '';
+  const isTile = cat.includes('carreaux') || cat.includes('faience');
+  const fSurf = document.getElementById('fieldSurfaceCarton');
+  const fPieces = document.getElementById('fieldPiecesCarton');
+  if (fSurf) fSurf.style.display = isTile ? 'block' : 'none';
+  if (fPieces) fPieces.style.display = isTile ? 'block' : 'none';
+}
+
+function calculateSellMargins() {
+  const buyHt = Number(document.getElementById('prodBuyPriceInput')?.value) || 0;
+  const sellDetailTtc = Number(document.getElementById('prodSellDetailTtcInput')?.value) || 0;
+  const sellGrosTtc = Number(document.getElementById('prodSellGrosTtcInput')?.value) || 0;
+
+  const tvaRate = companySettings ? ((companySettings.tva_rate || 19.25) / 100) : 0.1925;
+  const detailHt = Math.round(sellDetailTtc / (1 + tvaRate));
+  const grosHt = Math.round(sellGrosTtc / (1 + tvaRate));
+
+  const marginDetail = detailHt - buyHt;
+  const marginGros = grosHt - buyHt;
+
+  const pctDetail = buyHt > 0 ? Math.round((marginDetail / buyHt) * 100) : 0;
+  const pctGros = buyHt > 0 ? Math.round((marginGros / buyHt) * 100) : 0;
+
+  const elDetail = document.getElementById('marginDetailDisplay');
+  const elGros = document.getElementById('marginGrosDisplay');
+
+  if (elDetail) {
+    elDetail.innerText = `${marginDetail.toLocaleString()} FCFA (${pctDetail}%)`;
+    elDetail.style.color = marginDetail >= 0 ? '#15803d' : '#dc2626';
+  }
+  if (elGros) {
+    elGros.innerText = `${marginGros.toLocaleString()} FCFA (${pctGros}%)`;
+    elGros.style.color = marginGros >= 0 ? '#0f766e' : '#dc2626';
+  }
+}
+
+async function submitNewProductForm() {
+  const name = document.getElementById('prodNameInput').value.trim();
+  const cat = document.getElementById('prodCategorySelect').value;
+  const code = document.getElementById('prodCodeInput').value.trim();
+  const barcode = document.getElementById('prodBarcodeInput').value.trim();
+  const unite = document.getElementById('prodUniteSelect').value;
+  const format = document.getElementById('prodFormatInput').value.trim();
+  const surface = parseFloat(document.getElementById('prodSurfaceM2Input').value) || 1;
+  const pieces = parseInt(document.getElementById('prodPiecesInput').value) || 4;
+  const buyHt = parseFloat(document.getElementById('prodBuyPriceInput').value) || 0;
+  const sellDetailTtc = parseFloat(document.getElementById('prodSellDetailTtcInput').value) || 0;
+  const sellGrosTtc = parseFloat(document.getElementById('prodSellGrosTtcInput').value) || Math.round((sellDetailTtc * 0.88) / 25) * 25;
+  const sellHt = Math.round(sellDetailTtc / 1.1925);
+  const stockInit = parseFloat(document.getElementById('prodInitialStockInput').value) || 0;
+  const stockMini = parseFloat(document.getElementById('prodMinStockInput').value) || 10;
+  const nuance = document.getElementById('prodNuanceInput').value.trim();
+
+  if (!name || sellDetailTtc <= 0) {
+    showAppToast("Champs Incomplets", "Veuillez renseigner au moins la désignation et le prix de vente détail.", "warning");
+    return;
+  }
+
+  const payload = {
+    name,
+    category_id: cat,
+    code,
+    barcode,
+    force_unlock_barcode: (document.getElementById('prodBarcodeUnlockedFlag')?.value === '1'),
+    unite_stock: unite,
+    unite_vente: unite,
+    format,
+    surface_par_carton_m2: surface,
+    pieces_par_carton: pieces,
+    prix_achat_ht: buyHt,
+    dernier_prix_achat: buyHt,
+    prix_vente_ht: sellHt,
+    prix_vente_ttc: sellDetailTtc,
+    prix_vente_detail_ttc: sellDetailTtc,
+    prix_vente_gros_ttc: sellGrosTtc,
+    stock_actuel: stockInit,
+    stock_mini: stockMini,
+    nuance
+  };
+
+  let res;
+  if (editingProductId) {
+    res = await api(`/api/products/${editingProductId}`, 'PUT', payload);
+  } else {
+    res = await api('/api/products', 'POST', payload);
+  }
+
+  if (res.success) {
+    closeNewProductModal();
+    await loadStockInventory();
+    await loadPosCatalog();
+    showAppToast(
+      editingProductId ? "Article Mis à Jour" : "Article Créé avec Succès",
+      `L'article ${name} a été enregistré dans le catalogue (Détail: ${sellDetailTtc.toLocaleString()} F, Gros: ${sellGrosTtc.toLocaleString()} F).`,
+      "success"
+    );
+  } else {
+    showAppToast("Erreur", res.message || "Erreur lors de l'enregistrement de l'article.", "error");
+  }
+}
+
+// Modal Casse / Avarie
+function openLossModal() {
+  document.getElementById('lossQtyInput').value = '1';
+  document.getElementById('lossMotifInput').value = '';
+  document.getElementById('modalLoss').style.display = 'flex';
+}
+function closeLossModal() {
+  document.getElementById('modalLoss').style.display = 'none';
+}
+async function submitLossRecord() {
+  const pId = document.getElementById('lossProductSelect').value;
+  const qty = parseFloat(document.getElementById('lossQtyInput').value) || 0;
+  const type = document.getElementById('lossTypeSelect').value;
+  const motif = document.getElementById('lossMotifInput').value.trim();
+
+  if (qty <= 0 || !motif) {
+    alert("Veuillez renseigner une quantité positive et un motif explicite.");
+    return;
+  }
+
+  const res = await api('/api/exits/exceptional-loss', 'POST', {
+    product_id: pId,
+    quantite: qty,
+    type_sortie: type,
+    motif: motif
+  });
+
+  if (res.success) {
+    alert("Sortie pour casse/avarie enregistrée avec succès.");
+    closeLossModal();
+    loadStockInventory();
+    loadStockMovements();
+  } else {
+    alert("Erreur : " + res.message);
+  }
+}
+
+// ====================================================================
+// 5. ÉCRAN 4 : CAISSE & AVOIRS CLIENTS (GESCOM p. 16)
+// ====================================================================
+async function loadDailyCash() {
+  const res = await api('/api/cash/status');
+  if (res.success) {
+    const active = res.activeSession;
+    if (active) {
+      document.getElementById('caisseSoldeOuverture').innerText = Number(active.solde_ouverture).toLocaleString() + " FCFA";
+      document.getElementById('caisseTotalEspeces').innerText = Number(active.encaissements_par_mode.especes || 0).toLocaleString() + " FCFA";
+      document.getElementById('caisseTotalDepenses').innerText = Number(active.total_depenses || 0).toLocaleString() + " FCFA";
+
+      const theo = (active.solde_ouverture || 0) + (active.encaissements_par_mode.especes || 0) - (active.total_depenses || 0);
+      document.getElementById('caisseSoldeTheorique').innerText = Number(theo).toLocaleString() + " FCFA";
+
+      document.getElementById('caisseMomoDisplay').innerText = Number(active.encaissements_par_mode.momo || 0).toLocaleString() + " FCFA";
+      document.getElementById('caisseOmDisplay').innerText = Number(active.encaissements_par_mode.orange_money || 0).toLocaleString() + " FCFA";
+    }
+
+    const tbody = document.getElementById('tbodyDailyExpenses');
+    if (tbody) {
+      tbody.innerHTML = '';
+      if (!res.todayExpenses || res.todayExpenses.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:12px; color:#64748b;">Aucune dépense de fonctionnement enregistrée aujourd\'hui.</td></tr>';
+      } else {
+        res.todayExpenses.forEach(e => {
+          const tr = document.createElement('tr');
+          tr.innerHTML = `
+            <td>${new Date(e.date).toLocaleTimeString('fr-FR')}</td>
+            <td><strong>${e.motif}</strong></td>
+            <td>${e.beneficiaire}</td>
+            <td><strong style="color:#dc2626;">-${Number(e.montant).toLocaleString()} F</strong></td>
+          `;
+          tbody.appendChild(tr);
+        });
+      }
+    }
+
+    // Remplir les règlements & encaissements de la journée
+    const tbodyReceipts = document.getElementById('tbodyDailyReceipts');
+    if (tbodyReceipts) {
+      tbodyReceipts.innerHTML = '';
+      if (!res.todayReceipts || res.todayReceipts.length === 0) {
+        tbodyReceipts.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:16px; color:#64748b;">Aucun encaissement enregistré aujourd\'hui pour le moment.</td></tr>';
+      } else {
+        res.todayReceipts.forEach(r => {
+          const modeBadge = r.mode_paiement === 'especes' 
+            ? '<span class="status-pill green">Espèces</span>' 
+            : (r.mode_paiement.includes('momo') || r.mode_paiement.includes('orange') 
+                ? '<span class="status-pill amber">Mobile Money</span>' 
+                : `<span class="status-pill purple">${r.mode_paiement}</span>`);
+
+          const tr = document.createElement('tr');
+          tr.innerHTML = `
+            <td>${r.date ? new Date(r.date).toLocaleTimeString('fr-FR', {hour:'2-digit', minute:'2-digit'}) : '-'}</td>
+            <td><strong>${r.invoice_number}</strong></td>
+            <td>${r.client_name || 'Client Comptoir'}</td>
+            <td>${modeBadge}</td>
+            <td style="text-align:right;"><strong style="color:#059669;">+${Number(r.montant_paye).toLocaleString()} FCFA</strong></td>
+            <td style="text-align:center;"><span style="font-size:11px; color:#64748b;">${r.type_vente}</span></td>
+            <td style="text-align:center;"><span style="font-size:11px; font-weight:600; color:#1e3a8a;">${r.vendeuse}</span></td>
+          `;
+          tbodyReceipts.appendChild(tr);
+        });
+      }
+    }
+  }
+}
+
+function openExpenseModal() {
+  document.getElementById('expAmountInput').value = '';
+  document.getElementById('expBeneficiaryInput').value = '';
+  document.getElementById('expMotifInput').value = '';
+  document.getElementById('modalExpense').style.display = 'flex';
+}
+function closeExpenseModal() {
+  document.getElementById('modalExpense').style.display = 'none';
+}
+async function submitExpenseRecord() {
+  const amount = parseFloat(document.getElementById('expAmountInput').value) || 0;
+  const cat = document.getElementById('expCategorySelect').value;
+  const benef = document.getElementById('expBeneficiaryInput').value.trim();
+  const motif = document.getElementById('expMotifInput').value.trim();
+
+  if (amount <= 0 || !motif) {
+    showAppToast("Champs Requis", "Veuillez renseigner un montant valide et le motif de la dépense.", "warning");
+    return;
+  }
+
+  showTransactionConfirmModal({
+    title: "Confirmation de Décaissement de Caisse",
+    opBadge: "Dépense de Fonctionnement",
+    amount: amount,
+    details: [
+      { label: "Catégorie Dépense", value: `<span class="status-pill amber">${cat}</span>` },
+      { label: "Bénéficiaire", value: benef || "Personnel / Boutique" },
+      { label: "Motif / Justificatif", value: motif, fullWidth: true },
+      { label: "Impact Caisse", value: `-${amount.toLocaleString()} FCFA du solde d'espèces`, highlight: 'red', fullWidth: true }
+    ],
+    onConfirm: async () => {
+      const res = await api('/api/cash/expenses', 'POST', {
+        montant: amount,
+        categorie: cat,
+        beneficiaire: benef,
+        motif: motif
+      });
+
+      if (res.success) {
+        closeExpenseModal();
+        await loadDailyCash();
+        showAppToast(
+          "Dépense Enregistrée",
+          `Décaissement de ${amount.toLocaleString()} FCFA validé (${motif}).`,
+          "success",
+          4000
+        );
+      } else {
+        showAppToast("Erreur", res.message || "Erreur lors de l'enregistrement de la dépense.", "error");
+      }
+    }
+  });
+}
+
+// Avoirs Clients (GESCOM p. 16)
+function openNewCreditModal() {
+  document.getElementById('creditAmountInput').value = '';
+  document.getElementById('creditInvoiceRefInput').value = '';
+  document.getElementById('creditMotifInput').value = '';
+  document.getElementById('modalNewCredit').style.display = 'flex';
+}
+function closeCreditModal() {
+  document.getElementById('modalNewCredit').style.display = 'none';
+}
+function submitNewCredit() {
+  const cId = document.getElementById('creditClientSelect').value;
+  const clientObj = clientsList.find(c => c.id === cId);
+  const amount = parseFloat(document.getElementById('creditAmountInput').value) || 0;
+  const inv = document.getElementById('creditInvoiceRefInput').value.trim();
+  const motif = document.getElementById('creditMotifInput').value.trim();
+
+  if (!cId || amount <= 0 || !motif) {
+    showAppToast("Champs Requis", "Veuillez renseigner un client, un montant valide et le motif de l'avoir.", "warning");
+    return;
+  }
+
+  showTransactionConfirmModal({
+    title: "Confirmation d'Avoir Client (Retour Marchandise)",
+    opBadge: "Avoir / Crédit Client",
+    amount: amount,
+    details: [
+      { label: "Client Bénéficiaire", value: `<strong>${clientObj ? clientObj.name : 'Client'}</strong>` },
+      { label: "Réf. Facture d'origine", value: inv || 'Facture comptoir' },
+      { label: "Motif du Retour", value: motif, fullWidth: true },
+      { label: "Effet Financier", value: `Crédit de +${amount.toLocaleString()} FCFA sur le compte client`, highlight: 'green', fullWidth: true }
+    ],
+    onConfirm: async () => {
+      closeCreditModal();
+      showAppToast(
+        "Avoir Client Émis",
+        `Avoir de ${amount.toLocaleString()} FCFA crédité pour ${clientObj ? clientObj.name : 'le client'}.`,
+        "success",
+        5000
+      );
+    }
+  });
+}
+
+// Billetage FCFA Clôture
+function openCloseCashModal() {
+  updateBilletage();
+  document.getElementById('modalCloseCash').style.display = 'flex';
+}
+function closeCloseCashModal() {
+  document.getElementById('modalCloseCash').style.display = 'none';
+}
+function updateBilletage() {
+  const b10 = parseFloat(document.getElementById('bill10000').value) || 0;
+  const b5 = parseFloat(document.getElementById('bill5000').value) || 0;
+  const b2 = parseFloat(document.getElementById('bill2000').value) || 0;
+  const b1 = parseFloat(document.getElementById('bill1000').value) || 0;
+  const b500 = parseFloat(document.getElementById('bill500').value) || 0;
+  const p500 = parseFloat(document.getElementById('coin500').value) || 0;
+  const p100 = parseFloat(document.getElementById('coin100').value) || 0;
+  const p50 = parseFloat(document.getElementById('coin50').value) || 0;
+  const p25 = parseFloat(document.getElementById('coin25').value) || 0;
+
+  const total = (b10 * 10000) + (b5 * 5000) + (b2 * 2000) + (b1 * 1000) + (b500 * 500) +
+                (p500 * 500) + (p100 * 100) + (p50 * 50) + (p25 * 25);
+
+  document.getElementById('billetageCounted').innerText = Number(total).toLocaleString() + " FCFA";
+
+  const theoText = document.getElementById('caisseSoldeTheorique').innerText.replace(/[^0-9]/g, '');
+  const theo = parseFloat(theoText) || 0;
+  const diff = total - theo;
+
+  const diffEl = document.getElementById('billetageDiff');
+  if (diff === 0) {
+    diffEl.innerText = "Écart : 0 FCFA (Conforme)";
+    diffEl.style.color = "#34d399";
+  } else if (diff > 0) {
+    diffEl.innerText = `Excédent : +${Number(diff).toLocaleString()} F`;
+    diffEl.style.color = "#38bdf8";
+  } else {
+    diffEl.innerText = `Manquant : ${Number(diff).toLocaleString()} F`;
+    diffEl.style.color = "#f87171";
+  }
+}
+async function submitCashClose() {
+  const billetage = {
+    b10000: parseFloat(document.getElementById('bill10000').value) || 0,
+    b5000: parseFloat(document.getElementById('bill5000').value) || 0,
+    b2000: parseFloat(document.getElementById('bill2000').value) || 0,
+    b1000: parseFloat(document.getElementById('bill1000').value) || 0,
+    b500: parseFloat(document.getElementById('bill500').value) || 0
+  };
+
+  const totalCompté = (billetage.b10000 * 10000) + (billetage.b5000 * 5000) + (billetage.b2000 * 2000) + (billetage.b1000 * 1000) + (billetage.b500 * 500);
+
+  showTransactionConfirmModal({
+    title: "Confirmation de Clôture Définitive de Caisse",
+    opBadge: "Arrêté Journalier de Caisse",
+    amount: totalCompté,
+    details: [
+      { label: "Espèces physiques comptées", value: `<strong>${totalCompté.toLocaleString()} FCFA</strong>` },
+      { label: "Caissière / Vendeuse", value: currentUser ? currentUser.name : "Employée" },
+      { label: "Avertissement", value: "La session sera verrouillée et archivée pour la supervision direction.", highlight: 'red', fullWidth: true }
+    ],
+    onConfirm: async () => {
+      const res = await api('/api/cash/close', 'POST', { billetage });
+      if (res.success) {
+        closeCloseCashModal();
+        await loadDailyCash();
+        showAppToast("Caisse Clôturée", "La caisse du jour a été clôturée avec succès.", "success", 4000);
+      } else {
+        showAppToast("Erreur", res.message || "Erreur lors de la clôture de caisse.", "error");
+      }
+    }
+  });
+}
+
+// ====================================================================
+// 6. ÉCRAN 5 : TABLEAU DE BORD ASSOCIÉS & FINANCES (POUR L'ÉTRANGER)
+// ====================================================================
+async function loadDashboard() {
+  const res = await api('/api/dashboard/kpis');
+  if (!res.success) return;
+
+  const k = res.kpis;
+  document.getElementById('kpiCaJour').innerText = Number(k.ca_jour_fcfa).toLocaleString() + " FCFA";
+  document.getElementById('kpiCaJourEur').innerText = Number(k.ca_jour_eur).toLocaleString() + " €";
+  document.getElementById('kpiCaMois').innerText = Number(k.ca_mois_fcfa).toLocaleString() + " FCFA";
+  document.getElementById('kpiCaMoisEur').innerText = Number(k.ca_mois_eur).toLocaleString() + " €";
+
+  document.getElementById('kpiAcomptesEnCours').innerText = Number(k.total_acomptes_en_cours || 0).toLocaleString() + " FCFA";
+  document.getElementById('kpiValeurStock').innerText = Number(k.valeur_stock_achat_fcfa).toLocaleString() + " FCFA";
+  document.getElementById('kpiValeurStockEur').innerText = Number(k.valeur_stock_achat_eur).toLocaleString() + " €";
+
+  const tbody = document.getElementById('tbodyDashboardPayments');
+  tbody.innerHTML = '';
+  const modes = [
+    { key: 'especes', label: 'Espèces (Caisse boutique)' },
+    { key: 'momo', label: 'MTN Mobile Money' },
+    { key: 'orange_money', label: 'Orange Money' },
+    { key: 'virement', label: 'Virement Bancaire (Afriland/UBA)' }
+  ];
+
+  const totalAll = Object.values(k.encaissements_par_mode || {}).reduce((a, b) => a + b, 0) || 1;
+  modes.forEach(m => {
+    const val = (k.encaissements_par_mode && k.encaissements_par_mode[m.key]) || 0;
+    const part = Math.round((val / totalAll) * 100);
+    const valEur = Math.round((val / (k.eur_rate || 655.957)) * 100) / 100;
+
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td><strong>${m.label}</strong></td>
+      <td><strong>${val.toLocaleString()} FCFA</strong></td>
+      <td>${part}%</td>
+      <td style="color:#64748b;">${valEur.toLocaleString()} €</td>
+    `;
+    tbody.appendChild(tr);
+  });
+}
+
+// ====================================================================
+// 7. MODULE DEVIS & FACTURES PROFORMAS (ACCESSIBLE À TOUS LES EMPLOYÉS)
+// ====================================================================
+let modalQuoteItems = [];
+
+async function loadQuotes() {
+  const res = await api('/api/quotes');
+  if (res.success && res.quotes) {
+    quotesList = res.quotes;
+    quotesTableCtrl.setData(quotesList);
+  }
+}
+
+function openNewQuoteModal() {
+  modalQuoteItems = [];
+
+  // Populate Clients
+  const selClient = document.getElementById('quoteClientSelect');
+  selClient.innerHTML = '<option value="">-- Sélectionner un client ou Nouveau client ci-dessous --</option>';
+  clientsList.forEach(c => {
+    const opt = document.createElement('option');
+    opt.value = c.id;
+    opt.innerText = `${c.name} (${c.phone || c.city || 'Comptoir'})`;
+    selClient.appendChild(opt);
+  });
+
+  document.getElementById('quoteClientName').value = '';
+  document.getElementById('quoteClientPhone').value = '';
+  document.getElementById('quoteClientCity').value = 'Douala';
+  document.getElementById('quoteValiditySelect').value = '15';
+  document.getElementById('quoteDiscountInput').value = '0';
+  document.getElementById('quoteDiscountMotif').value = '';
+  document.getElementById('quoteNotesInput').value = 'Validité des prix 15 jours. Livraison sur chantier possible en sus.';
+
+  // Populate Products
+  const selProd = document.getElementById('quoteProductSelect');
+  selProd.innerHTML = '<option value="">-- Choisir un produit (Carreaux, Tôles, Accessoires) --</option>';
+  productsList.forEach(p => {
+    const opt = document.createElement('option');
+    opt.value = p.id;
+    const catLabel = p.category_id === 'carreaux' ? 'Carreau' : (p.category_id === 'toles' ? 'Tôle' : 'Matériel');
+    opt.innerText = `[${catLabel}] ${p.name} (${p.format || p.epaisseur || ''}) — ${Number(p.prix_vente_ht).toLocaleString()} F HT`;
+    selProd.appendChild(opt);
+  });
+
+  // Add Service items as options
+  const optTr = document.createElement('option');
+  optTr.value = 'SRV-TRANSPORT';
+  optTr.innerText = `[Service] Transport & Livraison par Camion/Tricycle sur chantier — 15 000 F HT`;
+  selProd.appendChild(optTr);
+
+  const optDec = document.createElement('option');
+  optDec.value = 'SRV-DECOUPE';
+  optDec.innerText = `[Service] Découpe et Façonnage spécial de tôles ou carreaux — 5 000 F HT`;
+  selProd.appendChild(optDec);
+
+  document.getElementById('quoteProductQty').value = '1';
+  document.getElementById('quoteProductPrice').value = '';
+
+  renderQuoteItemsTable();
+  recalcQuoteTotals();
+
+  document.getElementById('modalNewQuote').style.display = 'flex';
+}
+
+function closeNewQuoteModal() {
+  document.getElementById('modalNewQuote').style.display = 'none';
+}
+
+function onQuoteClientChange() {
+  const selId = document.getElementById('quoteClientSelect').value;
+  if (!selId) return;
+  const c = clientsList.find(cl => cl.id === selId);
+  if (c) {
+    document.getElementById('quoteClientName').value = c.name;
+    document.getElementById('quoteClientPhone').value = c.phone || '';
+    document.getElementById('quoteClientCity').value = c.city || 'Douala';
+  }
+}
+
+function onQuoteProductSelectChange() {
+  const pId = document.getElementById('quoteProductSelect').value;
+  if (!pId) return;
+
+  if (pId === 'SRV-TRANSPORT') {
+    document.getElementById('quoteProductPrice').value = 15000;
+    return;
+  }
+  if (pId === 'SRV-DECOUPE') {
+    document.getElementById('quoteProductPrice').value = 5000;
+    return;
+  }
+
+  const p = productsList.find(pr => pr.id === pId);
+  if (p) {
+    document.getElementById('quoteProductPrice').value = p.prix_vente_ht || Math.round(p.prix_vente_ttc / 1.1925);
+  }
+}
+
+function addQuoteItemLine() {
+  const pId = document.getElementById('quoteProductSelect').value;
+  const qty = Number(document.getElementById('quoteProductQty').value) || 0;
+  const puHt = Number(document.getElementById('quoteProductPrice').value) || 0;
+
+  if (!pId) {
+    alert("Veuillez sélectionner un article ou une prestation.");
+    return;
+  }
+  if (qty <= 0) {
+    alert("Veuillez indiquer une quantité valide supérieure à 0.");
+    return;
+  }
+  if (puHt < 0) {
+    alert("Le prix unitaire ne peut pas être négatif.");
+    return;
+  }
+
+  let item = null;
+  if (pId === 'SRV-TRANSPORT') {
+    item = {
+      product_id: 'SRV-TRANSPORT',
+      name: 'Transport & Livraison Chantier (Camion/Tricycle)',
+      format: 'Prestation',
+      code: 'SRV-TR',
+      quantite: qty,
+      prix_unitaire_ht: puHt,
+      unite_vente: 'course'
+    };
+  } else if (pId === 'SRV-DECOUPE') {
+    item = {
+      product_id: 'SRV-DECOUPE',
+      name: 'Découpe et Façonnage Tôles / Carreaux',
+      format: 'Prestation',
+      code: 'SRV-DEC',
+      quantite: qty,
+      prix_unitaire_ht: puHt,
+      unite_vente: 'forfait'
+    };
+  } else {
+    const p = productsList.find(pr => pr.id === pId);
+    if (!p) return;
+    item = {
+      product_id: p.id,
+      name: p.name,
+      format: p.format || p.epaisseur || p.code,
+      code: p.code,
+      quantite: qty,
+      prix_unitaire_ht: puHt,
+      unite_vente: p.unite_vente || 'unité'
+    };
+  }
+
+  modalQuoteItems.push(item);
+
+  // Reset fields for next item
+  document.getElementById('quoteProductSelect').value = '';
+  document.getElementById('quoteProductQty').value = '1';
+  document.getElementById('quoteProductPrice').value = '';
+
+  renderQuoteItemsTable();
+  recalcQuoteTotals();
+}
+
+function removeQuoteItemLine(idx) {
+  modalQuoteItems.splice(idx, 1);
+  renderQuoteItemsTable();
+  recalcQuoteTotals();
+}
+
+function renderQuoteItemsTable() {
+  const tbody = document.getElementById('tbodyQuoteItems');
+  tbody.innerHTML = '';
+
+  if (modalQuoteItems.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:#94a3b8; padding:16px;">Aucun article ajouté au devis. Utilisez la barre verte ci-dessus pour ajouter des matériaux.</td></tr>`;
+    return;
+  }
+
+  modalQuoteItems.forEach((it, idx) => {
+    const tr = document.createElement('tr');
+    const lineTotal = Number(it.prix_unitaire_ht) * Number(it.quantite);
+    tr.innerHTML = `
+      <td><strong>${it.name}</strong></td>
+      <td>${it.format || '-'}</td>
+      <td>${it.quantite} ${it.unite_vente || ''}</td>
+      <td style="text-align:right;">${Number(it.prix_unitaire_ht).toLocaleString()} F</td>
+      <td style="text-align:right;"><strong>${lineTotal.toLocaleString()} F</strong></td>
+      <td>
+        <button class="btn btn-sm btn-danger" onclick="removeQuoteItemLine(${idx})">
+          <i class="fa-solid fa-trash"></i>
+        </button>
+      </td>
+    `;
+    tbody.appendChild(tr);
+  });
+}
+
+function recalcQuoteTotals() {
+  let totalHt = 0;
+  modalQuoteItems.forEach(it => {
+    totalHt += (Number(it.prix_unitaire_ht) * Number(it.quantite));
+  });
+
+  const remise = Number(document.getElementById('quoteDiscountInput').value) || 0;
+  const netHt = Math.max(0, totalHt - remise);
+  const tvaRate = companySettings && companySettings.tva_active ? (companySettings.tva_rate || 19.25) : 0;
+  const tvaMontant = Math.round(netHt * (tvaRate / 100));
+  const totalTtc = netHt + tvaMontant;
+  const eurRate = companySettings ? (companySettings.eur_rate || 655.957) : 655.957;
+  const totalEur = Math.round((totalTtc / eurRate) * 100) / 100;
+
+  document.getElementById('quoteTotalHt').innerText = totalHt.toLocaleString() + ' FCFA';
+  document.getElementById('quoteDiscountDisplay').innerText = '- ' + remise.toLocaleString() + ' FCFA';
+  document.getElementById('quoteTvaDisplay').innerText = tvaMontant.toLocaleString() + ' FCFA';
+  document.getElementById('quoteTotalTtc').innerText = totalTtc.toLocaleString() + ' FCFA';
+  document.getElementById('quoteTotalEur').innerText = totalEur.toLocaleString() + ' €';
+}
+
+async function submitNewQuote() {
+  if (modalQuoteItems.length === 0) {
+    alert("Veuillez ajouter au moins un article ou une prestation au devis.");
+    return;
+  }
+
+  let clientName = document.getElementById('quoteClientName').value.trim();
+  if (!clientName) {
+    clientName = "Client Comptoir Particulier";
+  }
+  const clientPhone = document.getElementById('quoteClientPhone').value.trim();
+  const clientCity = document.getElementById('quoteClientCity').value.trim();
+  const validityDays = Number(document.getElementById('quoteValiditySelect').value) || 15;
+  const remise = Number(document.getElementById('quoteDiscountInput').value) || 0;
+  const motifRemise = document.getElementById('quoteDiscountMotif').value.trim();
+  const notes = document.getElementById('quoteNotesInput').value.trim();
+
+  if (remise > 0 && !motifRemise) {
+    alert("Veuillez indiquer le motif de la réduction accordée sur ce devis.");
+    return;
+  }
+
+  const payload = {
+    client: {
+      name: clientName,
+      phone: clientPhone,
+      city: clientCity
+    },
+    items: modalQuoteItems,
+    remise_globale_fcfa: remise,
+    motif_remise: motifRemise,
+    observations: notes,
+    validite_jours: validityDays
+  };
+
+  const res = await api('/api/quotes', 'POST', payload);
+  if (res.success && res.quote) {
+    closeNewQuoteModal();
+    await loadQuotes();
+    viewPrintReceipt('quote', res.quote);
+  } else {
+    alert(res.message || "Erreur lors de la création du devis");
+  }
+}
+
+async function convertQuoteToSale(quoteId) {
+  const quote = quotesList.find(q => q.id === quoteId || q.quote_number === quoteId);
+  if (!quote) return;
+
+  if (!confirm(`Voulez-vous charger les articles du devis ${quote.quote_number} dans la Vente Directe au comptoir ?`)) return;
+
+  // Clear current POS cart and load quote items
+  currentPosCart = [];
+  quote.items.forEach(it => {
+    currentPosCart.push({
+      product_id: it.product_id,
+      name: it.name || it.designation,
+      format: it.format || it.code || '',
+      prix_unitaire_ht: it.prix_unitaire_ht,
+      prix_unitaire_ttc: Math.round(it.prix_unitaire_ht * 1.1925),
+      quantite: it.quantite,
+      unite_vente: it.unite_vente || 'unité'
+    });
+  });
+
+  // Switch to POS screen
+  switchTab('tab-pos');
+  renderCart();
+  if (quote.remise_fcfa > 0) {
+    document.getElementById('posDiscountInput').value = quote.remise_fcfa;
+    document.getElementById('posDiscountMotif').value = quote.motif_remise || 'Remise transférée du devis ' + quote.quote_number;
+    updateCartTotals();
+  }
+  alert(`Articles du devis ${quote.quote_number} chargés avec succès dans la Vente Directe !`);
+}
+
+async function convertQuoteToOrder(quoteId) {
+  const quote = quotesList.find(q => q.id === quoteId || q.quote_number === quoteId);
+  if (!quote) return;
+
+  // Switch to orders tab and open order modal with prefilled data
+  switchTab('tab-orders');
+  openNewOrderModal();
+
+  // Prefill order items from quote
+  modalOrderItems = quote.items.map(it => ({
+    product_id: it.product_id,
+    designation: it.name || it.designation,
+    format: it.format || '',
+    quantite: it.quantite,
+    prix_unitaire_ht: it.prix_unitaire_ht,
+    prix_unitaire_ttc: Math.round(it.prix_unitaire_ht * 1.1925)
+  }));
+  renderModalOrderItems();
+  recalcOrderTotals();
+
+  if (quote.remise_fcfa > 0) {
+    document.getElementById('orderDiscountInput').value = quote.remise_fcfa;
+    document.getElementById('orderDiscountMotif').value = quote.motif_remise || 'Remise issue du devis ' + quote.quote_number;
+    recalcOrderTotals();
+  }
+  document.getElementById('orderNotes').value = `Converti depuis le devis ${quote.quote_number}. ${quote.observations || ''}`;
+}
+
+// ====================================================================
+// 8. MODULE COMPTABILITÉ & GRAND LIVRE DE TRÉSORERIE (ENTRÉES & SORTIES)
+// ====================================================================
+let accountingEntriesList = [];
+
+async function refreshFinanceViews() {
+  if (!isPartnerOrHigherUser()) return;
+  await Promise.all([
+    loadActionnariatTab(),
+    loadExpensesTab(),
+    loadAccounting()
+  ]);
+}
+
+async function loadAccounting() {
+  const scopeFilter = document.getElementById('filterAccScope')?.value || 'general';
+  const typeFilter = document.getElementById('filterAccType')?.value || '';
+  const compteFilter = document.getElementById('filterAccCompte')?.value || '';
+  const searchFilter = document.getElementById('searchAccountingInput')?.value || '';
+
+  let query = [`scope=${encodeURIComponent(scopeFilter)}`];
+  if (typeFilter) query.push(`type=${encodeURIComponent(typeFilter)}`);
+  if (compteFilter) query.push(`compte=${encodeURIComponent(compteFilter)}`);
+  if (searchFilter) query.push(`search=${encodeURIComponent(searchFilter)}`);
+  const qs = query.length ? '?' + query.join('&') : '';
+
+  const [resEntries, resSummary] = await Promise.all([
+    api(`/api/accounting/entries${qs}`),
+    api('/api/accounting/summary')
+  ]);
+
+  if (resSummary.success) {
+    const isConsolidated = scopeFilter === 'all';
+    const entreesFcfa = isConsolidated ? resSummary.total_entrees_fcfa : resSummary.general_entrees_fcfa;
+    const entreesEur = isConsolidated ? resSummary.total_entrees_eur : resSummary.general_entrees_eur;
+    const sortiesFcfa = isConsolidated ? resSummary.total_sorties_fcfa : resSummary.general_sorties_fcfa;
+    const sortiesEur = isConsolidated ? resSummary.total_sorties_eur : resSummary.general_sorties_eur;
+
+    const elEnt = document.getElementById('kpiAccTotalEntrees');
+    const elEntEur = document.getElementById('kpiAccTotalEntreesEur');
+    const elSor = document.getElementById('kpiAccTotalSorties');
+    const elSorEur = document.getElementById('kpiAccTotalSortiesEur');
+    if (elEnt) elEnt.innerText = Number(entreesFcfa || 0).toLocaleString() + ' FCFA';
+    if (elEntEur) elEntEur.innerText = Number(entreesEur || 0).toLocaleString() + ' €';
+    if (elSor) elSor.innerText = Number(sortiesFcfa || 0).toLocaleString() + ' FCFA';
+    if (elSorEur) elSorEur.innerText = Number(sortiesEur || 0).toLocaleString() + ' €';
+
+    const tresoLiquide = Number(resSummary.tresorerie_liquide_fcfa || 0);
+    const elSolde = document.getElementById('kpiAccSoldeNet');
+    if (elSolde) {
+      elSolde.innerText = tresoLiquide.toLocaleString() + ' FCFA';
+      elSolde.style.color = tresoLiquide >= 0 ? '#059669' : '#dc2626';
+    }
+    const elSoldeEur = document.getElementById('kpiAccSoldeNetEur');
+    if (elSoldeEur) elSoldeEur.innerText = Number(resSummary.tresorerie_liquide_eur || 0).toLocaleString() + ' €';
+
+    // Soldes par compte de trésorerie (Comptabilité Générale)
+    const cp = resSummary.soldes_par_compte || {};
+    const compBox = document.getElementById('kpiAccComptesDetails');
+    if (compBox) {
+      compBox.innerHTML = `
+        <div>💵 Caisse Espèces : <strong>${(cp.caisse_especes || 0).toLocaleString()} F</strong></div>
+        <div>📱 MTN MoMo : <strong>${(cp.momo || 0).toLocaleString()} F</strong></div>
+        <div>🟠 Orange Money : <strong>${(cp.orange_money || 0).toLocaleString()} F</strong></div>
+        <div>🏦 Afriland First Bank : <strong>${(cp.banque_afriland || 0).toLocaleString()} F</strong></div>
+        <div>🏦 Banque BICEC : <strong>${(cp.banque_bicec || 0).toLocaleString()} F</strong></div>
+      `;
+    }
+  }
+
+  if (resEntries.success && resEntries.entries) {
+    accountingEntriesList = resEntries.entries;
+    accountingTableCtrl.setData(accountingEntriesList);
+  }
+
+  // S'assurer que les partenaires sont chargés pour les sélecteurs modaux
+  if (!partnersAccountingData) {
+    await loadPartnersAccounting();
+  }
+}
+
+async function loadActionnariatTab() {
+  await loadPartnersAccounting();
+  await loadShareholdersLedger();
+}
+
+async function loadShareholdersLedger() {
+  const partnerId = document.getElementById('filterShPartner')?.value || '';
+  const typeFilter = document.getElementById('filterShType')?.value || '';
+
+  const query = ['scope=shareholders'];
+  if (partnerId) query.push(`partner_id=${encodeURIComponent(partnerId)}`);
+  if (typeFilter) query.push(`type=${encodeURIComponent(typeFilter)}`);
+
+  const res = await api(`/api/accounting/entries?${query.join('&')}`);
+  if (!res.success) return;
+
+  const entries = res.entries || [];
+  const badge = document.getElementById('shareholderLedgerCountBadge');
+  if (badge) badge.innerText = `${entries.length} mouvement(s)`;
+
+  const tbody = document.getElementById('tbodyShareholderMovements');
+  if (!tbody) return;
+
+  const partners = (partnersAccountingData && partnersAccountingData.partners) ? partnersAccountingData.partners : [];
+  const eurRate = companySettings ? (Number(companySettings.eur_rate) || 655.957) : 655.957;
+  const isSuperAdmin = isPlatformAdminUser();
+
+  if (entries.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding:18px; color:#64748b;">Aucun mouvement actionnaire enregistré pour ce filtre.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = entries.map(e => {
+    const isAnnule = e.statut === 'ANNULE';
+    const isRemb = e.categorie === 'REMBOURSEMENT_ASSOCIE';
+    const isDirect = e.type === 'SORTIE' && !isRemb;
+    const matchedPartner = partners.find(p => p.id === e.partner_id || (p.cca_account && p.cca_account === e.compte));
+    const partnerLabel = matchedPartner ? matchedPartner.name : (e.tiers || 'Actionnaire');
+
+    const natureBadge = isAnnule
+      ? '<span class="status-pill red">Annulé</span>'
+      : (isRemb
+        ? '<span class="status-pill amber">↩️ Remboursement CCA</span>'
+        : (isDirect
+          ? '<span class="status-pill purple">🧾 Dépense Directe CCA</span>'
+          : '<span class="status-pill green">💰 Apport Trésorerie (+)</span>'));
+
+    const montant = Number(e.montant || 0);
+    const montantEur = e.montant_eur !== undefined ? Number(e.montant_eur) : Math.round((montant / eurRate) * 100) / 100;
+    const safeLib = String(e.libelle || '').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+
+    return `
+      <tr>
+        <td><small>${e.date ? new Date(e.date).toLocaleDateString('fr-FR') : '-'}</small></td>
+        <td><strong style="color:#0b2545;">${e.numero_ecriture || '-'}</strong></td>
+        <td><strong>${partnerLabel}</strong></td>
+        <td>${natureBadge}</td>
+        <td>
+          <strong style="${isAnnule ? 'text-decoration:line-through; color:#94a3b8;' : ''}">${e.libelle || '-'}</strong>
+          ${e.reference_piece ? `<br><small style="color:#64748b;">Réf: ${e.reference_piece}</small>` : ''}
+        </td>
+        <td><small>${e.compte_label || e.compte || '-'}</small></td>
+        <td style="text-align:right; font-weight:800; color:${isAnnule ? '#94a3b8' : (isRemb ? '#dc2626' : '#059669')};">
+          ${isRemb ? '-' : '+'}${montant.toLocaleString()} F
+        </td>
+        <td style="text-align:right; color:#64748b;"><small>${montantEur.toLocaleString()} €</small></td>
+        <td style="text-align:center;">
+          ${!isAnnule && isSuperAdmin ? `
+            <div style="display:flex; gap:4px; justify-content:center;">
+              <button type="button" class="btn btn-sm btn-primary" style="padding:2px 7px; font-size:10.5px;" onclick="editPartnerContributionAmount('${e.id}', ${montant}, '${safeLib}')" title="Modifier le montant (Super Admin)">
+                <i class="fa-solid fa-pen"></i>
+              </button>
+              <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 7px; font-size:10.5px;" onclick="deleteAccountingEntry('${e.id}')" title="Annuler cette écriture">
+                <i class="fa-solid fa-ban text-danger"></i>
+              </button>
+            </div>
+          ` : (isAnnule ? '<span class="status-pill red">Annulé</span>' : '<span style="font-size:11px; color:#94a3b8;" title="Lecture seule"><i class="fa-solid fa-lock"></i></span>')}
+        </td>
+      </tr>
+    `;
+  }).join('');
+}
+
+async function loadExpensesTab() {
+  const search = document.getElementById('searchExpensesInput')?.value || '';
+  const categorie = document.getElementById('filterExpCategory')?.value || '';
+  const compte = document.getElementById('filterExpCompte')?.value || '';
+
+  const query = ['scope=expenses'];
+  if (search) query.push(`search=${encodeURIComponent(search)}`);
+  if (categorie) query.push(`categorie=${encodeURIComponent(categorie)}`);
+  if (compte) query.push(`compte=${encodeURIComponent(compte)}`);
+
+  const [resEntries, resSummary] = await Promise.all([
+    api(`/api/accounting/entries?${query.join('&')}`),
+    api('/api/accounting/summary')
+  ]);
+
+  if (resSummary.success) {
+    const elTot = document.getElementById('kpiExpTotal');
+    const elTotEur = document.getElementById('kpiExpTotalEur');
+    const elMon = document.getElementById('kpiExpMonth');
+    const elMonEur = document.getElementById('kpiExpMonthEur');
+    const elCnt = document.getElementById('kpiExpCount');
+    const elBreak = document.getElementById('kpiExpCategoriesBreakdown');
+
+    if (elTot) elTot.innerText = Number(resSummary.expenses_total_fcfa || 0).toLocaleString() + ' FCFA';
+    if (elTotEur) elTotEur.innerText = Number(resSummary.expenses_total_eur || 0).toLocaleString() + ' €';
+    if (elMon) elMon.innerText = Number(resSummary.expenses_month_fcfa || 0).toLocaleString() + ' FCFA';
+    if (elMonEur) elMonEur.innerText = Number(resSummary.expenses_month_eur || 0).toLocaleString() + ' €';
+    if (elCnt) elCnt.innerText = Number(resSummary.expenses_count || 0).toLocaleString();
+
+    if (elBreak) {
+      const catMap = resSummary.expenses_by_category || {};
+      const sorted = Object.entries(catMap).sort((a, b) => b[1] - a[1]).slice(0, 4);
+      if (sorted.length === 0) {
+        elBreak.innerHTML = '<div style="color:#64748b;">Aucune dépense d\'exploitation enregistrée.</div>';
+      } else {
+        const catLabels = {
+          ACHAT_STOCK: '📦 Achat Stock',
+          LOYER_BOUTIQUE: '🏢 Loyer Boutique',
+          ENERGIE_EAU: '⚡ Énergie / Eau',
+          TRANSPORT_LOGISTIQUE: '🚚 Transport & Dockers',
+          SALAIRES_AVANCES: '👥 Salaires & Avances',
+          COMMISSIONS_APPORTEURS: '🤝 Commissions',
+          IMPOTS_TAXES: '🏛️ Impôts & Taxes',
+          COMMUNICATION_INTERNET: '📶 Télécom & Internet',
+          FRAIS_DIVERS: '📌 Frais Divers'
+        };
+        elBreak.innerHTML = sorted.map(([k, v]) => `
+          <div style="display:flex; justify-content:space-between; gap:8px;">
+            <span>${catLabels[k] || k}</span>
+            <strong>${Number(v || 0).toLocaleString()} F</strong>
+          </div>
+        `).join('');
+      }
+    }
+  }
+
+  if (resEntries.success) {
+    const entries = resEntries.entries || [];
+    const badge = document.getElementById('expensesCountBadge');
+    if (badge) badge.innerText = `${entries.length} dépense(s)`;
+
+    const tbody = document.getElementById('tbodyExpensesList');
+    if (!tbody) return;
+
+    const eurRate = companySettings ? (Number(companySettings.eur_rate) || 655.957) : 655.957;
+
+    if (entries.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="10" style="text-align:center; padding:20px; color:#64748b;">Aucune dépense d\'exploitation trouvée pour ce filtre.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = entries.map(e => {
+      const isAnnule = e.statut === 'ANNULE';
+      const montant = Number(e.montant || 0);
+      const montantEur = e.montant_eur !== undefined ? Number(e.montant_eur) : Math.round((montant / eurRate) * 100) / 100;
+      return `
+        <tr>
+          <td><small>${e.date ? new Date(e.date).toLocaleDateString('fr-FR') : '-'}</small></td>
+          <td><strong style="color:#0b2545;">${e.numero_ecriture || '-'}</strong></td>
+          <td><span class="status-pill amber">${e.categorie_label || e.categorie || 'Dépense'}</span></td>
+          <td>
+            <strong style="${isAnnule ? 'text-decoration:line-through; color:#94a3b8;' : ''}">${e.libelle || '-'}</strong>
+            ${e.notes ? `<br><small style="color:#64748b;">${e.notes}</small>` : ''}
+          </td>
+          <td>${e.tiers || '-'}</td>
+          <td><small><strong>${e.compte_label || e.compte || '-'}</strong></small></td>
+          <td style="text-align:right; font-weight:800; color:${isAnnule ? '#94a3b8' : '#dc2626'};">
+            - ${montant.toLocaleString()} F
+          </td>
+          <td style="text-align:right; color:#64748b;"><small>${montantEur.toLocaleString()} €</small></td>
+          <td><small>${e.reference_piece || '-'}</small></td>
+          <td style="text-align:center;">
+            ${!isAnnule ? `
+              <button class="btn btn-sm btn-secondary" onclick="deleteAccountingEntry('${e.id}')" title="Annuler cette dépense">
+                <i class="fa-solid fa-ban text-danger"></i>
+              </button>
+            ` : '<span class="status-pill red">Annulé</span>'}
+          </td>
+        </tr>
+      `;
+    }).join('');
+  }
+}
+
+let partnersAccountingData = null;
+let activeHistoryPartnerId = null;
+let dynamicSharesDraft = [];
+
+function populateDynamicPartnerSelects(partners) {
+  const list = partners || [];
+
+  // 1. Sélecteur dans le modal Contribution / Dépense Partenaire
+  const peSel = document.getElementById('pePartnerSelect');
+  if (peSel) {
+    const prev = peSel.value;
+    peSel.innerHTML = list.map(p => `<option value="${p.id}">🤝 ${p.name} (${p.share_percent}%)</option>`).join('');
+    if (prev && list.some(p => p.id === prev)) peSel.value = prev;
+  }
+
+  // 2. Sélecteur Partenaire optionnel dans le modal Écriture Comptable
+  const accPartnerSel = document.getElementById('accPartnerSelect');
+  if (accPartnerSel) {
+    const prev = accPartnerSel.value;
+    accPartnerSel.innerHTML = '<option value="">-- Aucun partenaire spécifique (opération courante) --</option>' +
+      list.map(p => `<option value="${p.id}">🤝 ${p.name} (${p.share_percent}%)</option>`).join('');
+    if (prev && list.some(p => p.id === prev)) accPartnerSel.value = prev;
+  }
+
+  // 3. Filtre par actionnaire dans l'onglet Actionnariat (#filterShPartner) et rétro-compat #filterAccPartner
+  ['filterShPartner', 'filterAccPartner'].forEach(selId => {
+    const filterPartnerSel = document.getElementById(selId);
+    if (filterPartnerSel) {
+      const prev = filterPartnerSel.value;
+      filterPartnerSel.innerHTML = '<option value="">Tous les actionnaires</option>' +
+        list.map(p => `<option value="${p.id}">🤝 ${p.name}</option>`).join('');
+      if (prev && list.some(p => p.id === prev)) filterPartnerSel.value = prev;
+    }
+  });
+
+  // 4. Comptes dans #filterAccCompte et #accCompteSelect
+  const baseComptesFilter = `
+    <option value="">Tous les comptes</option>
+    <option value="caisse_especes">💵 Caisse Espèces Boutique</option>
+    <option value="momo">📱 MTN MoMo</option>
+    <option value="orange_money">🟠 Orange Money</option>
+    <option value="banque_afriland">🏦 Afriland First Bank</option>
+    <option value="banque_bicec">🏦 Banque BICEC</option>
+  `;
+  const ccaOptions = list.map(p => `<option value="${p.cca_account}">🤝 CCA — ${p.name}</option>`).join('');
+
+  const filterCompteSel = document.getElementById('filterAccCompte');
+  if (filterCompteSel) {
+    const prev = filterCompteSel.value;
+    filterCompteSel.innerHTML = baseComptesFilter + ccaOptions;
+    if (prev) filterCompteSel.value = prev;
+  }
+
+  const accCompteSel = document.getElementById('accCompteSelect');
+  if (accCompteSel) {
+    const prev = accCompteSel.value;
+    accCompteSel.innerHTML = `
+      <option value="caisse_especes">💵 Caisse Espèces Boutique</option>
+      <option value="momo">📱 MTN Mobile Money (Marchand)</option>
+      <option value="orange_money">🟠 Orange Money (Marchand)</option>
+      <option value="banque_afriland">🏦 Compte Afriland First Bank</option>
+      <option value="banque_bicec">🏦 Compte Banque BICEC</option>
+    `;
+    if (prev) accCompteSel.value = prev;
+  }
+}
+
+async function loadPartnersAccounting() {
+  const res = await api('/api/accounting/partners');
+  if (!res.success) return;
+  partnersAccountingData = res;
+  const partners = res.partners || [];
+
+  const elCountBadge = document.getElementById('partnerCountBadge');
+  const elCapDisplay = document.getElementById('partnerTotalCapitalDisplay');
+  const elCapEurDisplay = document.getElementById('partnerTotalCapitalEurDisplay');
+  const elContribDisplay = document.getElementById('partnerTotalContribDisplay');
+  const elContribEurDisplay = document.getElementById('partnerTotalContribEurDisplay');
+  const elCcaDisplay = document.getElementById('partnerTotalCcaDisplay');
+  const elCcaEurDisplay = document.getElementById('partnerTotalCcaEurDisplay');
+  const elRembDisplay = document.getElementById('partnerTotalRembDisplay');
+
+  const totalCcaFcfa = partners.reduce((s, p) => s + (Number(p.solde_cca_fcfa) || 0), 0);
+  const eurRate = companySettings ? (Number(companySettings.eur_rate) || 655.957) : 655.957;
+  const totalCcaEur = Math.round((totalCcaFcfa / eurRate) * 100) / 100;
+  const totalRembFcfa = partners.reduce((s, p) => s + (Number(p.total_remboursements_fcfa) || 0), 0);
+
+  if (elCountBadge) elCountBadge.innerText = `${partners.length} partenaire(s)`;
+  if (elCapDisplay) elCapDisplay.innerText = Number(res.capital_social_fcfa || 0).toLocaleString() + ' FCFA';
+  if (elCapEurDisplay) elCapEurDisplay.innerText = Number(res.capital_social_eur || 0).toLocaleString() + ' €';
+  if (elContribDisplay) elContribDisplay.innerText = Number(res.total_contribue_all_fcfa || 0).toLocaleString() + ' FCFA';
+  if (elContribEurDisplay) elContribEurDisplay.innerText = Number(res.total_contribue_all_eur || 0).toLocaleString() + ' €';
+  if (elCcaDisplay) elCcaDisplay.innerText = totalCcaFcfa.toLocaleString() + ' FCFA';
+  if (elCcaEurDisplay) elCcaEurDisplay.innerText = totalCcaEur.toLocaleString() + ' €';
+  if (elRembDisplay) elRembDisplay.innerText = totalRembFcfa.toLocaleString() + ' FCFA';
+
+  populateDynamicPartnerSelects(partners);
+  updatePartnerGovernanceButtons();
+
+  const container = document.getElementById('partnersCardsContainer');
+  if (!container) return;
+
+  const isSuperAdmin = isPlatformAdminUser();
+  const palette = ['#2563eb', '#4f46e5', '#059669', '#9333ea', '#0891b2', '#d97706'];
+
+  container.innerHTML = partners.map((p, idx) => {
+    const cardBorder = palette[idx % palette.length];
+    const contribPct = Number(p.contribution_percent || 0);
+    const finalPct = Number(p.share_percent || 0);
+    const diffPct = Math.round((finalPct - contribPct) * 10) / 10;
+    const diffSign = diffPct > 0 ? `+${diffPct}%` : (diffPct < 0 ? `${diffPct}%` : 'Aligné (0%)');
+    const diffBg = diffPct > 0 ? '#dcfce7' : (diffPct < 0 ? '#fef3c7' : '#f3f4f6');
+    const diffColor = diffPct > 0 ? '#166534' : (diffPct < 0 ? '#92400e' : '#374151');
+
+    return `
+      <div class="card" style="padding:18px; border-radius:16px; border:1px solid #f3f4f6; border-top:4px solid ${cardBorder}; background:#ffffff; box-shadow:0 10px 15px -3px rgba(0,0,0,0.08), 0 4px 6px -4px rgba(0,0,0,0.05);">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom:12px;">
+          <div style="min-width:0;">
+            <div style="font-weight:800; font-size:15px; color:#1f2937; display:flex; align-items:center; gap:7px; flex-wrap:wrap;">
+              <i class="fa-solid fa-handshake" style="color:${cardBorder};"></i>
+              <span>${p.name}</span>
+            </div>
+            <div style="font-size:11.5px; color:#6b7280; margin-top:2px;">
+              ${p.role || 'Partenaire / Actionnaire'}${p.phone ? ' • ' + p.phone : ''}
+            </div>
+          </div>
+          <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
+            ${isSuperAdmin ? `
+              <button type="button" class="btn btn-sm btn-outline-primary" style="padding:4px 9px; font-size:11px; border-radius:8px;" onclick="openAddPartnerModal('${p.id}')" title="Modifier le partenaire, son % final ou ses droits (Super Admin)">
+                <i class="fa-solid fa-pen"></i>
+              </button>
+            ` : ''}
+          </div>
+        </div>
+
+        <!-- DISTINCTION VISUELLE DES 2 POURCENTAGES (Pastel LanguageFlow) -->
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:10px;">
+          <div style="background:#dbeafe; padding:10px 12px; border-radius:12px;">
+            <div style="font-size:10.5px; font-weight:700; color:#2563eb;">
+              <i class="fa-solid fa-coins"></i> % Argent Donné
+            </div>
+            <div style="font-size:20px; font-weight:800; color:#1e40af; margin-top:2px;">
+              ${contribPct}%
+            </div>
+            <div style="font-size:10px; color:#1d4ed8;">Calculé sur l'apport réel</div>
+          </div>
+          <div style="background:#f3e8ff; padding:10px 12px; border-radius:12px;">
+            <div style="font-size:10.5px; font-weight:700; color:#9333ea;">
+              <i class="fa-solid fa-scale-balanced"></i> % Final Attribué
+            </div>
+            <div style="font-size:20px; font-weight:800; color:#6b21a8; margin-top:2px;">
+              ${finalPct}%
+            </div>
+            <div style="font-size:10px; color:#7e22ce;">Droits finaux (actionnariat)</div>
+          </div>
+        </div>
+
+        <!-- Écart / Bonus Droits / Travail -->
+        <div style="background:${diffBg}; color:${diffColor}; padding:6px 10px; border-radius:6px; font-size:11px; margin-bottom:8px; display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+          <span><strong>Écart Droits / Travail :</strong> ${diffSign}</span>
+          ${p.motif_ajustement ? `<span style="font-style:italic;">« ${p.motif_ajustement} »</span>` : `<span style="opacity:0.8;">${diffPct !== 0 ? 'Droits ajustés par le Super Admin' : 'Proportionnel au montant donné'}</span>`}
+        </div>
+
+        <!-- Montant Total Contribué -->
+        <div style="background:#f8fafc; border:1px solid #e2e8f0; padding:8px 10px; border-radius:6px; margin-bottom:8px;">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <span style="font-size:11px; font-weight:700; color:#334155;">Montant Total Contribué :</span>
+            <span style="font-size:14px; font-weight:900; color:#0b2545;">${Number(p.total_contribue_fcfa || 0).toLocaleString()} FCFA</span>
+          </div>
+          <div style="display:flex; justify-content:space-between; align-items:center; font-size:10.5px; color:#64748b; margin-top:2px;">
+            <span>Apports: <strong>${Number(p.total_apports_cca_fcfa || 0).toLocaleString()} F</strong> • Dépenses: <strong>${Number(p.total_depenses_directes_fcfa || 0).toLocaleString()} F</strong></span>
+            <span><strong>${Number(p.total_contribue_eur || 0).toLocaleString()} €</strong></span>
+          </div>
+        </div>
+
+        <div style="background:#f0fdf4; border:1px solid #bbf7d0; padding:7px 10px; border-radius:6px; margin-bottom:10px; display:flex; justify-content:space-between; align-items:center;">
+          <span style="font-size:11px; font-weight:700; color:#166534;">Solde Net CCA (dû) :</span>
+          <span style="font-size:12.5px; font-weight:800; color:#15803d;">
+            ${Number(p.solde_cca_fcfa || 0).toLocaleString()} F <small style="font-weight:600;">(${Number(p.solde_cca_eur || 0).toLocaleString()} €)</small>
+          </span>
+        </div>
+
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          ${isSuperAdmin ? `
+            <button class="btn btn-sm btn-success" style="flex:1; font-size:11px; padding:5px 8px;" onclick="openPartnerExpenseModal('${p.id}', 'APPORT_CASH')">
+              <i class="fa-solid fa-plus"></i> Contribution
+            </button>
+            <button class="btn btn-sm btn-primary" style="flex:1; font-size:11px; padding:5px 8px;" onclick="openPartnerExpenseModal('${p.id}', 'DEPENSE_DIRECTE')">
+              <i class="fa-solid fa-receipt"></i> Dépense
+            </button>
+          ` : ''}
+          <button class="btn btn-sm btn-secondary" style="${isSuperAdmin ? '' : 'width:100%;'} font-size:11px; padding:5px 8px;" onclick="openPartnerHistoryPanel('${p.id}')" title="Voir tout l'historique détaillé de ce partenaire">
+            <i class="fa-solid fa-list"></i> Suivi & Historique (${p.entries_count || 0})
+          </button>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  if (activeHistoryPartnerId) {
+    openPartnerHistoryPanel(activeHistoryPartnerId);
+  }
+}
+
+function openPartnerHistoryPanel(partnerId) {
+  if (!partnersAccountingData || !partnersAccountingData.partners) return;
+  const p = partnersAccountingData.partners.find(it => it.id === partnerId);
+  if (!p) return;
+
+  activeHistoryPartnerId = p.id;
+  const isSuperAdmin = isPlatformAdminUser();
+  const panel = document.getElementById('partnerHistoryPanel');
+  const titleEl = document.getElementById('partnerHistoryTitle');
+  const sumEl = document.getElementById('partnerHistorySummary');
+  const tbody = document.getElementById('tbodyPartnerHistory');
+  const btnAdd = document.getElementById('btnPartnerHistoryAddContrib');
+
+  if (titleEl) {
+    titleEl.innerHTML = `<i class="fa-solid fa-handshake text-primary"></i> Suivi détaillé : ${p.name} — <strong>% Argent Donné : ${p.contribution_percent || 0}%</strong> | <strong>% Final Attribué : ${p.share_percent || 0}%</strong>`;
+  }
+  if (sumEl) {
+    sumEl.innerHTML = `Total contribué : <strong>${Number(p.total_contribue_fcfa || 0).toLocaleString()} FCFA (${Number(p.total_contribue_eur || 0).toLocaleString()} €)</strong> • Remboursé : <strong>${Number(p.total_remboursements_fcfa || 0).toLocaleString()} F</strong> • Solde CCA : <strong style="color:#15803d;">${Number(p.solde_cca_fcfa || 0).toLocaleString()} FCFA</strong>${p.motif_ajustement ? ` • Motif droits : <em>${p.motif_ajustement}</em>` : ''}`;
+  }
+  if (btnAdd) {
+    btnAdd.style.display = isSuperAdmin ? 'inline-flex' : 'none';
+    btnAdd.onclick = () => openPartnerExpenseModal(p.id, 'APPORT_CASH');
+  }
+
+  if (tbody) {
+    if (!p.entries || p.entries.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:16px; color:#64748b;">Aucune contribution ou écriture enregistrée pour ce partenaire pour le moment.</td></tr>';
+    } else {
+      tbody.innerHTML = p.entries.map(e => {
+        const isRemb = e.categorie === 'REMBOURSEMENT_ASSOCIE';
+        const isDirect = e.type === 'SORTIE' && !isRemb;
+        const badge = isRemb
+          ? '<span class="status-pill gray">↩️ Remboursement</span>'
+          : (isDirect ? '<span class="status-pill amber">🧾 Dépense Directe</span>' : '<span class="status-pill green">💰 Apport Trésorerie</span>');
+        const safeLib = String(e.libelle || '').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+        return `
+          <tr>
+            <td><strong>${e.numero_ecriture || '-'}</strong></td>
+            <td><small>${e.date ? new Date(e.date).toLocaleDateString('fr-FR') : '-'}</small></td>
+            <td>${badge}</td>
+            <td><strong>${e.libelle}</strong>${e.reference_piece ? `<br><small style="color:#64748b;">Réf: ${e.reference_piece}</small>` : ''}</td>
+            <td><small>${e.compte_label || e.compte}</small></td>
+            <td style="text-align:right; font-weight:800; color:${isRemb ? '#dc2626' : '#059669'};">${isRemb ? '-' : '+'}${Number(e.montant || 0).toLocaleString()} F</td>
+            <td style="text-align:right; color:#64748b;"><small>${Number(e.montant_eur || 0).toLocaleString()} €</small></td>
+            <td style="text-align:center;">
+              ${isSuperAdmin ? `
+                <button type="button" class="btn btn-sm btn-primary" style="padding:2px 7px; font-size:10.5px;" onclick="editPartnerContributionAmount('${e.id}', ${Number(e.montant || 0)}, '${safeLib}')" title="Modifier ce montant (Super Admin uniquement)">
+                  <i class="fa-solid fa-pen"></i> Montant
+                </button>
+              ` : '<span style="font-size:10.5px; color:#94a3b8;"><i class="fa-solid fa-lock"></i></span>'}
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+  }
+
+  if (panel) {
+    panel.style.display = 'block';
+    panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+}
+
+async function editPartnerContributionAmount(entryId, currentAmount, currentLibelle) {
+  if (!isPlatformAdminUser()) {
+    showAppToast("Accès Super Admin Requis", "Seul l'Administrateur de Plateforme peut modifier les montants.", "error");
+    return;
+  }
+  const input = prompt(`Modifier le montant (FCFA) pour :\n"${currentLibelle}"\n\nMontant actuel : ${Number(currentAmount).toLocaleString()} FCFA`, String(currentAmount));
+  if (input === null) return;
+  const nextAmount = Number(String(input).replace(/\s+/g, ''));
+  if (!nextAmount || nextAmount <= 0) {
+    showAppToast("Montant invalide", "Veuillez saisir un montant numérique supérieur à 0 FCFA.", "warning");
+    return;
+  }
+
+  const res = await api(`/api/accounting/entries/${entryId}`, 'PUT', { montant: nextAmount });
+  if (res.success) {
+    await refreshFinanceViews();
+    showAppToast("Montant Modifié", res.message, "success", 4000);
+  } else {
+    showAppToast("Modification refusée", res.message || "Erreur lors de la modification.", "error");
+  }
+}
+
+function closePartnerHistoryPanel() {
+  activeHistoryPartnerId = null;
+  const panel = document.getElementById('partnerHistoryPanel');
+  if (panel) panel.style.display = 'none';
+}
+
+/* ==========================================================================
+   AJOUT & ÉDITION D'UN ACTIONNAIRE / PARTENAIRE
+   ========================================================================== */
+function openAddPartnerModal(partnerId = null) {
+  const modal = document.getElementById('modalAddPartner');
+  const title = document.getElementById('modalAddPartnerTitle');
+  const initBox = document.getElementById('addPartnerInitialContribBox');
+  if (!modal) return;
+
+  if (partnerId && partnersAccountingData && partnersAccountingData.partners) {
+    const p = partnersAccountingData.partners.find(it => it.id === partnerId);
+    if (!p) return;
+    document.getElementById('editPartnerId').value = p.id;
+    document.getElementById('addPartnerNameInput').value = p.name || '';
+    document.getElementById('addPartnerRoleInput').value = p.role || 'Partenaire / Actionnaire';
+    document.getElementById('addPartnerPhoneInput').value = p.phone || '';
+    document.getElementById('addPartnerEmailInput').value = p.email || '';
+    document.getElementById('addPartnerShareInput').value = p.share_percent || 0;
+    const motifEl = document.getElementById('addPartnerMotifInput');
+    if (motifEl) motifEl.value = p.motif_ajustement || '';
+    if (title) title.innerHTML = `<i class="fa-solid fa-pen text-primary"></i> Modifier le Partenaire : ${p.name}`;
+    if (initBox) initBox.style.display = 'none';
+  } else {
+    document.getElementById('editPartnerId').value = '';
+    document.getElementById('addPartnerNameInput').value = '';
+    document.getElementById('addPartnerRoleInput').value = 'Partenaire / Actionnaire';
+    document.getElementById('addPartnerPhoneInput').value = '';
+    document.getElementById('addPartnerEmailInput').value = '';
+    document.getElementById('addPartnerShareInput').value = '0';
+    const motifEl = document.getElementById('addPartnerMotifInput');
+    if (motifEl) motifEl.value = '';
+    document.getElementById('addPartnerInitAmountInput').value = '';
+    document.getElementById('addPartnerInitCompteSelect').value = 'banque_afriland';
+    document.getElementById('addPartnerInitRefInput').value = '';
+    updateAddPartnerInitEur();
+    if (title) title.innerHTML = `<i class="fa-solid fa-user-plus text-primary"></i> Ajouter un Actionnaire / Partenaire`;
+    if (initBox) initBox.style.display = 'block';
+  }
+
+  modal.style.display = 'flex';
+}
+
+function closeAddPartnerModal() {
+  const modal = document.getElementById('modalAddPartner');
+  if (modal) modal.style.display = 'none';
+}
+
+function updateAddPartnerInitEur() {
+  const amt = Number(document.getElementById('addPartnerInitAmountInput')?.value) || 0;
+  const eurRate = companySettings ? (companySettings.eur_rate || 655.957) : 655.957;
+  const el = document.getElementById('addPartnerInitEurPreview');
+  if (el) el.innerText = (Math.round((amt / eurRate) * 100) / 100).toLocaleString() + ' €';
+}
+
+async function savePartnerForm() {
+  const editId = document.getElementById('editPartnerId').value.trim();
+  const name = document.getElementById('addPartnerNameInput').value.trim();
+  const role = document.getElementById('addPartnerRoleInput').value.trim() || 'Partenaire / Actionnaire';
+  const phone = document.getElementById('addPartnerPhoneInput').value.trim();
+  const email = document.getElementById('addPartnerEmailInput').value.trim();
+  const share_percent = parseFloat(document.getElementById('addPartnerShareInput').value) || 0;
+  const motif_ajustement = (document.getElementById('addPartnerMotifInput')?.value || '').trim();
+
+  if (!name) {
+    showAppToast("Nom requis", "Veuillez renseigner le nom complet du partenaire.", "warning");
+    return;
+  }
+
+  let res;
+  if (editId) {
+    res = await api(`/api/accounting/partners/${editId}`, 'PUT', { name, role, phone, email, share_percent, motif_ajustement });
+  } else {
+    const initial_contribution_fcfa = parseFloat(document.getElementById('addPartnerInitAmountInput').value) || 0;
+    const initial_contribution_compte = document.getElementById('addPartnerInitCompteSelect').value;
+    const initial_contribution_ref = document.getElementById('addPartnerInitRefInput').value.trim();
+    res = await api('/api/accounting/partners', 'POST', {
+      name,
+      role,
+      phone,
+      email,
+      share_percent,
+      motif_ajustement,
+      initial_contribution_fcfa,
+      initial_contribution_compte,
+      initial_contribution_ref
+    });
+  }
+
+  if (res.success) {
+    closeAddPartnerModal();
+    await Promise.all([refreshFinanceViews(), loadUsers()]);
+    showAppToast("Partenaire Enregistré", res.message, "success", 6000);
+  } else {
+    showAppToast("Erreur", res.message || "Impossible d'enregistrer ce partenaire.", "error");
+  }
+}
+
+/* ==========================================================================
+   ENREGISTREMENT UNIFIÉ : CONTRIBUTION / DÉPENSE DIRECTE / REMBOURSEMENT PARTENAIRE
+   ========================================================================== */
+function openPartnerExpenseModal(partnerId = '', opType = 'APPORT_CASH') {
+  const partners = (partnersAccountingData && partnersAccountingData.partners) ? partnersAccountingData.partners : [];
+  populateDynamicPartnerSelects(partners);
+
+  const peSel = document.getElementById('pePartnerSelect');
+  if (peSel && partnerId && partners.some(p => p.id === partnerId)) {
+    peSel.value = partnerId;
+  }
+  const opSel = document.getElementById('peOperationTypeSelect');
+  if (opSel) opSel.value = opType || 'APPORT_CASH';
+
+  document.getElementById('peCategorySelect').value = 'LOYER_BOUTIQUE';
+  document.getElementById('peLibelleInput').value = '';
+  document.getElementById('peMontantInput').value = '';
+  document.getElementById('peTiersInput').value = '';
+  document.getElementById('peRefPieceInput').value = '';
+  document.getElementById('peDateInput').value = new Date().toISOString().slice(0, 10);
+  document.getElementById('peNotesInput').value = '';
+  onPartnerOpTypeChanged();
+  updatePartnerExpenseEurConversion();
+
+  document.getElementById('modalPartnerExpense').style.display = 'flex';
+}
+
+function closePartnerExpenseModal() {
+  document.getElementById('modalPartnerExpense').style.display = 'none';
+}
+
+function onPartnerOpTypeChanged() {
+  const opType = document.getElementById('peOperationTypeSelect')?.value || 'APPORT_CASH';
+  const compteWrap = document.getElementById('peCompteWrapper');
+  const compteLabel = document.getElementById('peCompteLabel');
+  const catWrap = document.getElementById('peCategoryWrapper');
+  const titleEl = document.getElementById('modalPartnerOpTitle');
+  const btnEl = document.getElementById('btnSubmitPartnerOp');
+  const libInput = document.getElementById('peLibelleInput');
+
+  if (opType === 'DEPENSE_DIRECTE') {
+    if (compteWrap) compteWrap.style.display = 'none';
+    if (catWrap) catWrap.style.display = 'block';
+    if (titleEl) titleEl.innerHTML = `<i class="fa-solid fa-receipt text-primary"></i> Dépense Payée Directement par un Partenaire`;
+    if (btnEl) { btnEl.className = 'btn btn-primary'; btnEl.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Enregistrer la Dépense Partenaire'; }
+    onPartnerExpenseCategoryChange();
+  } else if (opType === 'REMBOURSEMENT') {
+    if (compteWrap) compteWrap.style.display = 'block';
+    if (compteLabel) compteLabel.innerText = 'Compte qui verse le remboursement :';
+    if (catWrap) catWrap.style.display = 'none';
+    if (titleEl) titleEl.innerHTML = `<i class="fa-solid fa-rotate-left text-warning"></i> Rembourser un Partenaire (CCA)`;
+    if (btnEl) { btnEl.className = 'btn btn-warning'; btnEl.innerHTML = '<i class="fa-solid fa-check"></i> Valider le Remboursement'; }
+    if (libInput && !libInput.value) libInput.placeholder = 'Ex: Remboursement partiel compte courant partenaire';
+  } else {
+    if (compteWrap) compteWrap.style.display = 'block';
+    if (compteLabel) compteLabel.innerText = 'Compte qui reçoit la contribution :';
+    if (catWrap) catWrap.style.display = 'none';
+    if (titleEl) titleEl.innerHTML = `<i class="fa-solid fa-hand-holding-dollar text-success"></i> Enregistrer une Contribution Partenaire`;
+    if (btnEl) { btnEl.className = 'btn btn-success'; btnEl.innerHTML = '<i class="fa-solid fa-circle-check"></i> Enregistrer la Contribution'; }
+    if (libInput && !libInput.value) libInput.placeholder = 'Ex: Contribution fonds démarrage, Apport stock tôles/carreaux...';
+  }
+}
+
+function onPartnerExpenseCategoryChange() {
+  const opType = document.getElementById('peOperationTypeSelect')?.value || 'APPORT_CASH';
+  if (opType !== 'DEPENSE_DIRECTE') return;
+  const cat = document.getElementById('peCategorySelect').value;
+  const libelleInput = document.getElementById('peLibelleInput');
+  const tiersInput = document.getElementById('peTiersInput');
+  const refInput = document.getElementById('peRefPieceInput');
+
+  if (cat === 'LOYER_BOUTIQUE') {
+    if (!libelleInput.value) libelleInput.value = 'Loyer boutique et dépôt (Avance + caution)';
+    if (!tiersInput.value) tiersInput.value = 'Bailleur boutique';
+  } else if (cat === 'FONDS_COMMERCE') {
+    if (!libelleInput.value) libelleInput.value = 'Rachat du fonds de commerce & droit au bail';
+    if (!tiersInput.value) tiersInput.value = 'Cédant du fonds';
+  } else if (cat === 'ECHANTILLONS_FOURNISSEUR') {
+    if (!libelleInput.value) libelleInput.value = 'Échantillons tôles bac alu & accessoires usine';
+    if (!tiersInput.value) tiersInput.value = 'KING STEEL CAMEROON CO.LTD';
+    if (!refInput.value) refInput.value = 'PF19619';
+  } else if (cat === 'AMENAGEMENT_BOUTIQUE') {
+    if (!libelleInput.value) libelleInput.value = 'Aménagement showroom, étagères et peinture';
+  } else if (cat === 'FRAIS_ETABLISSEMENT') {
+    if (!libelleInput.value) libelleInput.value = 'Frais notaire, RCCM, NIU & statuts société';
+  }
+}
+
+function updatePartnerExpenseEurConversion() {
+  const montant = Number(document.getElementById('peMontantInput').value) || 0;
+  const eurRate = companySettings ? (companySettings.eur_rate || 655.957) : 655.957;
+  const eur = Math.round((montant / eurRate) * 100) / 100;
+  document.getElementById('peEurPreview').innerText = eur.toLocaleString() + ' €';
+}
+
+async function submitPartnerExpense() {
+  const partnerId = document.getElementById('pePartnerSelect').value;
+  const partners = (partnersAccountingData && partnersAccountingData.partners) ? partnersAccountingData.partners : [];
+  const partnerObj = partners.find(p => p.id === partnerId);
+  const partnerName = partnerObj ? partnerObj.name : 'Partenaire';
+
+  const opType = document.getElementById('peOperationTypeSelect')?.value || 'APPORT_CASH';
+  const compte = document.getElementById('peCompteSelect')?.value || 'banque_afriland';
+  const categorieDep = document.getElementById('peCategorySelect')?.value || 'FRAIS_DIVERS';
+  const libelle = document.getElementById('peLibelleInput').value.trim();
+  const montant = Number(document.getElementById('peMontantInput').value) || 0;
+  const tiers = document.getElementById('peTiersInput').value.trim();
+  const refPiece = document.getElementById('peRefPieceInput').value.trim();
+  const date = document.getElementById('peDateInput').value;
+  const notes = document.getElementById('peNotesInput').value.trim();
+
+  if (!partnerId) {
+    showAppToast("Partenaire requis", "Veuillez sélectionner un partenaire.", "warning");
+    return;
+  }
+  if (!libelle) {
+    showAppToast("Libellé Requis", "Veuillez renseigner un libellé clair pour cette opération.", "warning");
+    return;
+  }
+  if (montant <= 0) {
+    showAppToast("Montant Invalide", "Veuillez renseigner un montant valide supérieur à 0 FCFA.", "warning");
+    return;
+  }
+
+  let confirmTitle = "Confirmation de Contribution Partenaire";
+  let opBadge = "APPORT PARTENAIRE -> TRÉSORERIE + CCA";
+  let impactTxt = "+ Contribution enregistrée & Trésorerie créditée";
+  let payload = {
+    type: 'ENTREE',
+    libelle: `${libelle} (Contribution ${partnerName})`,
+    montant,
+    compte,
+    categorie: 'APPORT_ASSOCIE',
+    financement_mode: 'TRESORERIE_SOCIETE',
+    partner_id: partnerId,
+    tiers: tiers || partnerName,
+    reference_piece: refPiece,
+    date,
+    notes
+  };
+
+  if (opType === 'DEPENSE_DIRECTE') {
+    confirmTitle = "Validation Dépense Payée par un Partenaire";
+    opBadge = "FONDS PROPRES PARTENAIRE -> CCA";
+    impactTxt = "+ Contribution directe créditée sur le CCA du partenaire";
+    payload = {
+      type: 'SORTIE',
+      libelle: `${libelle} (Payé par ${partnerName})`,
+      montant,
+      categorie: categorieDep,
+      financement_mode: 'FONDS_PROPRES_ASSOCIE',
+      partner_id: partnerId,
+      tiers: tiers || 'Fournisseur / Bailleur',
+      reference_piece: refPiece,
+      date,
+      notes
+    };
+  } else if (opType === 'REMBOURSEMENT') {
+    confirmTitle = "Confirmation de Remboursement Partenaire";
+    opBadge = "REMBOURSEMENT COMPTE COURANT PARTENAIRE";
+    impactTxt = "- Déduction du solde CCA dû au partenaire";
+    payload = {
+      type: 'SORTIE',
+      libelle: `${libelle} (Remboursement ${partnerName})`,
+      montant,
+      compte,
+      categorie: 'REMBOURSEMENT_ASSOCIE',
+      financement_mode: 'TRESORERIE_SOCIETE',
+      partner_id: partnerId,
+      tiers: tiers || partnerName,
+      reference_piece: refPiece,
+      date,
+      notes
+    };
+  }
+
+  showTransactionConfirmModal({
+    title: confirmTitle,
+    opBadge: opBadge,
+    amount: montant,
+    details: [
+      { label: "Partenaire / Actionnaire", value: `<strong>${partnerName}</strong>` },
+      { label: "Libellé", value: libelle, fullWidth: true },
+      { label: "Réf. Justificatif", value: refPiece || 'N/A' },
+      { label: "Impact Comptable", value: impactTxt, highlight: opType === 'REMBOURSEMENT' ? 'red' : 'green' }
+    ],
+    onConfirm: async () => {
+      const res = await api('/api/accounting/entries', 'POST', payload);
+      if (res.success && res.entry) {
+        closePartnerExpenseModal();
+        await refreshFinanceViews();
+        showAppToast(
+          "Opération Partenaire Validée",
+          `Écriture ${res.entry.numero_ecriture} enregistrée pour ${partnerName} (${montant.toLocaleString()} FCFA).`,
+          "success",
+          4500
+        );
+      } else {
+        showAppToast("Erreur", res.message || "Erreur lors de l'enregistrement.", "error");
+      }
+    }
+  });
+}
+
+/* ==========================================================================
+   GESTION DYNAMIQUE DU CAPITAL & DES PARTS POUR N PARTENAIRES
+   ========================================================================== */
+function openPartnerSharesModal() {
+  const totalCap = (partnersAccountingData && partnersAccountingData.capital_social_fcfa) ? partnersAccountingData.capital_social_fcfa : 5000000;
+  document.getElementById('psTotalCapitalInput').value = totalCap;
+
+  const existing = (partnersAccountingData && partnersAccountingData.partners) ? partnersAccountingData.partners : [];
+  dynamicSharesDraft = existing.map(p => ({
+    id: p.id,
+    name: p.name,
+    role: p.role || 'Partenaire / Actionnaire',
+    phone: p.phone || '',
+    email: p.email || '',
+    share_percent: Number(p.share_percent) || 0,
+    contribution_percent: Number(p.contribution_percent) || 0,
+    motif_ajustement: p.motif_ajustement || '',
+    cca_account: p.cca_account,
+    total_contribue_fcfa: Number(p.total_contribue_fcfa) || 0,
+    entries_count: Number(p.entries_count) || 0
+  }));
+
+  renderDynamicSharesRows();
+  document.getElementById('modalPartnerShares').style.display = 'flex';
+}
+
+function closePartnerSharesModal() {
+  document.getElementById('modalPartnerShares').style.display = 'none';
+}
+
+function renderDynamicSharesRows() {
+  const listEl = document.getElementById('psPartnersDynamicList');
+  if (!listEl) return;
+
+  listEl.innerHTML = dynamicSharesDraft.map((p, idx) => {
+    const contribPct = Number(p.contribution_percent || 0);
+    const finalPct = Number(p.share_percent || 0);
+    const diff = Math.round((finalPct - contribPct) * 10) / 10;
+    const diffStr = diff > 0 ? `+${diff}%` : (diff < 0 ? `${diff}%` : '0%');
+    return `
+    <div class="card" style="padding:10px 12px; background:#f8fcff; border:1px solid #bae6fd;">
+      <div style="display:grid; grid-template-columns: 1.5fr 0.85fr 0.9fr 1fr auto; gap:8px; align-items:end;">
+        <div>
+          <label class="form-label" style="font-size:10px;">Nom du Partenaire :</label>
+          <input type="text" class="form-control" style="font-size:12px; font-weight:700;" value="${p.name.replace(/"/g, '&quot;')}" oninput="dynamicSharesDraft[${idx}].name = this.value">
+        </div>
+        <div>
+          <label class="form-label" style="font-size:10px; color:#2563eb;">% Argent Donné :</label>
+          <input type="text" class="form-control" readonly style="font-size:12px; background:#dbeafe; color:#1e40af; font-weight:800; text-align:center;" value="${contribPct}%">
+        </div>
+        <div>
+          <label class="form-label" style="font-size:10px; color:#7e22ce;">% Final Attribué :</label>
+          <input type="number" class="form-control" style="font-size:12px; font-weight:900; text-align:right; border-color:#c084fc;" value="${finalPct}" min="0" max="100" step="0.1" oninput="dynamicSharesDraft[${idx}].share_percent = parseFloat(this.value) || 0; recalcDynamicSharesUI();">
+        </div>
+        <div>
+          <label class="form-label" style="font-size:10px;">Capital Souscrit :</label>
+          <input type="text" id="psDynAmt_${idx}" class="form-control" readonly style="font-size:11.5px; background:#f1f5f9; font-weight:700; text-align:right;">
+        </div>
+        <div>
+          <button type="button" class="btn btn-sm btn-danger" style="padding:6px 9px;" onclick="removePartnerRowInSharesModal(${idx})" title="${p.entries_count > 0 ? 'Partenaire avec écritures comptables' : 'Supprimer ce partenaire'}">
+            <i class="fa-solid fa-trash"></i>
+          </button>
+        </div>
+      </div>
+      <div style="display:flex; gap:8px; align-items:center; justify-content:space-between; flex-wrap:wrap; margin-top:6px;">
+        <div style="font-size:10.5px; color:#475569;">
+          Apport réel : <strong>${Number(p.total_contribue_fcfa || 0).toLocaleString()} F</strong>
+          • Écart Droits/Travail : <strong id="psDynDiff_${idx}" style="color:${diff > 0 ? '#059669' : (diff < 0 ? '#d97706' : '#64748b')};">${diffStr}</strong>
+        </div>
+        <input type="text" class="form-control" style="flex:1; min-width:200px; font-size:11px; padding:4px 8px;" placeholder="Motif droits octroyés (ex: +15% travail / gestion)..." value="${(p.motif_ajustement || '').replace(/"/g, '&quot;')}" oninput="dynamicSharesDraft[${idx}].motif_ajustement = this.value">
+      </div>
+    </div>
+  `;
+  }).join('');
+
+  recalcDynamicSharesUI();
+}
+
+function addPartnerRowInSharesModal() {
+  const newId = 'partner_' + Date.now();
+  dynamicSharesDraft.push({
+    id: newId,
+    name: `Partenaire ${dynamicSharesDraft.length + 1}`,
+    role: 'Partenaire / Actionnaire',
+    phone: '',
+    email: '',
+    share_percent: 0,
+    contribution_percent: 0,
+    motif_ajustement: '',
+    cca_account: `cca_${newId}`,
+    total_contribue_fcfa: 0,
+    entries_count: 0
+  });
+  renderDynamicSharesRows();
+}
+
+async function removePartnerRowInSharesModal(idx) {
+  const p = dynamicSharesDraft[idx];
+  if (!p) return;
+  if (dynamicSharesDraft.length <= 1) {
+    showAppToast("Impossible", "Il doit rester au moins un partenaire.", "warning");
+    return;
+  }
+  if (p.entries_count > 0) {
+    showAppToast("Suppression bloquée", `"${p.name}" possède ${p.entries_count} écriture(s) comptable(s). Mettez ses parts à 0% ou conservez sa fiche.`, "warning", 4500);
+    return;
+  }
+  dynamicSharesDraft.splice(idx, 1);
+  renderDynamicSharesRows();
+}
+
+function autoBalanceSharesByContribution() {
+  const totalContrib = dynamicSharesDraft.reduce((s, p) => s + (Number(p.total_contribue_fcfa) || 0), 0);
+  if (totalContrib <= 0) {
+    // Si aucune contribution encore enregistrée, partager équitablement
+    const equal = Math.floor((100 / dynamicSharesDraft.length) * 10) / 10;
+    let rem = 100;
+    dynamicSharesDraft.forEach((p, idx) => {
+      if (idx === dynamicSharesDraft.length - 1) {
+        p.share_percent = Math.round(rem * 10) / 10;
+      } else {
+        p.share_percent = equal;
+        rem -= equal;
+      }
+    });
+  } else {
+    let rem = 100;
+    dynamicSharesDraft.forEach((p, idx) => {
+      if (idx === dynamicSharesDraft.length - 1) {
+        p.share_percent = Math.max(0, Math.round(rem * 10) / 10);
+      } else {
+        const pct = Math.round(((Number(p.total_contribue_fcfa) || 0) / totalContrib) * 1000) / 10;
+        p.share_percent = pct;
+        rem -= pct;
+      }
+    });
+  }
+  renderDynamicSharesRows();
+}
+
+function recalcDynamicSharesUI() {
+  const total = Number(document.getElementById('psTotalCapitalInput')?.value) || 0;
+  let sumPct = 0;
+  dynamicSharesDraft.forEach((p, idx) => {
+    const pct = Number(p.share_percent) || 0;
+    const contribPct = Number(p.contribution_percent) || 0;
+    const diff = Math.round((pct - contribPct) * 10) / 10;
+    sumPct += pct;
+    const amtEl = document.getElementById(`psDynAmt_${idx}`);
+    if (amtEl) amtEl.value = Math.round(total * (pct / 100)).toLocaleString() + ' FCFA';
+    const diffEl = document.getElementById(`psDynDiff_${idx}`);
+    if (diffEl) {
+      diffEl.innerText = diff > 0 ? `+${diff}%` : (diff < 0 ? `${diff}%` : '0%');
+      diffEl.style.color = diff > 0 ? '#059669' : (diff < 0 ? '#d97706' : '#64748b');
+    }
+  });
+  sumPct = Math.round(sumPct * 100) / 100;
+
+  const alertEl = document.getElementById('psPercentAlert');
+  if (!alertEl) return;
+  if (Math.abs(sumPct - 100) < 0.01) {
+    alertEl.innerText = `✅ Total Répartition : 100% (${total.toLocaleString()} FCFA • ${dynamicSharesDraft.length} partenaires)`;
+    alertEl.style.background = '#f0fdf4';
+    alertEl.style.color = '#15803d';
+  } else {
+    alertEl.innerText = `⚠️ Attention : Le total fait ${sumPct}% au lieu de 100% !`;
+    alertEl.style.background = '#fef2f2';
+    alertEl.style.color = '#dc2626';
+  }
+}
+
+async function savePartnerShares() {
+  const total = Number(document.getElementById('psTotalCapitalInput').value) || 0;
+  const sumPct = Math.round(dynamicSharesDraft.reduce((s, p) => s + (Number(p.share_percent) || 0), 0) * 100) / 100;
+
+  if (Math.abs(sumPct - 100) >= 0.01) {
+    showAppToast("Pourcentage Invalide", `La somme des pourcentages fait ${sumPct}% et doit être égale à 100%.`, "warning");
+    return;
+  }
+
+  const partnersPayload = dynamicSharesDraft.map((p, idx) => ({
+    id: p.id,
+    name: (p.name || `Partenaire ${idx + 1}`).trim(),
+    role: p.role || 'Partenaire / Actionnaire',
+    phone: p.phone || '',
+    email: p.email || '',
+    share_percent: Number(p.share_percent) || 0,
+    motif_ajustement: (p.motif_ajustement || '').trim(),
+    capital_souscrit_fcfa: Math.round(total * ((Number(p.share_percent) || 0) / 100)),
+    cca_account: p.cca_account || `cca_${p.id}`
+  }));
+
+  const res = await api('/api/accounting/partners/shares', 'PUT', {
+    capital_social_fcfa: total,
+    partners: partnersPayload
+  });
+
+  if (res.success) {
+    closePartnerSharesModal();
+    await refreshFinanceViews();
+    showAppToast("Actionnariat Mis à Jour", `Capital : ${total.toLocaleString()} FCFA réparti sur ${partnersPayload.length} partenaire(s).`, "success");
+  } else {
+    showAppToast("Erreur", res.message || "Erreur lors de la mise à jour.", "error");
+  }
+}
+
+function openNewAccountingEntryModal(defaultType = 'SORTIE') {
+  if (defaultType === 'ENTREE') {
+    document.getElementById('accTypeRadioEntree').checked = true;
+  } else {
+    document.getElementById('accTypeRadioSortie').checked = true;
+  }
+  onAccTypeChanged();
+
+  const accPartnerSel = document.getElementById('accPartnerSelect');
+  if (accPartnerSel) accPartnerSel.value = '';
+  const accPartnerWrap = document.getElementById('accPartnerSelectWrap');
+  if (accPartnerWrap) accPartnerWrap.style.display = 'none';
+
+  document.getElementById('accLibelleInput').value = '';
+  document.getElementById('accMontantInput').value = '';
+  document.getElementById('accTiersInput').value = '';
+  document.getElementById('accRefPieceInput').value = '';
+  document.getElementById('accDateInput').value = new Date().toISOString().slice(0, 10);
+  document.getElementById('accNotesInput').value = '';
+  updateAccEurConversion();
+
+  document.getElementById('modalAccountingEntry').style.display = 'flex';
+}
+
+function closeAccountingModal() {
+  document.getElementById('modalAccountingEntry').style.display = 'none';
+}
+
+function onAccTypeChanged() {
+  const isEntree = document.getElementById('accTypeRadioEntree').checked;
+  const selCat = document.getElementById('accCategorieSelect');
+  selCat.innerHTML = '';
+
+  const modalTitle = document.getElementById('modalAccTitle');
+  const btnSubmit = document.getElementById('btnSubmitAccounting');
+
+  if (isEntree) {
+    modalTitle.innerHTML = `<i class="fa-solid fa-arrow-down text-success"></i> Saisir une Entrée de Trésorerie (Exploitation)`;
+    btnSubmit.className = 'btn btn-success';
+    btnSubmit.innerHTML = `<i class="fa-solid fa-circle-check"></i> Enregistrer l'Entrée de Fonds`;
+
+    const entreesCategories = [
+      { id: 'VENTE_MARCHANDISES', label: 'Recette Vente Marchandises (Carreaux / Tôles)' },
+      { id: 'RECOUVREMENT_CREANCE', label: 'Recouvrement Créance / Règlement Client Antérieur' },
+      { id: 'REMBOURSEMENT_FOURNISSEUR', label: 'Remboursement ou Avoir Fournisseur' },
+      { id: 'AUTRE_RECETTE', label: 'Autre Recette d\'Exploitation' }
+    ];
+    entreesCategories.forEach(c => {
+      const opt = document.createElement('option');
+      opt.value = c.id;
+      opt.innerText = c.label;
+      selCat.appendChild(opt);
+    });
+  } else {
+    modalTitle.innerHTML = `<i class="fa-solid fa-arrow-up text-danger"></i> Saisir une Dépense / Charge d'Exploitation`;
+    btnSubmit.className = 'btn btn-danger';
+    btnSubmit.innerHTML = `<i class="fa-solid fa-circle-check"></i> Enregistrer la Dépense / Charge`;
+
+    const sortiesCategories = [
+      { id: 'ACHAT_STOCK', label: 'Achat Stock & Approvisionnement (ALUCAM, Usine, Import)' },
+      { id: 'LOYER_BOUTIQUE', label: 'Loyer Boutique & Magasin de stockage' },
+      { id: 'FONDS_COMMERCE', label: 'Rachat Fonds de Commerce & Droit au Bail' },
+      { id: 'ECHANTILLONS_FOURNISSEUR', label: 'Échantillons & Présentoirs Usine (King Steel)' },
+      { id: 'AMENAGEMENT_BOUTIQUE', label: 'Aménagement Showroom, Rayonnage & Peinture' },
+      { id: 'FRAIS_ETABLISSEMENT', label: 'Frais Notaire, Statuts, RCCM & Légalisation' },
+      { id: 'ENERGIE_EAU', label: 'Factures Eneo (Électricité) / Camwater' },
+      { id: 'TRANSPORT_LOGISTIQUE', label: 'Transport, Fret, Camion & Manutention Dockers' },
+      { id: 'SALAIRES_AVANCES', label: 'Salaires du Personnel & Avances' },
+      { id: 'COMMISSIONS_APPORTEURS', label: 'Commissions Commerciaux & Apporteurs' },
+      { id: 'IMPOTS_TAXES', label: 'Impôts, Patente, CDI & Taxes Municipales' },
+      { id: 'COMMUNICATION_INTERNET', label: 'Téléphone, Internet Boutique & Forfaits MoMo/OM' },
+      { id: 'FRAIS_DIVERS', label: 'Fournitures de Bureau & Frais Divers Boutique' }
+    ];
+    sortiesCategories.forEach(c => {
+      const opt = document.createElement('option');
+      opt.value = c.id;
+      opt.innerText = c.label;
+      selCat.appendChild(opt);
+    });
+  }
+}
+
+function updateAccEurConversion() {
+  const montant = Number(document.getElementById('accMontantInput').value) || 0;
+  const eurRate = companySettings ? (companySettings.eur_rate || 655.957) : 655.957;
+  const eur = Math.round((montant / eurRate) * 100) / 100;
+  document.getElementById('accEurPreview').innerText = eur.toLocaleString() + ' €';
+}
+
+async function submitAccountingEntry() {
+  const isEntree = document.getElementById('accTypeRadioEntree').checked;
+  const type = isEntree ? 'ENTREE' : 'SORTIE';
+  const libelle = document.getElementById('accLibelleInput').value.trim();
+  const montant = Number(document.getElementById('accMontantInput').value) || 0;
+  const compte = document.getElementById('accCompteSelect').value;
+  const partnerId = document.getElementById('accPartnerSelect')?.value || null;
+  const categorie = document.getElementById('accCategorieSelect').value;
+  const tiers = document.getElementById('accTiersInput').value.trim();
+  const refPiece = document.getElementById('accRefPieceInput').value.trim();
+  const date = document.getElementById('accDateInput').value;
+  const notes = document.getElementById('accNotesInput').value.trim();
+
+  if (!libelle) {
+    showAppToast("Libellé Requis", "Veuillez renseigner un libellé clair décrivant l'opération.", "warning");
+    return;
+  }
+  if (montant <= 0) {
+    showAppToast("Montant Invalide", "Veuillez renseigner un montant valide supérieur à 0 FCFA.", "warning");
+    return;
+  }
+
+  showTransactionConfirmModal({
+    title: isEntree ? "Confirmation d'Entrée Comptable (Recette)" : "Confirmation de Sortie Comptable (Dépense)",
+    opBadge: isEntree ? "RECETTE / ENTRÉE TRÉSORERIE" : "DÉPENSE / SORTIE TRÉSORERIE",
+    amount: montant,
+    details: [
+      { label: "Libellé de l'Écriture", value: `<strong>${libelle}</strong>`, fullWidth: true },
+      { label: "Compte de Trésorerie", value: `<span class="status-pill blue">${compte}</span>` },
+      { label: "Catégorie", value: categorie },
+      { label: "Tiers concerné", value: tiers || '-' },
+      { label: "Réf. Pièce Justificative", value: refPiece || '-' },
+      { label: "Sens Comptable", value: isEntree ? "+ Encaissement" : "- Décaissement", highlight: isEntree ? 'green' : 'red' }
+    ],
+    onConfirm: async () => {
+      const payload = {
+        type,
+        libelle,
+        montant,
+        compte,
+        partner_id: partnerId,
+        categorie,
+        tiers,
+        reference_piece: refPiece,
+        date,
+        notes
+      };
+
+      const res = await api('/api/accounting/entries', 'POST', payload);
+      if (res.success && res.entry) {
+        closeAccountingModal();
+        await refreshFinanceViews();
+        showAppToast(
+          "Écriture Comptable Validée",
+          `Écriture ${res.entry.numero_ecriture} enregistrée (${libelle} : ${montant.toLocaleString()} FCFA).`,
+          "success",
+          4000
+        );
+      } else {
+        showAppToast("Erreur", res.message || "Erreur lors de l'enregistrement de l'écriture.", "error");
+      }
+    }
+  });
+}
+
+async function deleteAccountingEntry(id) {
+  if (!confirm("Voulez-vous vraiment annuler cette écriture comptable ? Cette action sera tracée dans le journal d'audit.")) return;
+  const res = await api(`/api/accounting/entries/${id}`, 'DELETE');
+  if (res.success) {
+    await refreshFinanceViews();
+  } else {
+    alert(res.message || "Erreur lors de l'annulation");
+  }
+}
+
+// ====================================================================
+// 9. ÉCRAN AUDIT & CONTRÔLE (ASSOCIÉ À L'ÉTRANGER)
+// ====================================================================
+async function loadAuditLogs() {
+  const res = await api('/api/audit/logs');
+  if (res.success && res.logs) {
+    auditTableCtrl.setData(res.logs);
+  }
+}
+
+// ====================================================================
+// 9. DOCUMENTS IMPRIMABLES (FACTURE, REÇU ACOMPTE, CARNET DE MENSUALITÉS)
+// ====================================================================
+function viewPrintReceipt(type, dataOrId) {
+  const container = document.getElementById('printContent');
+  const comp = companySettings || {};
+
+  if (type === 'invoice') {
+    const sale = dataOrId;
+    container.innerHTML = `
+      <div class="print-doc">
+        <div class="print-header">
+          <div>
+            <h2 style="font-size:20px; font-weight:800; color:#1e3a8a;">${comp.name}</h2>
+            <div style="font-size:12px; color:#475569;">${comp.slogan}</div>
+            <div style="font-size:12px; margin-top:4px;">${comp.address} • Tél: ${comp.phone}</div>
+          </div>
+          <div style="text-align:right; font-size:12px;">
+            <strong>NUI :</strong> ${comp.niu}<br>
+            <strong>RCCM :</strong> ${comp.rccm}<br>
+            <strong>MoMo :</strong> ${comp.momo_merchant}
+          </div>
+        </div>
+
+        <div style="display:flex; justify-content:space-between; background:#f8fafc; padding:10px; border-radius:6px; margin:14px 0;">
+          <div>
+            <strong>FACTURE DE VENTE N° ${sale.invoice_number}</strong><br>
+            Date : ${new Date(sale.date).toLocaleString('fr-FR')}<br>
+            Vendeuse : ${sale.vendeur_name}
+          </div>
+          <div style="text-align:right;">
+            Client : <strong>${sale.client.name}</strong><br>
+            Règlement : <strong>${sale.reglement.mode.toUpperCase()}</strong>
+          </div>
+        </div>
+
+        <table class="print-table">
+          <thead><tr><th>Article</th><th>Qté</th><th>P.U TTC</th><th>Total TTC</th></tr></thead>
+          <tbody>
+            ${sale.items.map(it => `
+              <tr>
+                <td><strong>${it.name}</strong> (${it.format || it.code})</td>
+                <td style="text-align:center;">${it.quantite} ${it.unite_vente || ''}</td>
+                <td style="text-align:right;">${Number(it.prix_unitaire_ttc).toLocaleString()} F</td>
+                <td style="text-align:right;"><strong>${Number(it.prix_unitaire_ttc * it.quantite).toLocaleString()} F</strong></td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+
+        ${sale.remise_fcfa > 0 ? `
+          <div style="text-align:right; font-size:12px; color:#b45309; margin-top:6px;">
+            Déduction temporaire accordée : -${Number(sale.remise_fcfa).toLocaleString()} FCFA (${sale.motif_remise || 'Remise promotionnelle'})
+          </div>
+        ` : ''}
+
+        <div style="text-align:right; font-size:16px; font-weight:800; margin-top:10px; color:#1e3a8a;">
+          TOTAL PAYÉ : ${Number(sale.total_ttc).toLocaleString()} FCFA
+        </div>
+        <div style="text-align:center; font-size:11px; margin-top:24px; color:#64748b;">
+          ${comp.ticket_footer || 'Merci de votre confiance !'}
+        </div>
+      </div>
+    `;
+  } 
+  else if (type === 'order_deposit') {
+    const order = (typeof dataOrId === 'object' && dataOrId !== null) 
+      ? dataOrId 
+      : customerOrdersList.find(o => o.id === dataOrId);
+    if (!order) return;
+
+    const isLayaway = (order.type_commande === 'PLAN_EPARGNE_MENSUALITES');
+    const versements = (order.versements && order.versements.length > 0) ? order.versements : [
+      {
+        numero_tranche: 1,
+        date: order.date_commande || new Date().toISOString(),
+        montant: order.acompte_verse || 0,
+        mode: order.acompte_reglement?.mode || 'especes',
+        motif: 'Acompte initial de réservation'
+      }
+    ];
+
+    container.innerHTML = `
+      <div class="print-doc">
+        <div class="print-header">
+          <div>
+            <h2 style="font-size:20px; font-weight:800; color:#1e3a8a;">${comp.name}</h2>
+            <div style="font-size:12px; color:#475569;">${comp.slogan}</div>
+            <div style="font-size:12px; margin-top:4px;">${comp.address} • Tél: ${comp.phone}</div>
+          </div>
+          <div style="text-align:right; font-size:12px;">
+            <strong>${isLayaway ? "CARNET D'ÉPARGNE MENSUALITÉS" : "REÇU D'ACOMPTE CLIENT"}</strong><br>
+            Commande N° <strong>${order.order_number}</strong><br>
+            Date d'ouverture : ${new Date(order.date_commande || Date.now()).toLocaleDateString('fr-FR')}
+          </div>
+        </div>
+
+        <div style="background:#fffbeb; border:1px solid #fde68a; padding:12px; border-radius:6px; margin:14px 0;">
+          <div style="font-size:13px;">Client : <strong>${order.client.name}</strong> (Tél: ${order.client.phone || '-'})</div>
+          <div style="font-size:12px; color:#b45309; margin-top:4px;">
+            ${isLayaway 
+              ? "<strong>Modalité :</strong> Paiement par mensualités. La marchandise est réservée et sera enlevée UNIQUEMENT à solde nul." 
+              : `Délai prévisionnel d'approvisionnement : <strong>${order.delai_estime_jours || 2} jours</strong>`}
+          </div>
+        </div>
+
+        <table class="print-table">
+          <thead><tr><th>Désignation Article</th><th>Quantité</th><th>P.U TTC</th><th>Montant Total</th></tr></thead>
+          <tbody>
+            ${(order.items || []).map(it => `
+              <tr>
+                <td><strong>${it.name}</strong> ${it.format ? `(${it.format})` : ''}</td>
+                <td style="text-align:center;">${it.quantite} ${it.unite_vente || ''}</td>
+                <td style="text-align:right;">${Number(it.prix_unitaire_ttc).toLocaleString()} F</td>
+                <td style="text-align:right;">${Number(it.prix_unitaire_ttc * it.quantite).toLocaleString()} F</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+
+        <!-- Historique des tranches de mensualités versées -->
+        <div style="margin:16px 0;">
+          <h4 style="font-size:12px; font-weight:700; color:#1e3a8a; margin-bottom:6px;">Historique des Versements Reçus :</h4>
+          <table class="print-table" style="font-size:11px;">
+            <thead><tr><th>Tranche</th><th>Date & Heure</th><th>Montant Versé</th><th>Mode</th><th>Réf / Motif</th></tr></thead>
+            <tbody>
+              ${versements.map((v, idx, arr) => {
+                const isLatest = (idx === arr.length - 1);
+                return `
+                <tr style="${isLatest ? 'background:#ecfdf5; font-weight:700;' : ''}">
+                  <td>
+                    Tranche N°${v.numero_tranche || (idx + 1)}
+                    ${isLatest ? '<span class="print-new-badge">Nouveau Versement Validé</span>' : ''}
+                  </td>
+                  <td>${new Date(v.date).toLocaleString('fr-FR')}</td>
+                  <td style="font-weight:800; color:#059669; text-align:right;">+${Number(v.montant).toLocaleString()} FCFA</td>
+                  <td><span style="text-transform:uppercase;">${v.mode || 'especes'}</span></td>
+                  <td>${v.motif || v.ref || '-'}</td>
+                </tr>
+              `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+
+        <div style="display:flex; justify-content:flex-end; margin-top:16px;">
+          <div style="text-align:right; font-size:14px; min-width:300px;">
+            <div>Montant Total Commande : <strong>${Number(order.total_ttc).toLocaleString()} FCFA</strong></div>
+            <div style="color:#059669; font-weight:700;">Cumul des Avances Reçues : -${Number(order.cumul_versements || order.acompte_verse).toLocaleString()} FCFA</div>
+            <div style="color:${order.solde_restant === 0 ? '#059669' : '#dc2626'}; font-size:18px; font-weight:800; border-top:2px solid #000; padding-top:4px; margin-top:4px;">
+              SOLDE RESTANT : ${Number(order.solde_restant).toLocaleString()} FCFA
+              ${order.solde_restant === 0 ? '<div style="font-size:12px; color:#059669;">(SOLDE INTÉGRALEMENT PAYÉ)</div>' : ''}
+            </div>
+          </div>
+        </div>
+
+        <div style="display:flex; justify-content:space-between; margin-top:40px; font-size:12px; text-align:center;">
+          <div style="width:200px; border-top:1px solid #333; padding-top:4px;">Signature / Cachet Boutique</div>
+          <div style="width:200px; border-top:1px solid #333; padding-top:4px;">Signature Client</div>
+        </div>
+      </div>
+    `;
+  }
+  else if (type === 'final_invoice') {
+    const order = typeof dataOrId === 'string' ? customerOrdersList.find(o => o.id === dataOrId) : dataOrId;
+    if (!order) return;
+
+    container.innerHTML = `
+      <div class="print-doc">
+        <div class="print-header">
+          <div>
+            <h2 style="font-size:20px; font-weight:800; color:#1e3a8a;">${comp.name}</h2>
+            <div style="font-size:12px; color:#475569;">${comp.address} • Tél: ${comp.phone}</div>
+          </div>
+          <div style="text-align:right; font-size:12px;">
+            <strong>FACTURE FINALE SOLDÉE</strong><br>
+            Facture : <strong>${order.facture_numero || 'FAC-FINAL'}</strong><br>
+            Réf Commande : ${order.order_number}
+          </div>
+        </div>
+
+        <div style="background:#ecfdf5; border:1px solid #a7f3d0; padding:10px; border-radius:6px; margin:14px 0;">
+          Client : <strong>${order.client.name}</strong> • Marchandise intégralement payée & enlevée.
+        </div>
+
+        <table class="print-table">
+          <thead><tr><th>Article</th><th>Quantité</th><th>Total TTC</th></tr></thead>
+          <tbody>
+            ${order.items.map(it => `
+              <tr>
+                <td><strong>${it.name}</strong></td>
+                <td style="text-align:center;">${it.quantite}</td>
+                <td style="text-align:right;">${Number(it.prix_unitaire_ttc * it.quantite).toLocaleString()} FCFA</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+
+        <div style="text-align:right; font-size:14px; margin-top:14px;">
+          <div>Total Facture : <strong>${Number(order.total_ttc).toLocaleString()} FCFA</strong></div>
+          <div style="color:#059669; font-weight:700;">Cumul des Mensualités : ${Number(order.cumul_versements || order.total_ttc).toLocaleString()} FCFA</div>
+          <div style="font-size:18px; font-weight:800; color:#059669; margin-top:6px;">STATUT : SOLDE INTÉGRAL PAYÉ</div>
+        </div>
+      </div>
+    `;
+  }
+  else if (type === 'quote') {
+    const quote = typeof dataOrId === 'string' ? quotesList.find(q => q.id === dataOrId || q.quote_number === dataOrId) : dataOrId;
+    if (!quote) return;
+
+    container.innerHTML = `
+      <div class="print-doc">
+        <div class="print-header">
+          <div>
+            <h2 style="font-size:20px; font-weight:800; color:#1e3a8a;">${comp.name}</h2>
+            <div style="font-size:12px; color:#475569;">${comp.slogan}</div>
+            <div style="font-size:12px; margin-top:4px;">${comp.address} • Tél: ${comp.phone}</div>
+          </div>
+          <div style="text-align:right; font-size:12px;">
+            <strong>FACTURE PROFORMA / DEVIS</strong><br>
+            N° Devis : <strong style="color:#1e3a8a; font-size:14px;">${quote.quote_number}</strong><br>
+            Date : ${new Date(quote.date).toLocaleDateString('fr-FR')}<br>
+            <span style="color:#b45309; font-weight:700;">Validité de l'offre : ${quote.validite_jours || 15} jours</span>
+          </div>
+        </div>
+
+        <div style="display:flex; justify-content:space-between; background:#f8fafc; border:1px solid #cbd5e1; padding:10px; border-radius:6px; margin:14px 0; font-size:12px;">
+          <div>
+            <strong>Destinataire :</strong> ${quote.client.name}<br>
+            ${quote.client.phone ? `Tél : ${quote.client.phone}<br>` : ''}
+            ${quote.client.city ? `Chantier / Ville : ${quote.client.city}<br>` : ''}
+            Établi par : <strong>${quote.vendeur_name}</strong>
+          </div>
+          <div style="text-align:right;">
+            <strong>NUI :</strong> ${comp.niu}<br>
+            <strong>RCCM :</strong> ${comp.rccm}<br>
+            <strong>MTN MoMo :</strong> ${comp.momo_merchant}<br>
+            <strong>Orange Money :</strong> ${comp.om_merchant}
+          </div>
+        </div>
+
+        <table class="print-table">
+          <thead>
+            <tr>
+              <th>Désignation Article / Prestation</th>
+              <th>Format / Type</th>
+              <th style="text-align:center;">Qté</th>
+              <th style="text-align:right;">P.U HT</th>
+              <th style="text-align:right;">Total HT</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${quote.items.map(it => `
+              <tr>
+                <td><strong>${it.name || it.designation}</strong></td>
+                <td>${it.format || it.code || '-'}</td>
+                <td style="text-align:center;">${it.quantite} ${it.unite_vente || ''}</td>
+                <td style="text-align:right;">${Number(it.prix_unitaire_ht).toLocaleString()} F</td>
+                <td style="text-align:right;">${Number(it.prix_unitaire_ht * it.quantite).toLocaleString()} F</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+
+        <div style="display:flex; justify-content:space-between; margin-top:14px;">
+          <div style="font-size:12px; color:#475569; max-width:400px;">
+            ${quote.observations ? `<strong>Conditions & Notes :</strong> ${quote.observations}<br>` : ''}
+            <em>Ce devis est valable pendant ${quote.validite_jours || 15} jours à compter de sa date d'émission. Les prix s'entendent sous réserve de disponibilité des stocks ou variations usine.</em>
+          </div>
+          <div style="text-align:right; font-size:13px; min-width:270px;">
+            <div>Total Brut HT : <strong>${Number(quote.total_ht).toLocaleString()} FCFA</strong></div>
+            ${quote.remise_fcfa > 0 ? `<div style="color:#dc2626;">Remise Accordée : -${Number(quote.remise_fcfa).toLocaleString()} FCFA ${quote.motif_remise ? `(${quote.motif_remise})` : ''}</div>` : ''}
+            <div>Net HT : <strong>${Number(quote.net_ht || (quote.total_ht - (quote.remise_fcfa || 0))).toLocaleString()} FCFA</strong></div>
+            <div>TVA (19,25%) : <strong>${Number(quote.tva_montant).toLocaleString()} FCFA</strong></div>
+            <div style="font-size:16px; font-weight:800; color:#1e3a8a; border-top:2px solid #000; padding-top:4px; margin-top:4px;">
+              TOTAL NET TTC : ${Number(quote.total_ttc).toLocaleString()} FCFA
+            </div>
+            <div style="font-size:12px; color:#64748b; margin-top:2px;">
+              Soit environ : <strong>${quote.total_eur} €</strong> (Taux officiel: 655,957)
+            </div>
+          </div>
+        </div>
+
+        <div style="display:flex; justify-content:space-between; margin-top:40px; font-size:12px; text-align:center;">
+          <div style="width:220px; border-top:1px solid #333; padding-top:4px;">Cachet & Signature ${comp.name || 'GRUND MATERIALS'}</div>
+          <div style="width:220px; border-top:1px solid #333; padding-top:4px;">Bon pour accord (Signature Client)</div>
+        </div>
+      </div>
+    `;
+  }
+
+  document.getElementById('modalPrint').style.display = 'flex';
+}
+
+function closePrintModal() {
+  document.getElementById('modalPrint').style.display = 'none';
+}
+
+function exportData(type) {
+  window.open(`/api/export/csv/${type}`, '_blank');
+}
+
+function populateSettingsForm() {
+  if (!companySettings) return;
+  document.getElementById('setCompanyName').value = companySettings.name || '';
+  document.getElementById('setCompanySlogan').value = companySettings.slogan || '';
+  document.getElementById('setCompanyNiu').value = companySettings.niu || '';
+  document.getElementById('setCompanyRccm').value = companySettings.rccm || '';
+  document.getElementById('setCompanyCentreImpots').value = companySettings.centre_impots || '';
+  document.getElementById('setCompanyPhone').value = companySettings.phone || '';
+  document.getElementById('setCompanyMomo').value = companySettings.momo_merchant || '';
+  document.getElementById('setCompanyOm').value = companySettings.om_merchant || '';
+  document.getElementById('setCompanyAddress').value = companySettings.address || '';
+  document.getElementById('setCompanyEurRate').value = companySettings.eur_rate || 655.957;
+}
+
+async function saveCompanySettings() {
+  const updated = {
+    name: document.getElementById('setCompanyName').value,
+    slogan: document.getElementById('setCompanySlogan').value,
+    niu: document.getElementById('setCompanyNiu').value,
+    rccm: document.getElementById('setCompanyRccm').value,
+    centre_impots: document.getElementById('setCompanyCentreImpots').value,
+    phone: document.getElementById('setCompanyPhone').value,
+    momo_merchant: document.getElementById('setCompanyMomo').value,
+    om_merchant: document.getElementById('setCompanyOm').value,
+    address: document.getElementById('setCompanyAddress').value,
+    eur_rate: parseFloat(document.getElementById('setCompanyEurRate').value) || 655.957
+  };
+
+  const res = await api('/api/company', 'PUT', updated);
+  if (res.success) {
+    companySettings = res.company;
+    applyCompanyBranding(companySettings);
+    populateSettingsForm();
+    showAppToast("Paramètres sauvegardés", `Le nom « ${getCompanyDisplayName()} » et les paramètres société ont été appliqués partout.`, "success");
+  }
+}
+
+/* ==========================================================================
+   GESTION DES CATÉGORIES DANS LES PARAMÈTRES
+   ========================================================================== */
+
+async function loadCategoriesSettings() {
+  const tbody = document.getElementById('tbodyCategoriesSettings');
+  if (!tbody) return;
+  tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:15px; color:#64748b;"><i class="fa-solid fa-spinner fa-spin"></i> Chargement des catégories...</td></tr>';
+
+  try {
+    const res = await api('/api/categories');
+    if (!res.success || !res.categories) {
+      tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; color:#ef4444;">Erreur lors du chargement des catégories.</td></tr>';
+      return;
+    }
+    categoriesList = res.categories;
+    populateCategorySelects();
+
+    if (categoriesList.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; color:#64748b;">Aucune catégorie enregistrée.</td></tr>';
+      return;
+    }
+
+    const typeLabels = {
+      carreau: '<span class="badge" style="background:#e0f2fe; color:#0369a1;"><i class="fa-solid fa-shapes"></i> Carreau</span>',
+      tole: '<span class="badge" style="background:#fef3c7; color:#b45309;"><i class="fa-solid fa-layer-group"></i> Tôle</span>',
+      accessoire: '<span class="badge" style="background:#f3e8ff; color:#7e22ce;"><i class="fa-solid fa-wrench"></i> Accessoire</span>',
+      autre: '<span class="badge" style="background:#f1f5f9; color:#475569;"><i class="fa-solid fa-box"></i> Autre</span>'
+    };
+
+    tbody.innerHTML = categoriesList.map(cat => `
+      <tr>
+        <td>
+          <strong>${cat.name}</strong>
+          ${cat.description ? `<div style="font-size:11px; color:#64748b;">${cat.description}</div>` : ''}
+          <div style="font-size:10px; color:#94a3b8; font-family:monospace;">ID: ${cat.id}</div>
+        </td>
+        <td>${typeLabels[cat.type] || typeLabels.autre}</td>
+        <td style="text-align:center;">
+          <span class="badge" style="background:#e2e8f0; color:#1e293b; font-weight:700;">
+            ${cat.product_count || 0} article(s)
+          </span>
+        </td>
+        <td style="text-align:center; white-space:nowrap;">
+          <button class="btn btn-sm btn-outline-primary" style="padding:3px 8px; font-size:11px; margin-right:4px;" onclick="openCategoryEditModal('${cat.id}')" title="Modifier cette catégorie">
+            <i class="fa-solid fa-pen-to-square"></i> Modifier
+          </button>
+          <button class="btn btn-sm btn-outline-danger" style="padding:3px 8px; font-size:11px;" onclick="deleteCategory('${cat.id}')" title="Supprimer cette catégorie">
+            <i class="fa-solid fa-trash"></i>
+          </button>
+        </td>
+      </tr>
+    `).join('');
+  } catch (err) {
+    console.error("loadCategoriesSettings error:", err);
+    tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; color:#ef4444;">Erreur serveur.</td></tr>';
+  }
+}
+
+function openCategoryEditModal(catId = null) {
+  const modal = document.getElementById('modalCategoryEdit');
+  const title = document.getElementById('modalCategoryEditTitle');
+  const idInput = document.getElementById('editCatId');
+  const nameInput = document.getElementById('editCatName');
+  const typeInput = document.getElementById('editCatType');
+  const descInput = document.getElementById('editCatDesc');
+
+  if (!modal) return;
+
+  if (catId) {
+    const cat = categoriesList.find(c => c.id === catId);
+    if (!cat) return;
+    title.innerHTML = `<i class="fa-solid fa-pen-to-square text-primary"></i> Modifier la Catégorie : ${cat.name}`;
+    idInput.value = cat.id;
+    nameInput.value = cat.name || '';
+    typeInput.value = cat.type || 'autre';
+    descInput.value = cat.description || '';
+  } else {
+    title.innerHTML = `<i class="fa-solid fa-plus text-primary"></i> Nouvelle Catégorie de Matériaux`;
+    idInput.value = '';
+    nameInput.value = '';
+    typeInput.value = 'tole';
+    descInput.value = '';
+  }
+
+  modal.style.display = 'flex';
+  setTimeout(() => nameInput.focus(), 100);
+}
+
+function closeCategoryEditModal() {
+  const modal = document.getElementById('modalCategoryEdit');
+  if (modal) modal.style.display = 'none';
+}
+
+async function submitCategoryEdit() {
+  const id = document.getElementById('editCatId').value;
+  const name = document.getElementById('editCatName').value.trim();
+  const type = document.getElementById('editCatType').value;
+  const description = document.getElementById('editCatDesc').value.trim();
+
+  if (!name) {
+    alert("Veuillez saisir le nom de la catégorie.");
+    return;
+  }
+
+  const payload = { name, type, description };
+  let res;
+  if (id) {
+    res = await api(`/api/categories/${id}`, 'PUT', payload);
+  } else {
+    res = await api('/api/categories', 'POST', payload);
+  }
+
+  if (res.success) {
+    closeCategoryEditModal();
+    await loadCategories();
+    await loadCategoriesSettings();
+    showAppToast("Catégorie Enregistrée", id ? "La catégorie a été mise à jour avec succès." : "Nouvelle catégorie créée avec succès !", "success");
+  } else {
+    alert("Erreur : " + (res.message || "Impossible d'enregistrer la catégorie"));
+  }
+}
+
+async function deleteCategory(catId) {
+  const cat = categoriesList.find(c => c.id === catId);
+  const name = cat ? cat.name : catId;
+
+  if (cat && cat.product_count > 0) {
+    alert(`Impossible de supprimer la catégorie "${name}" car elle contient actuellement ${cat.product_count} article(s). Veuillez d'abord réaffecter ces articles.`);
+    return;
+  }
+
+  if (!confirm(`Êtes-vous certain de vouloir supprimer définitivement la catégorie "${name}" ?`)) {
+    return;
+  }
+
+  const res = await api(`/api/categories/${catId}`, 'DELETE');
+  if (res.success) {
+    showAppToast("Catégorie Supprimée", `La catégorie "${name}" a été supprimée avec succès.`, "info");
+    await loadCategories();
+    await loadCategoriesSettings();
+  } else {
+    alert("Erreur : " + (res.message || "Suppression impossible"));
+  }
+}
+
+function populateCategorySelects() {
+  const prodCat = document.getElementById('prodCategorySelect');
+  if (prodCat && categoriesList.length > 0) {
+    const curVal = prodCat.value;
+    prodCat.innerHTML = categoriesList.map(c => `
+      <option value="${c.id}">${c.name}</option>
+    `).join('');
+    if (curVal && categoriesList.some(c => c.id === curVal)) {
+      prodCat.value = curVal;
+    }
+  }
+}
+
+/* ==========================================================================
+   DICTIONNAIRE PÉDAGOGIQUE & MODAL UNIVERSEL GUIDE & EXPLICATION
+   ========================================================================== */
+
+const FEATURE_GUIDES = {
+  pos: {
+    title: "Caisse & Vente Directe au Comptoir",
+    icon: "fa-cash-register",
+    summary: "Encaissement immédiat au magasin pour les clients présents au comptoir.",
+    content: `
+      <div style="margin-bottom:12px; background:#f8fafc; border-left:4px solid #1e3a8a; padding:10px 14px; border-radius:4px;">
+        <strong>Objectif :</strong> Servir rapidement le client avec les articles disponibles en stock physique dans la boutique, avec génération instantanée du ticket de caisse certifié.
+      </div>
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-tags"></i> 1. Double Grille Tarifaire (Détail vs Gros)</h4>
+      <p>Chaque article dispose de 2 prix configurés :</p>
+      <ul style="margin:4px 0 10px 20px;">
+        <li><strong>Prix Détail TTC :</strong> Pour les particuliers, bricoleurs ou petits achats ponctuels.</li>
+        <li><strong>Prix Gros TTC (BTP / Chantiers) :</strong> Tarif préférentiel négocié pour les entrepreneurs, charpentiers, carreleurs et gros volumes.</li>
+      </ul>
+      <p>Vous pouvez basculer d'un clic en haut du catalogue entre <em>[ 🛒 Prix Détail ]</em> et <em>[ 🏗️ Prix Gros ]</em>, ou cliquer sur le badge de prix d'une ligne du panier pour appliquer le tarif gros uniquement sur cet article.</p>
+
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-floppy-disk"></i> 2. Sauvegarde du Panier en Devis / Proforma</h4>
+      <p>Si le client hésite, doit consulter son maçon ou attend un virement, cliquez sur le bouton <strong>[ 💾 Sauvegarder ce Panier en Devis ]</strong>. Le panier est instantanément archivé dans le module <em>Devis</em> avec une référence proforma imprimable, sans bloquer le stock ni la file d'attente à la caisse.</p>
+
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-percent"></i> 3. Réductions et Déductions Temporaires</h4>
+      <p>Une remise exceptionnelle peut être accordée en saisissant le montant et le motif obligatoire (ex: promotion du mois, geste commercial). La remise apparaît clairement déduite sur le ticket.</p>
+
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-calculator"></i> 4. Calculateur de Chantier Repliable</h4>
+      <p>Le calculateur de surface et de cartons (pour carreaux et tôles) est replié par défaut pour alléger l'écran. Il suffit de cliquer sur <strong>[ 📐 Ouvrir le calculateur ]</strong> pour assister le client dans l'estimation de ses besoins.</p>
+    `
+  },
+  orders: {
+    title: "Commandes Clients, Acomptes & Plan Épargne Mensualités",
+    icon: "fa-bag-shopping",
+    summary: "Gestion des commandes volumineuses avec approvisionnement usine ou paiement échelonné.",
+    content: `
+      <div style="margin-bottom:12px; background:#f8fafc; border-left:4px solid #1e3a8a; padding:10px 14px; border-radius:4px;">
+        <strong>Deux scénarios majeurs sont gérés par cet écran :</strong>
+      </div>
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-truck-ramp-box"></i> Scénario A : Grande Commande Chantier (Approvisionnement Fournisseur)</h4>
+      <p>Le stock de la boutique est insuffisant pour la commande (ex: 200 tôles ou 350 m² de carreaux) :</p>
+      <ol style="margin:4px 0 10px 20px;">
+        <li>La vendeuse encaisse un <strong>acompte de réservation</strong> (généralement 30% à 50%) et remet un reçu officiel.</li>
+        <li>La commande fournisseur est passée (ex: King Steel, Alucam ou importateur).</li>
+        <li>À réception du lot à la boutique, la marchandise est enregistrée en stock puis le client est notifié.</li>
+        <li>Le client vient récupérer sa commande, règle le reliquat restant, et le stock est débité.</li>
+      </ol>
+
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-calendar-check"></i> Scénario B : Plan Épargne Chantier (Paiement en Mensualités / Tontine)</h4>
+      <p>Le client prépare sa toiture ou son carrelage et verse des avances mensuelles selon son budget :</p>
+      <ul style="margin:4px 0 10px 20px;">
+        <li>Cochez l'option <strong>« Plan Épargne Chantier (Paiement par Mensualités) »</strong>.</li>
+        <li>Chaque versement fait l'objet d'un reçu d'acompte avec récapitulatif du cumul payé et du reste à payer.</li>
+        <li><strong>Règle d'or :</strong> Le statut reste bloqué à <em>EN_ATTENTE_SOLDE</em>. Aucun enlèvement de marchandise n'est autorisé tant que la totalité n'est pas soldée à 100%.</li>
+      </ul>
+    `
+  },
+  stock: {
+    title: "Gestion des Stocks & PUMP (Prix Unitaire Moyen Pondéré)",
+    icon: "fa-boxes-stacked",
+    summary: "Réception des marchandises, alertes de réapprovisionnement et valorisation précise du stock.",
+    content: `
+      <div style="margin-bottom:12px; background:#f8fafc; border-left:4px solid #1e3a8a; padding:10px 14px; border-radius:4px;">
+        <strong>Standard de Gestion Idéal : Le PUMP (SYSCOHADA & Normes Comptables Internationales)</strong>
+      </div>
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-chart-line"></i> Pourquoi le PUMP est indispensable lors des hausses fournisseurs ?</h4>
+      <p>Dans le secteur des tôles et carreaux, les prix usine fluctuent constamment (cours de l'aluminium, coût du fret, etc.).</p>
+      <p>Si vous aviez 20 tôles achetées à 3 500 F et que vous recevez 50 tôles à 4 200 F, écraser le prix d'achat à 4 200 F fausserait la valeur du stock initial. À l'inverse, garder 3 500 F ferait sous-estimer le coût des nouvelles tôles et surévaluer artificiellement la marge.</p>
+
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-square-root-variable"></i> Formule Automatisée du PUMP :</h4>
+      <div style="background:#0f172a; color:#38bdf8; padding:10px 14px; border-radius:6px; font-family:monospace; margin:8px 0;">
+        Nouveau PUMP = [(Stock Existant × Ancien PUMP) + (Qté Reçue × Prix Achat Fournisseur)] ÷ (Stock Existant + Qté Reçue)
+      </div>
+      <p>Lors de chaque entrée de stock (bouton <strong>[ + Réception / Entrée Stock ]</strong>), l'application simule en direct le nouveau PUMP et calcule la marge brute unitaire exacte sur le prix détail et le prix gros.</p>
+
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-pen-ruler"></i> Ajustement du Prix de Vente lors d'une hausse :</h4>
+      <p>Pour modifier le prix de vente (détail ou gros) suite à une forte hausse fournisseur, cliquez sur le bouton d'édition <i class="fa-solid fa-pen-to-square"></i> de la fiche article pour réajuster vos grilles en observant le pourcentage de marge nette conservé.</p>
+    `
+  },
+  quotes: {
+    title: "Devis & Factures Proformas",
+    icon: "fa-file-invoice",
+    summary: "Émission de devis pour maîtres d'ouvrage, entreprises BTP et particuliers.",
+    content: `
+      <div style="margin-bottom:12px; background:#f8fafc; border-left:4px solid #1e3a8a; padding:10px 14px; border-radius:4px;">
+        <strong>Tout employé autorisé peut émettre des devis professionnels aux normes camerounaises.</strong>
+      </div>
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-plus-circle"></i> Deux méthodes pour créer un devis :</h4>
+      <ol style="margin:4px 0 10px 20px;">
+        <li><strong>Depuis la Vente Comptoir :</strong> Remplissez le panier, puis cliquez sur <em>[ 💾 Sauvegarder ce Panier en Devis ]</em>.</li>
+        <li><strong>Depuis cet écran Devis :</strong> Cliquez sur le bouton <em>[ + Nouveau Devis / Facture Proforma ]</em> pour composer votre devis ligne par ligne.</li>
+      </ol>
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-arrow-right-arrow-left"></i> Conversion sans ressaisie :</h4>
+      <p>Lorsqu'un client accepte un devis, un simple clic sur <strong>[ Transformer en Vente Directe ]</strong> ou <strong>[ Transformer en Commande avec Acompte ]</strong> recharge automatiquement tous les articles, quantités et prix convenus.</p>
+    `
+  },
+  comptabilite: {
+    title: "Module Comptabilité, Dépenses & Comptes Associés",
+    icon: "fa-book-journal-whills",
+    summary: "Journalisation de toutes les recettes, charges d'exploitation et apports des fondateurs.",
+    content: `
+      <div style="margin-bottom:12px; background:#f8fafc; border-left:4px solid #1e3a8a; padding:10px 14px; border-radius:4px;">
+        <strong>Gestion Complète de la Phase Pré-Démarrage et d'Exploitation :</strong>
+      </div>
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-hand-holding-dollar"></i> 1. Financement par les Partenaires (Cameroun & Europe)</h4>
+      <p>Avant même l'ouverture officielle au public, les partenaires engagent des frais :</p>
+      <ul style="margin:4px 0 10px 20px;">
+        <li><strong>Partenaire Cameroun :</strong> Règlement du loyer commercial, caution, achat du pas-de-porte / fonds de commerce, aménagement de la boutique.</li>
+        <li><strong>Partenaire Europe :</strong> Achat des échantillons d'exposition chez les fabricants, frais de transit, douane ou équipement informatique.</li>
+      </ul>
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-scale-balanced"></i> Quelle est la meilleure pratique recommandée ?</h4>
+      <p>La règle d'or SYSCOHADA : <strong>Enregistrer chaque apport en Compte Courant d'Associé (CCA)</strong> ou en dotation de capital, puis enregistrer immédiatement la dépense avec son libellé exact et la pièce justificative rattachée au partenaire qui a payé.</p>
+      <p>Le module permet de savoir au centime près qui a financé quoi, le total investi par chaque associé, et la quote-part réelle de participation.</p>
+    `
+  },
+  partners: {
+    title: "Comptes Associés, Actionnariat & Fichiers Partenaires",
+    icon: "fa-users-gear",
+    summary: "Suivi des apports au capital, comptes courants d'associés, clients et fournisseurs.",
+    content: `
+      <div style="margin-bottom:12px; background:#f8fafc; border-left:4px solid #1e3a8a; padding:10px 14px; border-radius:4px;">
+        <strong>Transparence Totale entre les Associés :</strong>
+      </div>
+      <p>Cet écran consolide les investissements respectifs du Partenaire Cameroun et de l'Actionnaire Européen :</p>
+      <ul style="margin:4px 0 10px 20px;">
+        <li>Suivi des pourcentages d'actionnariat statutaire et des apports effectifs en numéraire ou en nature.</li>
+        <li>Relevé individuel de compte courant pour chaque associé (historique de toutes les factures réglées pour le compte de la société).</li>
+        <li>Répertoire centralisé des clients et des fournisseurs (King Steel, Alucam, etc.).</li>
+      </ul>
+    `
+  },
+  caisse: {
+    title: "Gestion, Contrôle & Clôture de Caisse",
+    icon: "fa-vault",
+    summary: "Rapprochement quotidien des espèces physiques et des règlements électroniques MTN / Orange.",
+    content: `
+      <div style="margin-bottom:12px; background:#f8fafc; border-left:4px solid #1e3a8a; padding:10px 14px; border-radius:4px;">
+        <strong>Objectif : Zéro écart inexpliqué en fin de journée.</strong>
+      </div>
+      <p>En fin de journée, l'employée procède au comptage physique de la caisse :</p>
+      <ul style="margin:4px 0 10px 20px;">
+        <li>Elle compte les billets et pièces dans le tiroir-caisse et saisit le montant réel constaté.</li>
+        <li>Le système compare instantanément avec le théorique attendu (Ventes directes + Acomptes commandes reçus - Dépenses autorisées).</li>
+        <li>Les soldes MTN MoMo et Orange Money sont vérifiés séparément pour éviter les fraudes.</li>
+        <li>Un <strong>Procès-Verbal de Clôture</strong> est généré et horodaté dans la piste d'audit.</li>
+      </ul>
+    `
+  },
+  settings: {
+    title: "Paramètres Société & Gestion des Catégories",
+    icon: "fa-sliders",
+    summary: "Configuration légale de l'entreprise et gestion personnalisée des familles d'articles.",
+    content: `
+      <div style="margin-bottom:12px; background:#f8fafc; border-left:4px solid #1e3a8a; padding:10px 14px; border-radius:4px;">
+        <strong>Personnalisation intégrale de votre environnement de vente :</strong>
+      </div>
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-shapes"></i> 1. Gestion Dynamique des Catégories</h4>
+      <p>Vous pouvez ajouter de nouvelles familles de matériaux (ex: <em>Tôles Ondulées Zinc, Faïence Murale 20x40, Gouttières PVC & Alu</em>), modifier leurs libellés ou supprimer les catégories inutilisées.</p>
+      <p>La suppression est automatiquement sécurisée : le système refuse la suppression si des articles sont actuellement rattachés à la catégorie pour protéger l'intégrité de vos stocks.</p>
+
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-building"></i> 2. Mentions Légales & Fiscalité Camerounaise</h4>
+      <p>Configurez le Nom commercial, NIU, RCCM, Centre des Impôts et numéros marchands MTN MoMo / Orange Money. Ces données apparaissent automatiquement sur tous vos devis et tickets imprimés.</p>
+    `
+  },
+  dashboard: {
+    title: "Tableau de Bord & Indicateurs Clés de Performance",
+    icon: "fa-chart-pie",
+    summary: "Vision synthétique en temps réel de la santé financière et logistique de la société.",
+    content: `
+      <div style="margin-bottom:12px; background:#f8fafc; border-left:4px solid #1e3a8a; padding:10px 14px; border-radius:4px;">
+        <strong>Pilotage Stratégique pour les Dirigeants et Associés :</strong>
+      </div>
+      <p>Consultez d'un coup d'œil :</p>
+      <ul style="margin:4px 0 10px 20px;">
+        <li><strong>Chiffre d'Affaires du Jour et du Mois :</strong> Ventes comptoir + encaissements de commandes.</li>
+        <li><strong>Marge Brute Réelle :</strong> Calculée à partir des PUMP exacts de chaque lot vendu.</li>
+        <li><strong>Valeur Globale du Stock :</strong> Capital immobilisé en magasin évalué au coût d'achat moyen pondéré.</li>
+        <li><strong>Acomptes & Créances en Cours :</strong> Sommes restant à percevoir sur les commandes et plans d'épargne.</li>
+      </ul>
+    `
+  },
+  audit: {
+    title: "Piste d'Audit & Journal de Sécurité",
+    icon: "fa-shield-halved",
+    summary: "Enregistrement inviolable de chaque mouvement financier et d'inventaire.",
+    content: `
+      <p>Chaque encaissement, modification de prix, entrée de lot, suppression ou remise accordée est tracé avec l'identifiant de l'employé connecté, la date, l'heure et l'empreinte de la transaction pour garantir une transparence irréprochable.</p>
+    `
+  }
+};
+
+FEATURE_GUIDES['sales-history'] = {
+  title: "Historique des Ventes & Encaissements",
+  icon: "fa-clock-rotate-left",
+  summary: "Consultation, réimpression de tickets et analyse des ventes réalisées.",
+  content: `
+    <p>Retrouvez toutes les ventes au comptoir avec pagination optimisée, tri par colonne et moteur de recherche instantané par client, numéro de ticket ou article.</p>
+    <p>Vous pouvez réimprimer un reçu client à tout moment sans réimpacter le stock ni la caisse.</p>
+  `
+};
+
+FEATURE_GUIDES['stock-history'] = {
+  title: "Historique des Mouvements de Stock",
+  icon: "fa-boxes-packing",
+  summary: "Traçabilité des entrées réceptions, sorties comptoir et ajustements d'inventaire.",
+  content: `
+    <p>Chaque entrée de marchandise usine ou sortie boutique est répertoriée avec son lot, son prix fournisseur, le calcul du nouveau PUMP et la référence du Bon de Livraison (BL).</p>
+  `
+};
+
+function openFeatureGuideModal(featureKey) {
+  const normKey = (featureKey || '').toLowerCase();
+  const guide = FEATURE_GUIDES[normKey] || FEATURE_GUIDES[normKey.replace(/-/g, '_')] || FEATURE_GUIDES.pos;
+
+  const titleEl = document.getElementById('guideModalTitle');
+  const bodyEl = document.getElementById('guideModalBody');
+  const modal = document.getElementById('modalFeatureGuide');
+
+  if (!modal || !titleEl || !bodyEl) return;
+
+  titleEl.innerHTML = `<i class="fa-solid ${guide.icon || 'fa-circle-question'} text-primary"></i> ${guide.title}`;
+  bodyEl.innerHTML = `
+    ${guide.summary ? `<div style="font-size:14px; font-weight:600; color:#1e293b; margin-bottom:12px;">${guide.summary}</div>` : ''}
+    ${guide.content}
+  `;
+
+  modal.style.display = 'flex';
+}
+
+function closeFeatureGuideModal() {
+  const modal = document.getElementById('modalFeatureGuide');
+  if (modal) modal.style.display = 'none';
+}
+
+/* ==========================================================================
+   MODULE 1 : COMMANDES FOURNISSEURS & APPROVISIONNEMENTS
+   ========================================================================== */
+let supplierOrdersList = [];
+let pendingBackordersList = [];
+
+async function loadSupplierOrders() {
+  try {
+    const res = await api('/api/supplier-orders');
+    if (res.success) {
+      supplierOrdersList = res.orders || [];
+      pendingBackordersList = res.pending_backorders || [];
+      renderSupplierOrdersTable();
+      renderPendingBackordersTable();
+    }
+  } catch (err) {
+    console.error("loadSupplierOrders error:", err);
+  }
+}
+
+function renderPendingBackordersTable() {
+  const tbody = document.getElementById('tbodyPendingBackorders');
+  const countBadge = document.getElementById('badgePendingBackordersCount');
+  if (!tbody) return;
+
+  if (countBadge) {
+    countBadge.innerText = `${pendingBackordersList.length} article(s) en attente`;
+  }
+
+  if (pendingBackordersList.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:15px; color:#64748b;">Aucun reliquat client en attente d\'approvisionnement fournisseur.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = pendingBackordersList.map(b => `
+    <tr>
+      <td>${b.date ? new Date(b.date).toLocaleDateString('fr-FR') : '-'}</td>
+      <td>
+        <strong>${b.client_name}</strong>
+        ${b.client_phone ? `<div style="font-size:11px; color:#64748b;">${b.client_phone}</div>` : ''}
+      </td>
+      <td><strong>${b.product_name}</strong></td>
+      <td style="text-align:center;">
+        <span class="badge" style="background:#fee2e2; color:#b91c1c; font-weight:700;">
+          ${b.quantite} ${b.unite || ''}
+        </span>
+      </td>
+      <td><span style="font-family:monospace; font-size:11px;">${b.invoice_number || b.order_number || '-'}</span></td>
+      <td>
+        <span class="status-pill ${b.statut === 'PRET_POUR_LIVRAISON' ? 'green' : (b.statut === 'COMMANDE_CHEZ_FOURNISSEUR' ? 'blue' : 'orange')}">
+          ${b.statut === 'PRET_POUR_LIVRAISON' ? 'Prêt en magasin' : (b.statut === 'COMMANDE_CHEZ_FOURNISSEUR' ? 'Commandé usine' : 'À commander')}
+        </span>
+      </td>
+      <td style="text-align:center;">
+        <button class="btn btn-sm btn-outline-primary" style="padding:2px 8px; font-size:11px;" onclick="addBackorderToSupplierOrder('${b.product_id}', '${(b.product_name || '').replace(/'/g, "\\'")}', ${b.quantite})">
+          <i class="fa-solid fa-cart-plus"></i> Commander
+        </button>
+      </td>
+    </tr>
+  `).join('');
+}
+
+function renderSupplierOrdersTable() {
+  const tbody = document.getElementById('tbodySupplierOrdersList');
+  if (!tbody) return;
+
+  const search = (document.getElementById('searchSupplierOrdersInput')?.value || '').toLowerCase();
+  const filtered = supplierOrdersList.filter(o => 
+    (o.order_number && o.order_number.toLowerCase().includes(search)) ||
+    (o.supplier_name && o.supplier_name.toLowerCase().includes(search)) ||
+    (o.motif && o.motif.toLowerCase().includes(search))
+  );
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:20px; color:#64748b;">Aucun bon de commande fournisseur enregistré.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = filtered.map(o => {
+    const isRecu = (o.statut === 'RECU');
+    return `
+      <tr>
+        <td><strong>${o.order_number}</strong></td>
+        <td><strong>${o.supplier_name}</strong></td>
+        <td>${o.date_commande ? new Date(o.date_commande).toLocaleDateString('fr-FR') : '-'}</td>
+        <td>
+          <span style="font-size:12px;">${(o.articles || []).length} référence(s)</span>
+          <div style="font-size:11px; color:#64748b;">${(o.articles || []).map(a => `${a.name} (x${a.quantite})`).join(', ').slice(0, 50)}...</div>
+        </td>
+        <td style="text-align:right;"><strong>${Number(o.total_ht || 0).toLocaleString()} F</strong></td>
+        <td>${o.livraison_prevue || '-'}</td>
+        <td style="text-align:center;">
+          <span class="status-pill ${isRecu ? 'green' : 'orange'}">
+            ${isRecu ? '✓ Réceptionné' : '⏳ En commande'}
+          </span>
+        </td>
+        <td style="text-align:center; white-space:nowrap;">
+          ${!isRecu ? `
+            <button class="btn btn-sm btn-success" style="padding:3px 8px; font-size:11px; margin-right:4px;" onclick="receiveSupplierOrder('${o.id}')" title="Réceptionner le stock & recalculer le PUMP">
+              <i class="fa-solid fa-box-open"></i> Réceptionner
+            </button>
+          ` : `
+            <span style="font-size:11px; color:#15803d; font-weight:600;"><i class="fa-solid fa-check"></i> Stock entré</span>
+          `}
+        </td>
+      </tr>
+    `;
+  }).join('');
+}
+
+let newSupOrderItems = [];
+
+function openNewSupplierOrderModal() {
+  const modal = document.getElementById('modalNewSupplierOrder');
+  if (!modal) return;
+
+  const sel = document.getElementById('supOrderSupplierSelect');
+  if (sel) {
+    sel.innerHTML = suppliersList.map(s => `<option value="${s.id}">${s.name} (${s.specialite || 'Matériaux'})</option>`).join('');
+  }
+
+  document.getElementById('supOrderMotif').value = '';
+  document.getElementById('supOrderDeliveryDate').value = '';
+  newSupOrderItems = [];
+  addSupOrderItemRow();
+  modal.style.display = 'flex';
+}
+
+function closeNewSupplierOrderModal() {
+  const modal = document.getElementById('modalNewSupplierOrder');
+  if (modal) modal.style.display = 'none';
+}
+
+function addBackorderToSupplierOrder(productId, prodName, qty) {
+  openNewSupplierOrderModal();
+  newSupOrderItems = [{
+    product_id: productId,
+    name: prodName,
+    quantite: qty,
+    prix_achat_unitaire: 0
+  }];
+  renderSupOrderItemsTable();
+}
+
+function onSupOrderSupplierChange() {}
+
+function addSupOrderItemRow() {
+  const defaultProd = productsList[0] || {};
+  newSupOrderItems.push({
+    product_id: defaultProd.id || '',
+    name: defaultProd.name || '',
+    quantite: 10,
+    prix_achat_unitaire: defaultProd.dernier_prix_achat || defaultProd.prix_achat_ht || 3500
+  });
+  renderSupOrderItemsTable();
+}
+
+function renderSupOrderItemsTable() {
+  const tbody = document.getElementById('tbodySupOrderItems');
+  if (!tbody) return;
+
+  tbody.innerHTML = newSupOrderItems.map((item, idx) => {
+    const totalLine = (Number(item.quantite) || 0) * (Number(item.prix_achat_unitaire) || 0);
+    return `
+      <tr>
+        <td>
+          <select class="form-control" style="font-size:12px;" onchange="onSupOrderItemProdChange(${idx}, this.value)">
+            ${productsList.map(p => `
+              <option value="${p.id}" ${p.id === item.product_id ? 'selected' : ''}>${p.name} (PUMP: ${p.pump || p.prix_achat_ht || 0} F)</option>
+            `).join('')}
+          </select>
+        </td>
+        <td>
+          <input type="number" class="form-control" style="width:90px;" min="1" value="${item.quantite}" oninput="onSupOrderItemQtyChange(${idx}, this.value)">
+        </td>
+        <td style="text-align:right;">
+          <input type="number" class="form-control" style="width:110px; text-align:right;" value="${item.prix_achat_unitaire}" oninput="onSupOrderItemPriceChange(${idx}, this.value)">
+        </td>
+        <td style="text-align:right; font-weight:700;">
+          ${Number(totalLine).toLocaleString()} F
+        </td>
+        <td style="text-align:center;">
+          <button type="button" class="btn btn-sm btn-danger" style="padding:2px 6px;" onclick="removeSupOrderItemRow(${idx})">
+            <i class="fa-solid fa-trash"></i>
+          </button>
+        </td>
+      </tr>
+    `;
+  }).join('');
+
+  updateSupOrderTotalDisplay();
+}
+
+function onSupOrderItemProdChange(idx, prodId) {
+  const prod = productsList.find(p => p.id === prodId);
+  if (!prod || !newSupOrderItems[idx]) return;
+  newSupOrderItems[idx].product_id = prod.id;
+  newSupOrderItems[idx].name = prod.name;
+  newSupOrderItems[idx].prix_achat_unitaire = prod.dernier_prix_achat || prod.pump || prod.prix_achat_ht || 3500;
+  renderSupOrderItemsTable();
+}
+
+function onSupOrderItemQtyChange(idx, qty) {
+  if (newSupOrderItems[idx]) {
+    newSupOrderItems[idx].quantite = parseFloat(qty) || 0;
+    updateSupOrderTotalDisplay();
+  }
+}
+
+function onSupOrderItemPriceChange(idx, price) {
+  if (newSupOrderItems[idx]) {
+    newSupOrderItems[idx].prix_achat_unitaire = parseFloat(price) || 0;
+    updateSupOrderTotalDisplay();
+  }
+}
+
+function removeSupOrderItemRow(idx) {
+  newSupOrderItems.splice(idx, 1);
+  renderSupOrderItemsTable();
+}
+
+function updateSupOrderTotalDisplay() {
+  let total = 0;
+  newSupOrderItems.forEach(it => {
+    total += (Number(it.quantite) || 0) * (Number(it.prix_achat_unitaire) || 0);
+  });
+  const el = document.getElementById('supOrderTotalDisplay');
+  if (el) el.innerText = Number(total).toLocaleString() + " FCFA";
+}
+
+async function submitNewSupplierOrder() {
+  if (newSupOrderItems.length === 0) {
+    alert("Veuillez ajouter au moins un article.");
+    return;
+  }
+
+  const supplierId = document.getElementById('supOrderSupplierSelect').value;
+  const supplierObj = suppliersList.find(s => s.id === supplierId);
+  const motif = document.getElementById('supOrderMotif').value.trim();
+  const deliveryDate = document.getElementById('supOrderDeliveryDate').value;
+
+  const payload = {
+    supplier_id: supplierId,
+    supplier_name: supplierObj ? supplierObj.name : "Fournisseur Usine",
+    articles: newSupOrderItems,
+    motif: motif,
+    livraison_prevue: deliveryDate,
+    besoins_inclus: newSupOrderItems.map(i => i.product_id)
+  };
+
+  const res = await api('/api/supplier-orders', 'POST', payload);
+  if (res.success) {
+    closeNewSupplierOrderModal();
+    showAppToast("Bon de Commande Créé", `Commande ${res.order.order_number} enregistrée auprès de ${res.order.supplier_name}.`, "success");
+    await loadSupplierOrders();
+  } else {
+    alert("Erreur : " + (res.message || "Impossible d'enregistrer la commande."));
+  }
+}
+
+async function receiveSupplierOrder(orderId) {
+  const order = supplierOrdersList.find(o => o.id === orderId);
+  if (!order) return;
+
+  if (!confirm(`Confirmez-vous la réception physique du stock pour le bon de commande ${order.order_number} (${order.supplier_name}) ?\n\nCette action va :\n1. Incrémenter les stocks en boutique\n2. Recalculer le PUMP de chaque lot\n3. Mettre à disposition les articles commandés par les clients.`)) {
+    return;
+  }
+
+  const res = await api(`/api/supplier-orders/${orderId}/receive`, 'POST');
+  if (res.success) {
+    showAppToast("Stock Réceptionné", res.message, "success", 5000);
+    await loadSupplierOrders();
+    await loadPosCatalog();
+    await loadStockInventory();
+  } else {
+    alert("Erreur : " + (res.message || "Erreur de réception."));
+  }
+}
+
+/* ==========================================================================
+   MODULE 2 : COMMERCIAUX & APPORTEURS D'AFFAIRES
+   ========================================================================== */
+let commerciauxList = [];
+
+async function loadCommerciaux() {
+  try {
+    const res = await api('/api/commerciaux');
+    if (res.success) {
+      commerciauxList = res.commerciaux || [];
+      if (currentUser && currentUser.role === 'commercial') {
+        renderCommercialPersonalDashboard();
+      } else {
+        renderCommerciauxTable();
+        updateCommerciauxKpis();
+      }
+    }
+  } catch (err) {
+    console.error("loadCommerciaux error:", err);
+  }
+}
+
+function renderCommercialPersonalDashboard() {
+  if (!currentUser || currentUser.role !== 'commercial') return;
+
+  const comm = (commerciauxList || []).find(c => 
+    c.id === currentUser.commercial_id || 
+    (c.code_promo && currentUser.code_promo && c.code_promo.toUpperCase() === currentUser.code_promo.toUpperCase())
+  ) || {
+    name: currentUser.name,
+    code_promo: currentUser.code_promo || '---',
+    profession: currentUser.roleLabel || 'Commercial Partenaire BTP',
+    taux_commission: 3.0,
+    nombre_ventes: 0,
+    total_ca_fcfa: 0,
+    total_commissions_fcfa: 0,
+    commissions_payees_fcfa: 0,
+    commissions_dues_fcfa: 0,
+    ventes: [],
+    reglements: []
+  };
+
+  // Header personnel
+  const elWelcome = document.getElementById('commPersonalWelcome');
+  if (elWelcome) elWelcome.innerText = `Bienvenue, ${comm.name} !`;
+
+  const elProf = document.getElementById('commPersonalProfession');
+  if (elProf) elProf.innerText = comm.profession || 'Partenaire Commercial';
+
+  const elCode = document.getElementById('commPersonalCode');
+  if (elCode) elCode.innerText = comm.code_promo || '---';
+
+  const elTaux = document.getElementById('commPersonalTaux');
+  if (elTaux) elTaux.innerText = `Commission convenue : ${comm.taux_commission || 3}% sur chaque vente`;
+
+  // Micro-KPIs personnels
+  const elVentesCount = document.getElementById('commPersonalVentesCount');
+  if (elVentesCount) elVentesCount.innerText = comm.ventes ? comm.ventes.length : 0;
+
+  const elCA = document.getElementById('commPersonalTotalCA');
+  if (elCA) elCA.innerText = Number(comm.total_ca_fcfa || 0).toLocaleString() + ' F';
+
+  const elCommTot = document.getElementById('commPersonalTotalCommissions');
+  if (elCommTot) elCommTot.innerText = Number(comm.total_commissions_fcfa || 0).toLocaleString() + ' F';
+
+  const elPayees = document.getElementById('commPersonalPayees');
+  if (elPayees) elPayees.innerText = Number(comm.commissions_payees_fcfa || 0).toLocaleString() + ' F';
+
+  const elDues = document.getElementById('commPersonalDues');
+  if (elDues) elDues.innerText = Number(comm.commissions_dues_fcfa || 0).toLocaleString() + ' F';
+
+  // Table des ventes : STRICTEMENT ANONYMISÉE POUR LE COMMERCIAL
+  // L'artisan voit l'ID client (ex: CLI-002) et le numéro de facture, SANS aucun nom ni détail client.
+  const tbodySales = document.getElementById('tbodyCommercialPersonalSales');
+  if (tbodySales) {
+    if (!comm.ventes || comm.ventes.length === 0) {
+      tbodySales.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:18px; color:#64748b;">Aucune vente enregistrée avec votre code parrainage pour le moment. Partagez votre carte de visite avec vos clients chantiers !</td></tr>';
+    } else {
+      tbodySales.innerHTML = comm.ventes.map(v => `
+        <tr>
+          <td><strong>${v.invoice_number}</strong></td>
+          <td>${v.date ? new Date(v.date).toLocaleDateString('fr-FR') : '-'}</td>
+          <td>
+            <span class="badge" style="background:#e0f2fe; color:#0369a1; font-weight:800; font-family:monospace; padding:3px 8px;">
+              <i class="fa-solid fa-user-shield"></i> ${v.client_id || 'CLI-' + v.id.slice(-4)}
+            </span>
+          </td>
+          <td style="text-align:right;"><strong>${Number(v.total_ttc || 0).toLocaleString()} FCFA</strong></td>
+          <td style="text-align:right; font-weight:800; color:#0284c7;">+${Number(v.commission_fcfa || 0).toLocaleString()} FCFA</td>
+          <td style="text-align:center;"><span class="status-pill green">Validée</span></td>
+        </tr>
+      `).join('');
+    }
+  }
+
+  // Table des règlements de commissions perçus
+  const tbodyPayouts = document.getElementById('tbodyCommercialPersonalPayouts');
+  if (tbodyPayouts) {
+    if (!comm.reglements || comm.reglements.length === 0) {
+      tbodyPayouts.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:18px; color:#64748b;">Aucun versement de commission perçu à ce jour.</td></tr>';
+    } else {
+      tbodyPayouts.innerHTML = comm.reglements.map(r => `
+        <tr>
+          <td><strong>${r.numero_ecriture || '-'}</strong></td>
+          <td>${r.date ? new Date(r.date).toLocaleDateString('fr-FR') : '-'}</td>
+          <td style="text-align:right; font-weight:800; color:#059669;">+${Number(r.montant || 0).toLocaleString()} FCFA</td>
+          <td><span class="status-pill purple">${r.mode_reglement || 'Espèces Caisse'}</span></td>
+          <td><span style="font-family:monospace; font-size:11px; color:#64748b;">${r.reference_piece || '-'}</span></td>
+        </tr>
+      `).join('');
+    }
+  }
+}
+
+function updateCommerciauxKpis() {
+  const activeCount = commerciauxList.filter(c => c.statut !== 'inactif').length;
+  const totalVentes = commerciauxList.reduce((acc, c) => acc + (c.nombre_ventes || 0), 0);
+  const totalCA = commerciauxList.reduce((acc, c) => acc + (c.total_ca_fcfa || 0), 0);
+  const totalComm = commerciauxList.reduce((acc, c) => acc + (c.total_commissions_fcfa || 0), 0);
+  const payees = commerciauxList.reduce((acc, c) => acc + (c.commissions_payees_fcfa || 0), 0);
+  const dues = commerciauxList.reduce((acc, c) => acc + (c.commissions_dues_fcfa || 0), 0);
+
+  const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.innerText = val; };
+  setTxt('kpiCommTotal', activeCount);
+  setTxt('kpiCommVentesCount', totalVentes);
+  setTxt('kpiCommTotalCA', Number(totalCA).toLocaleString() + ' F');
+  setTxt('kpiCommTotalCommissions', Number(totalComm).toLocaleString() + ' F');
+  setTxt('kpiCommPayees', Number(payees).toLocaleString() + ' F');
+  setTxt('kpiCommDues', Number(dues).toLocaleString() + ' F');
+
+  const badge = document.getElementById('badgeCommerciauxCount');
+  if (badge) badge.innerText = activeCount;
+}
+
+function renderCommerciauxTable() {
+  const tbody = document.getElementById('tbodyCommerciauxList');
+  if (!tbody) return;
+
+  const search = (document.getElementById('searchCommerciauxInput')?.value || '').toLowerCase();
+  const filtered = commerciauxList.filter(c => 
+    (c.name && c.name.toLowerCase().includes(search)) ||
+    (c.code_promo && c.code_promo.toLowerCase().includes(search)) ||
+    (c.profession && c.profession.toLowerCase().includes(search))
+  );
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="11" style="text-align:center; padding:20px; color:#64748b;">Aucun commercial ou apporteur d\'affaires enregistré.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = filtered.map(c => `
+    <tr>
+      <td>
+        <span class="badge" style="background:#e0f2fe; color:#0369a1; font-weight:800; font-family:monospace; font-size:12px;">
+          ${c.code_promo}
+        </span>
+      </td>
+      <td>
+        <strong>${c.name}</strong>
+        ${c.type_apporteur === 'CLIENT_PARRAIN'
+          ? `<span class="badge" style="background:#fef3c7; color:#b45309; border:1px solid #f59e0b; font-size:9.5px; margin-left:4px;">⭐ Client Parrain</span>`
+          : `<span class="badge" style="background:#e0f2fe; color:#0369a1; font-size:9.5px; margin-left:4px;">Pro / Artisan</span>`}
+        ${c.client_id ? `<div><a href="#client-detail?id=${c.client_id}" onclick="event.preventDefault(); navigateTo('client-detail', { id: '${c.client_id}' });" style="font-size:10.5px; color:#2563eb; text-decoration:underline;">Voir sa fiche client</a></div>` : ''}
+        ${c.notes ? `<div style="font-size:11px; color:#64748b;">${c.notes}</div>` : ''}
+      </td>
+      <td>${c.profession || 'Artisan / Prescripteur'}</td>
+      <td>${c.phone || '-'}</td>
+      <td style="text-align:center;"><strong>${c.taux_commission || 3}%</strong></td>
+      <td style="text-align:center;">
+        <span class="badge" style="background:#f1f5f9; color:#1e293b; font-weight:700;">
+          ${c.nombre_ventes || 0}
+        </span>
+      </td>
+      <td style="text-align:right;"><strong>${Number(c.total_ca_fcfa || 0).toLocaleString()} F</strong></td>
+      <td style="text-align:right; font-weight:700; color:#1e3a8a;">${Number(c.total_commissions_fcfa || 0).toLocaleString()} F</td>
+      <td style="text-align:right; color:#059669;">${Number(c.commissions_payees_fcfa || 0).toLocaleString()} F</td>
+      <td style="text-align:right; font-weight:800; color:${(c.commissions_dues_fcfa || 0) > 0 ? '#dc2626' : '#64748b'};">
+        ${Number(c.commissions_dues_fcfa || 0).toLocaleString()} F
+      </td>
+      <td style="text-align:center; white-space:nowrap;">
+        <button class="btn btn-sm btn-outline-info" style="padding:2px 7px; font-size:11px; margin-right:3px; background:#f0f9ff; color:#0369a1; border-color:#bae6fd;" onclick="openBusinessCardModal('${c.id}')" title="Générer et télécharger la Carte de Visite Recto-Verso avec QR Code">
+          <i class="fa-solid fa-id-card"></i> Carte
+        </button>
+        <button class="btn btn-sm btn-outline-primary" style="padding:2px 7px; font-size:11px; margin-right:3px;" onclick="openCommercialDetailModal('${c.id}')" title="Voir l'historique et les ventes">
+          <i class="fa-solid fa-eye"></i> Fiche
+        </button>
+        ${(c.commissions_dues_fcfa || 0) > 0 ? `
+          <button class="btn btn-sm btn-success" style="padding:2px 7px; font-size:11px; margin-right:3px;" onclick="openPayCommissionModal('${c.id}')" title="Payer la commission dûe">
+            <i class="fa-solid fa-hand-holding-dollar"></i> Payer
+          </button>
+        ` : ''}
+        <button class="btn btn-sm btn-outline-secondary" style="padding:2px 6px; font-size:11px;" onclick="openCommercialEditModal('${c.id}')" title="Modifier">
+          <i class="fa-solid fa-pen"></i>
+        </button>
+      </td>
+    </tr>
+  `).join('');
+}
+
+function openCommercialEditModal(commId = null) {
+  const modal = document.getElementById('modalCommercialEdit');
+  const title = document.getElementById('modalCommercialEditTitle');
+  if (!modal) return;
+
+  if (commId) {
+    const c = commerciauxList.find(it => it.id === commId);
+    if (!c) return;
+    title.innerHTML = `<i class="fa-solid fa-pen text-primary"></i> Modifier l'Apporteur : ${c.name}`;
+    document.getElementById('editCommId').value = c.id;
+    document.getElementById('editCommName').value = c.name || '';
+    document.getElementById('editCommPhone').value = c.phone || '';
+    document.getElementById('editCommProfession').value = c.profession || '';
+    document.getElementById('editCommCode').value = c.code_promo || '';
+    document.getElementById('editCommTaux').value = c.taux_commission || 3.0;
+    document.getElementById('editCommStatut').value = c.statut || 'actif';
+    document.getElementById('editCommNotes').value = c.notes || '';
+  } else {
+    title.innerHTML = `<i class="fa-solid fa-user-plus text-primary"></i> Nouvel Apporteur d'Affaires / Prescripteur`;
+    document.getElementById('editCommId').value = '';
+    document.getElementById('editCommName').value = '';
+    document.getElementById('editCommPhone').value = '';
+    document.getElementById('editCommProfession').value = '';
+    document.getElementById('editCommCode').value = '';
+    document.getElementById('editCommTaux').value = 3.0;
+    document.getElementById('editCommStatut').value = 'actif';
+    document.getElementById('editCommNotes').value = '';
+  }
+
+  modal.style.display = 'flex';
+}
+
+function closeCommercialEditModal() {
+  const modal = document.getElementById('modalCommercialEdit');
+  if (modal) modal.style.display = 'none';
+}
+
+async function submitCommercialEdit() {
+  const id = document.getElementById('editCommId').value;
+  const name = document.getElementById('editCommName').value.trim();
+  const phone = document.getElementById('editCommPhone').value.trim();
+  const profession = document.getElementById('editCommProfession').value.trim();
+  const code_promo = document.getElementById('editCommCode').value.trim().toUpperCase();
+  const taux = parseFloat(document.getElementById('editCommTaux').value) || 3.0;
+  const statut = document.getElementById('editCommStatut').value;
+  const notes = document.getElementById('editCommNotes').value.trim();
+
+  if (!name || !code_promo) {
+    alert("Veuillez renseigner au moins le nom et le code promo.");
+    return;
+  }
+
+  const payload = { name, phone, profession, code_promo, taux_commission: taux, statut, notes };
+  let res;
+  if (id) {
+    res = await api(`/api/commerciaux/${id}`, 'PUT', payload);
+  } else {
+    res = await api('/api/commerciaux', 'POST', payload);
+  }
+
+  if (res.success) {
+    closeCommercialEditModal();
+    showAppToast("Enregistré", id ? "Apporteur mis à jour." : "Nouvel apporteur créé avec succès !", "success");
+    await loadCommerciaux();
+  } else {
+    alert("Erreur : " + (res.message || "Impossible d'enregistrer l'apporteur."));
+  }
+}
+
+let activeDetailCommercialId = null;
+
+function showCommerciauxGlobalList() {
+  const globalHeader = document.getElementById('commerciauxGlobalHeader');
+  const globalKpis = document.getElementById('commerciauxGlobalKpis');
+  const globalTable = document.getElementById('commerciauxGlobalTableCard');
+  const personalView = document.getElementById('commercialPersonalView');
+  const detailView = document.getElementById('viewCommercialDetail');
+
+  if (currentUser && currentUser.role === 'commercial') {
+    if (globalHeader) globalHeader.style.display = 'none';
+    if (globalKpis) globalKpis.style.display = 'none';
+    if (globalTable) globalTable.style.display = 'none';
+    if (personalView) personalView.style.display = 'block';
+    if (detailView) detailView.style.display = 'none';
+    renderCommercialPersonalDashboard();
+    return;
+  }
+
+  if (globalHeader) globalHeader.style.display = 'flex';
+  if (globalKpis) globalKpis.style.display = 'grid';
+  if (globalTable) globalTable.style.display = 'block';
+  if (personalView) personalView.style.display = 'none';
+  if (detailView) detailView.style.display = 'none';
+  renderCommerciauxTable();
+  updateCommerciauxKpis();
+}
+
+function openCommercialDetailPage(commId, pushHash = true) {
+  const c = (commerciauxList || []).find(it => it.id === commId);
+  if (!c) {
+    showAppToast("Commercial introuvable", "Impossible de trouver la fiche de cet apporteur.", "warning");
+    return;
+  }
+
+  activeDetailCommercialId = c.id;
+
+  // S'assurer qu'on est sur l'écran tab-commerciaux
+  switchTab('tab-commerciaux');
+
+  // Masquer la vue liste / kpis globaux
+  const globalHeader = document.getElementById('commerciauxGlobalHeader');
+  const globalKpis = document.getElementById('commerciauxGlobalKpis');
+  const globalTable = document.getElementById('commerciauxGlobalTableCard');
+  const personalView = document.getElementById('commercialPersonalView');
+  const detailView = document.getElementById('viewCommercialDetail');
+
+  if (globalHeader) globalHeader.style.display = 'none';
+  if (globalKpis) globalKpis.style.display = 'none';
+  if (globalTable) globalTable.style.display = 'none';
+  if (personalView) personalView.style.display = 'none';
+  if (detailView) detailView.style.display = 'flex';
+
+  // Remplir les informations d'en-tête
+  document.getElementById('pageCommDetailName').innerText = c.name;
+  document.getElementById('pageCommDetailCode').innerText = c.code_promo || '---';
+  document.getElementById('pageCommDetailProfession').innerText = c.profession || 'Prescripteur BTP';
+  document.getElementById('pageCommDetailTaux').innerText = (c.taux_commission || 3) + '%';
+  document.getElementById('pageCommDetailPhone').innerText = c.phone || 'Non renseigné';
+
+  // Remplir les KPIs
+  document.getElementById('pageCommVentesCount').innerText = `${c.nombre_ventes || 0} vente(s)`;
+  document.getElementById('pageCommTotalCA').innerText = `${Number(c.total_ca_fcfa || 0).toLocaleString()} FCFA`;
+  document.getElementById('pageCommTotalCommissions').innerText = `${Number(c.total_commissions_fcfa || 0).toLocaleString()} FCFA`;
+  document.getElementById('pageCommPayees').innerText = `${Number(c.commissions_payees_fcfa || 0).toLocaleString()} FCFA`;
+  document.getElementById('pageCommDues').innerText = `${Number(c.commissions_dues_fcfa || 0).toLocaleString()} FCFA`;
+
+  // Bouton verser commission
+  const btnPay = document.getElementById('btnPagePayCommission');
+  if (btnPay) {
+    btnPay.style.display = (c.commissions_dues_fcfa || 0) > 0 ? 'inline-flex' : 'none';
+  }
+
+  // Historique des ventes
+  const tbodySales = document.getElementById('tbodyPageCommSalesHistory');
+  const counterSales = document.getElementById('pageCommSalesCounter');
+  if (tbodySales) {
+    if (!c.ventes || c.ventes.length === 0) {
+      tbodySales.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:15px; color:#64748b;">Aucune vente enregistrée avec ce code promo pour le moment.</td></tr>';
+      if (counterSales) counterSales.innerText = '0 vente';
+    } else {
+      if (counterSales) counterSales.innerText = `${c.ventes.length} vente(s)`;
+      tbodySales.innerHTML = c.ventes.map(v => `
+        <tr>
+          <td><strong style="color:#1e3a8a;">${v.invoice_number}</strong></td>
+          <td>${v.date ? new Date(v.date).toLocaleDateString('fr-FR') : '-'}</td>
+          <td><strong>${v.client_name || 'Client anonymisé'}</strong></td>
+          <td style="text-align:right;">${Number(v.total_ttc || 0).toLocaleString()} FCFA</td>
+          <td style="text-align:right; font-weight:700; color:#059669;">+${Number(v.commission_fcfa || 0).toLocaleString()} FCFA</td>
+          <td style="text-align:center;">
+            <button class="btn btn-sm btn-outline-secondary" style="padding:2px 6px; font-size:11px;" onclick="printSaleById('${v.id}')" title="Voir Facture">
+              <i class="fa-solid fa-receipt"></i>
+            </button>
+          </td>
+        </tr>
+      `).join('');
+    }
+  }
+
+  // Historique des règlements
+  const tbodyPayouts = document.getElementById('tbodyPageCommPayoutsHistory');
+  if (tbodyPayouts) {
+    if (!c.reglements || c.reglements.length === 0) {
+      tbodyPayouts.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:15px; color:#64748b;">Aucun versement de commission enregistré pour le moment.</td></tr>';
+    } else {
+      tbodyPayouts.innerHTML = c.reglements.map(r => `
+        <tr>
+          <td><strong>${r.numero_ecriture || '-'}</strong></td>
+          <td>${r.date ? new Date(r.date).toLocaleDateString('fr-FR') : '-'}</td>
+          <td style="text-align:right; font-weight:700; color:#059669;">${Number(r.montant || 0).toLocaleString()} FCFA</td>
+          <td><span class="status-pill blue">${r.compte_label || r.compte || 'Caisse'}</span></td>
+          <td>${r.reference_piece || '-'}</td>
+        </tr>
+      `).join('');
+    }
+  }
+
+  if (pushHash && window.location.hash !== `#commercial-detail?id=${c.id}`) {
+    if (history.pushState) {
+      history.pushState(null, null, `#commercial-detail?id=${c.id}`);
+    } else {
+      window.location.hash = `#commercial-detail?id=${c.id}`;
+    }
+  }
+}
+
+function openCommercialDetailModal(commId) {
+  openCommercialDetailPage(commId, true);
+}
+
+function closeCommercialDetailModal() {
+  navigateTo('commerciaux');
+}
+
+function openPayCommissionFromDetail() {
+  if (activeDetailCommercialId) {
+    openPayCommissionModal(activeDetailCommercialId);
+  }
+}
+
+/* ==========================================================================
+   PAGES DÉDIÉES RÉELLES : FICHE CLIENT & FICHE FOURNISSEUR (SANS MODALE)
+   ========================================================================== */
+let activeDetailClientId = null;
+
+function openClientDetailPage(clientId, pushHash = true) {
+  const client = (clientsList || []).find(it => it.id === clientId);
+  if (!client) {
+    showAppToast("Client introuvable", "Impossible de charger la fiche de ce client.", "warning");
+    return;
+  }
+
+  activeDetailClientId = client.id;
+
+  // Basculer sur l'écran tab-partners
+  switchTab('tab-partners');
+
+  // Masquer les autres sous-vues partenaires
+  const subViews = ['viewPartnersClients', 'viewPartnersCredits', 'viewPartnersLayaways', 'viewPartnersSuppliers', 'viewPartnersSupplierDetail'];
+  subViews.forEach(v => {
+    const el = document.getElementById(v);
+    if (el) el.style.display = 'none';
+  });
+
+  const detailView = document.getElementById('viewPartnersClientDetail');
+  if (detailView) detailView.style.display = 'flex';
+
+  // Remplir l'en-tête
+  document.getElementById('pageClientDetailName').innerText = client.name;
+  document.getElementById('pageClientDetailType').innerText = client.category_name || (client.niu ? 'Professionnel BTP' : 'Client Particulier');
+  document.getElementById('pageClientDetailId').innerText = client.id;
+  document.getElementById('pageClientDetailPhone').innerText = client.phone || 'Non renseigné';
+
+  // Remplir les cartes métadonnées
+  document.getElementById('pageClientPhoneDisplay').innerText = client.phone || 'Non renseigné';
+  document.getElementById('pageClientCityDisplay').innerText = `${client.city || 'Douala'}${client.address ? ' — ' + client.address : ''}`;
+  document.getElementById('pageClientNiuDisplay').innerText = client.niu || 'Particulier (Sans NIU)';
+
+  // Calcul des ventes et crédits associés
+  const clientSales = (completedSalesList || []).filter(s => {
+    return (s.client_id && s.client_id === client.id) ||
+           (s.client && s.client.id === client.id) ||
+           (s.client && s.client.name && s.client.name.toLowerCase() === client.name.toLowerCase());
+  });
+
+  const totalPurchases = clientSales.reduce((sum, s) => sum + (Number(s.total_ttc) || 0), 0);
+  document.getElementById('pageClientTotalPurchasesDisplay').innerText = `${Number(totalPurchases).toLocaleString()} FCFA`;
+
+  // Calcul du solde de crédit dû
+  const clientCredits = (clientCreditsList || []).filter(c => {
+    return (c.client_id && c.client_id === client.id) ||
+           (c.client_name && c.client_name.toLowerCase() === client.name.toLowerCase());
+  });
+
+  const totalOutstandingCredit = clientCredits.reduce((sum, c) => {
+    if (c.statut !== 'SOLDE') {
+      return sum + (Number(c.solde_restant_du) || 0);
+    }
+    return sum;
+  }, 0);
+
+  const credDisplay = document.getElementById('pageClientOutstandingCreditDisplay');
+  credDisplay.innerText = `${Number(totalOutstandingCredit).toLocaleString()} FCFA`;
+  credDisplay.style.color = totalOutstandingCredit > 0 ? '#dc2626' : '#059669';
+
+  // Bouton direct pour payer le crédit
+  const btnPayCredit = document.getElementById('btnPageClientPayCredit');
+  if (btnPayCredit) {
+    btnPayCredit.style.display = totalOutstandingCredit > 0 ? 'inline-flex' : 'none';
+  }
+
+  // Statut Client Parrain / Commercial (1% par défaut)
+  const linkedComm = (commerciauxList || []).find(cm =>
+    (cm.client_id && cm.client_id === client.id) ||
+    (client.commercial_id && cm.id === client.commercial_id)
+  );
+  const btnPromote = document.getElementById('btnPageClientPromoteCommercial');
+  const referralBanner = document.getElementById('pageClientReferralBanner');
+  const isGenericClient = Boolean(client.is_default || client.id === 'CLI-001');
+
+  if (linkedComm) {
+    if (btnPromote) btnPromote.style.display = 'none';
+    if (referralBanner) {
+      referralBanner.style.display = 'block';
+      const elCode = document.getElementById('pageClientPromoCodeDisplay');
+      const elRate = document.getElementById('pageClientPromoRateDisplay');
+      const elAvoir = document.getElementById('pageClientAvoirDisplay');
+      if (elCode) elCode.innerText = linkedComm.code_promo || '---';
+      if (elRate) elRate.innerText = `${linkedComm.taux_commission || 1}%`;
+      if (elAvoir) elAvoir.innerText = `${Number(client.avoir_disponible || 0).toLocaleString()} FCFA`;
+    }
+  } else {
+    if (referralBanner) referralBanner.style.display = 'none';
+    if (btnPromote) btnPromote.style.display = isGenericClient ? 'none' : 'inline-flex';
+  }
+
+  // Historique des factures et ventes
+  const tbodySales = document.getElementById('tbodyPageClientSales');
+  const counterSales = document.getElementById('pageClientSalesCounter');
+  if (tbodySales) {
+    if (clientSales.length === 0) {
+      tbodySales.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:15px; color:#64748b;">Aucun achat enregistré pour ce client pour le moment.</td></tr>';
+      if (counterSales) counterSales.innerText = '0 facture';
+    } else {
+      if (counterSales) counterSales.innerText = `${clientSales.length} facture(s)`;
+      tbodySales.innerHTML = clientSales.map(s => {
+        const resteDu = Number(s.credit_reste_a_payer || 0);
+        const mode = (s.reglement && s.reglement.mode ? s.reglement.mode : 'especes').toUpperCase();
+        return `
+          <tr>
+            <td><strong style="color:#1e3a8a;">${s.invoice_number}</strong></td>
+            <td><small>${new Date(s.date).toLocaleString('fr-FR')}</small></td>
+            <td style="text-align:right; font-weight:700;">${Number(s.total_ttc).toLocaleString()} FCFA</td>
+            <td style="text-align:right; color:#059669;">${Number(s.montant_paye_immediat !== undefined ? s.montant_paye_immediat : s.total_ttc).toLocaleString()} FCFA</td>
+            <td style="text-align:right; font-weight:700; color:${resteDu > 0 ? '#dc2626' : '#64748b'};">${resteDu > 0 ? Number(resteDu).toLocaleString() + ' F' : '-'}</td>
+            <td><span class="status-pill gray">${mode}</span></td>
+            <td style="text-align:center;"><span class="status-pill ${resteDu > 0 ? 'amber' : 'green'}">${resteDu > 0 ? 'Crédit En Cours' : 'Réglé'}</span></td>
+            <td style="text-align:center;">
+              <button class="btn btn-sm btn-outline-secondary" style="padding:2px 6px; font-size:11px;" onclick="printSaleById('${s.id}')" title="Imprimer ou Afficher Facture">
+                <i class="fa-solid fa-print"></i> Reçu
+              </button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+  }
+
+  // Historique des crédits
+  const tbodyCredits = document.getElementById('tbodyPageClientCredits');
+  if (tbodyCredits) {
+    if (clientCredits.length === 0) {
+      tbodyCredits.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:15px; color:#64748b;">Aucun dossier de crédit client ouvert pour cet acheteur.</td></tr>';
+    } else {
+      tbodyCredits.innerHTML = clientCredits.map(c => {
+        const isSolde = c.statut === 'SOLDE';
+        return `
+          <tr>
+            <td><strong>${c.invoice_number || '-'}</strong></td>
+            <td>${c.date_vente ? new Date(c.date_vente).toLocaleDateString('fr-FR') : '-'}</td>
+            <td><span class="badge" style="background:#fef3c7; color:#b45309;">${c.date_echeance ? new Date(c.date_echeance).toLocaleDateString('fr-FR') : 'Non définie'}</span></td>
+            <td style="text-align:right;">${Number(c.montant_credit_initial || 0).toLocaleString()} FCFA</td>
+            <td style="text-align:right; color:#059669; font-weight:700;">${Number(c.montant_deja_paye || 0).toLocaleString()} FCFA</td>
+            <td style="text-align:right; color:${isSolde ? '#059669' : '#dc2626'}; font-weight:800;">${Number(c.solde_restant_du || 0).toLocaleString()} FCFA</td>
+            <td style="text-align:center;"><span class="status-pill ${isSolde ? 'green' : 'red'}">${isSolde ? 'SOLDÉ' : 'EN COURS'}</span></td>
+            <td style="text-align:center;">
+              ${!isSolde ? `
+                <button class="btn btn-sm btn-success" style="padding:2px 8px; font-size:11px;" onclick="openCollectCreditModal('${c.id}')" title="Encaisser un versement">
+                  <i class="fa-solid fa-hand-holding-dollar"></i> Encaisser
+                </button>
+              ` : `
+                <span style="color:#059669; font-size:12px;"><i class="fa-solid fa-check-circle"></i> Clôturé</span>
+              `}
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+  }
+
+  if (pushHash && window.location.hash !== `#client-detail?id=${client.id}`) {
+    if (history.pushState) {
+      history.pushState(null, null, `#client-detail?id=${client.id}`);
+    } else {
+      window.location.hash = `#client-detail?id=${client.id}`;
+    }
+  }
+}
+
+function openSaleForClientFromDetail() {
+  if (activeDetailClientId) {
+    serveClientAtPos(activeDetailClientId);
+  } else {
+    navigateTo('ventes');
+  }
+}
+
+function openCreditPayForClientFromDetail() {
+  if (!activeDetailClientId) return;
+  const client = clientsList.find(c => c.id === activeDetailClientId);
+  if (!client) return;
+  const clientCredit = clientCreditsList.find(c => (c.client_id === client.id || c.client_name === client.name) && c.statut !== 'SOLDE');
+  if (clientCredit) {
+    openCollectCreditModal(clientCredit.id);
+  } else {
+    navigateTo('credits');
+  }
+}
+
+function openQuoteForClientFromDetail() {
+  navigateTo('quotes');
+  if (activeDetailClientId) {
+    setTimeout(() => {
+      const sel = document.getElementById('quoteClientSelect');
+      if (sel) sel.value = activeDetailClientId;
+    }, 150);
+  }
+}
+
+async function promoteActiveClientToCommercial() {
+  if (!activeDetailClientId) return;
+  const client = (clientsList || []).find(c => c.id === activeDetailClientId);
+  if (!client) return;
+
+  const res = await api(`/api/clients/${client.id}/promote-commercial`, 'POST', { taux_commission: 1 });
+  if (res.success && res.commercial) {
+    await Promise.all([loadClients(), loadCommerciaux(), loadUsers()]);
+    openClientDetailPage(client.id, false);
+    const pinTxt = (res.user && res.user.pin) ? ` | Code PIN Espace Commercial : ${res.user.pin}` : '';
+    showAppToast(
+      "Client Activé comme Commercial Parrain (1%)",
+      `${client.name} dispose désormais du code promo ${res.commercial.code_promo} (Commission 1%)${pinTxt}. Vous pouvez lui envoyer sa carte QR Code sur WhatsApp !`,
+      "success",
+      7000
+    );
+  } else {
+    showAppToast("Activation impossible", res.message || "Erreur lors de la promotion du client.", "error", 4500);
+  }
+}
+
+function getLinkedCommercialForActiveClient() {
+  if (!activeDetailClientId) return null;
+  const client = (clientsList || []).find(c => c.id === activeDetailClientId);
+  if (!client) return null;
+  return (commerciauxList || []).find(cm =>
+    (cm.client_id && cm.client_id === client.id) ||
+    (client.commercial_id && cm.id === client.commercial_id)
+  ) || null;
+}
+
+function openClientCommercialCardFromDetail() {
+  const comm = getLinkedCommercialForActiveClient();
+  if (comm) {
+    openBusinessCardModal(comm.id);
+  }
+}
+
+function openClientCommercialPageFromDetail() {
+  const comm = getLinkedCommercialForActiveClient();
+  if (comm) {
+    navigateTo('commercial-detail', { id: comm.id });
+  }
+}
+
+let activeDetailSupplierId = null;
+
+function openSupplierDetailPage(supplierId, pushHash = true) {
+  const supplier = (suppliersList || []).find(it => it.id === supplierId);
+  if (!supplier) {
+    showAppToast("Fournisseur introuvable", "Impossible de charger la fiche de cette usine partenaire.", "warning");
+    return;
+  }
+
+  activeDetailSupplierId = supplier.id;
+
+  // Basculer sur tab-partners
+  switchTab('tab-partners');
+
+  // Masquer les autres sous-vues
+  const subViews = ['viewPartnersClients', 'viewPartnersCredits', 'viewPartnersLayaways', 'viewPartnersSuppliers', 'viewPartnersClientDetail'];
+  subViews.forEach(v => {
+    const el = document.getElementById(v);
+    if (el) el.style.display = 'none';
+  });
+
+  const detailView = document.getElementById('viewPartnersSupplierDetail');
+  if (detailView) detailView.style.display = 'flex';
+
+  // Remplir l'en-tête
+  document.getElementById('pageSupplierDetailName').innerText = supplier.name;
+  document.getElementById('pageSupplierDetailSpecialty').innerText = supplier.category || 'Tôles & Matériaux de Toiture';
+  document.getElementById('pageSupplierDetailCity').innerText = supplier.city || 'Douala';
+  document.getElementById('pageSupplierDetailPhone').innerText = supplier.phone || 'Non renseigné';
+
+  // Remplir métadonnées
+  document.getElementById('pageSupplierPhoneDisplay').innerText = supplier.phone || 'Non renseigné';
+  document.getElementById('pageSupplierAddressDisplay').innerText = `${supplier.city || 'Douala'}${supplier.address ? ' — ' + supplier.address : ''}`;
+  document.getElementById('pageSupplierNiuDisplay').innerText = supplier.contribuable || 'Non renseigné';
+
+  // Articles fournis par ce fournisseur
+  const supplierProducts = (productsList || []).filter(p => {
+    if (p.fournisseur_id && p.fournisseur_id === supplier.id) return true;
+    if (p.origine && p.origine.toLowerCase().includes(supplier.name.toLowerCase().split(' ')[0])) return true;
+    return false;
+  });
+
+  document.getElementById('pageSupplierArticlesCounter').innerText = `${supplierProducts.length} article(s)`;
+
+  const tbodyArticles = document.getElementById('tbodyPageSupplierArticles');
+  if (tbodyArticles) {
+    if (supplierProducts.length === 0) {
+      tbodyArticles.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:15px; color:#64748b;">Aucun produit n\'est explicitement rattaché à ce fournisseur dans le catalogue.</td></tr>';
+    } else {
+      tbodyArticles.innerHTML = supplierProducts.map(p => `
+        <tr>
+          <td><strong style="color:#0284c7; font-family:monospace;">${p.code || p.id}</strong></td>
+          <td><strong>${p.name}</strong><br><small style="color:#64748b;">${p.matiere || p.type || 'Standard'} • ${p.epaisseur || ''}</small></td>
+          <td><span class="badge" style="background:#f1f5f9; color:#334155;">${(p.unite_vente || 'ML').toUpperCase()}</span></td>
+          <td style="text-align:right; font-weight:700; color:#1e3a8a;">${Number(p.prix_achat_ht || p.dernier_prix_achat || 0).toLocaleString()} FCFA</td>
+          <td style="text-align:right; color:#0284c7; font-weight:700;">${Number(p.prix_vente_gros_ttc || (p.prix_vente_ht ? p.prix_vente_ht * 1.1 : 0)).toLocaleString()} FCFA</td>
+          <td style="text-align:right; color:#059669; font-weight:700;">${Number(p.prix_vente_detail_ttc || p.prix_vente_ttc || 0).toLocaleString()} FCFA</td>
+        </tr>
+      `).join('');
+    }
+  }
+
+  // Bons de commandes passés chez ce fournisseur
+  const supplierOrders = (supplierOrdersList || []).filter(o => {
+    return (o.supplier_id && o.supplier_id === supplier.id) ||
+           (o.supplier_name && o.supplier_name.toLowerCase().includes(supplier.name.toLowerCase().split(' ')[0]));
+  });
+
+  document.getElementById('pageSupplierOrdersCountDisplay').innerText = `${supplierOrders.length} bon(s)`;
+
+  const totalOrdered = supplierOrders.reduce((sum, o) => sum + (Number(o.total_ttc) || Number(o.total_ht) || 0), 0);
+  document.getElementById('pageSupplierTotalOrderedDisplay').innerText = `${Number(totalOrdered).toLocaleString()} FCFA`;
+
+  const tbodyOrders = document.getElementById('tbodyPageSupplierOrders');
+  if (tbodyOrders) {
+    if (supplierOrders.length === 0) {
+      tbodyOrders.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:15px; color:#64748b;">Aucun bon de commande usine émis pour ce fournisseur.</td></tr>';
+    } else {
+      tbodyOrders.innerHTML = supplierOrders.map(o => `
+        <tr>
+          <td><strong style="color:#1e3a8a;">${o.order_number || o.id}</strong></td>
+          <td>${o.date ? new Date(o.date).toLocaleDateString('fr-FR') : '-'}</td>
+          <td><small>${(o.items || []).map(it => it.name).join(', ') || 'Articles de toiture'}</small></td>
+          <td style="text-align:right; font-weight:700;">${Number(o.total_ttc || o.total_ht || 0).toLocaleString()} FCFA</td>
+          <td style="text-align:center;"><span class="status-pill ${o.status === 'RECUS' ? 'green' : 'amber'}">${o.status || 'EN ATTENTE'}</span></td>
+          <td style="text-align:center;">
+            <button class="btn btn-sm btn-outline-secondary" style="padding:2px 6px; font-size:11px;" onclick="viewPrintOrder('${o.id}')" title="Voir Bon de Commande">
+              <i class="fa-solid fa-file-invoice"></i>
+            </button>
+          </td>
+        </tr>
+      `).join('');
+    }
+  }
+
+  if (pushHash && window.location.hash !== `#fournisseur-detail?id=${supplier.id}`) {
+    if (history.pushState) {
+      history.pushState(null, null, `#fournisseur-detail?id=${supplier.id}`);
+    } else {
+      window.location.hash = `#fournisseur-detail?id=${supplier.id}`;
+    }
+  }
+}
+
+function openOrderForSupplierFromDetail() {
+  navigateTo('commandes');
+  if (activeDetailSupplierId) {
+    setTimeout(() => {
+      const sel = document.getElementById('orderSupplierSelect');
+      if (sel) sel.value = activeDetailSupplierId;
+    }, 150);
+  }
+}
+
+/* ==========================================================================
+   RACCOURCIS ACTIONS RAPIDES DE CAISSE DU JOUR
+   ========================================================================== */
+function openQuickSaleFromCash() {
+  navigateTo('ventes');
+  setTimeout(() => {
+    const searchInput = document.getElementById('posSearchInput');
+    if (searchInput) {
+      searchInput.focus();
+      searchInput.select();
+    }
+  }, 120);
+}
+
+function openCreditPaymentFromCash() {
+  navigateTo('credits');
+}
+
+function openPayCommissionModal(commId) {
+  const c = commerciauxList.find(it => it.id === commId);
+  if (!c) return;
+
+  document.getElementById('payCommTargetId').value = c.id;
+  document.getElementById('payCommTargetName').innerText = `${c.name} (${c.code_promo})`;
+  document.getElementById('payCommTargetDue').innerText = Number(c.commissions_dues_fcfa || 0).toLocaleString() + " FCFA";
+  document.getElementById('payCommAmountInput').value = c.commissions_dues_fcfa || 0;
+  document.getElementById('payCommRefInput').value = `RECU-COMM-${c.code_promo}-${Date.now().toString().slice(-4)}`;
+  document.getElementById('payCommNotesInput').value = `Règlement commission apporteur ${c.name}`;
+
+  document.getElementById('modalPayCommission').style.display = 'flex';
+}
+
+function closePayCommissionModal() {
+  const modal = document.getElementById('modalPayCommission');
+  if (modal) modal.style.display = 'none';
+}
+
+async function submitPayCommission() {
+  const id = document.getElementById('payCommTargetId').value;
+  const montant = parseFloat(document.getElementById('payCommAmountInput').value) || 0;
+  const mode = document.getElementById('payCommModeSelect').value;
+  const ref = document.getElementById('payCommRefInput').value.trim();
+  const notes = document.getElementById('payCommNotesInput').value.trim();
+
+  if (montant <= 0) {
+    alert("Veuillez saisir un montant valide.");
+    return;
+  }
+
+  const payload = {
+    montant: montant,
+    mode_reglement: mode,
+    reference_piece: ref,
+    notes: notes
+  };
+
+  const res = await api(`/api/commerciaux/${id}/pay-commission`, 'POST', payload);
+  if (res.success) {
+    closePayCommissionModal();
+    showAppToast("Commission Payée", res.message, "success", 5000);
+    await Promise.all([loadCommerciaux(), loadAccounting(), loadClients(), loadClientCredits()]);
+    if (activeDetailCommercialId) {
+      openCommercialDetailPage(activeDetailCommercialId, false);
+    }
+  } else {
+    alert("Erreur : " + (res.message || "Paiement impossible."));
+  }
+}
+
+/* ==========================================================================
+   MODULE 3 : CRÉDITS CLIENTS & PLANS ÉPARGNE MENSUALITÉS
+   ========================================================================== */
+let clientCreditsList = [];
+let clientLayawaysList = [];
+
+async function loadClientCredits() {
+  try {
+    const res = await api('/api/client-credits');
+    if (res.success) {
+      clientCreditsList = res.credits || [];
+      clientLayawaysList = res.layaways || [];
+      renderCreditsTable();
+      renderLayawaysTable();
+
+      const credPending = clientCreditsList.filter(c => c.statut !== 'SOLDE').length;
+      const layPending = clientLayawaysList.filter(l => l.statut !== 'SOLDE').length;
+
+      const badgeC = document.getElementById('badgePartnersCreditsCount');
+      if (badgeC) badgeC.innerText = credPending;
+
+      const badgeL = document.getElementById('badgePartnersLayawaysCount');
+      if (badgeL) badgeL.innerText = layPending;
+    }
+  } catch (err) {
+    console.error("loadClientCredits error:", err);
+  }
+}
+
+function switchPartnersSubtab(subtab) {
+  const views = [
+    'viewPartnersClients',
+    'viewPartnersCredits',
+    'viewPartnersLayaways',
+    'viewPartnersSuppliers',
+    'viewPartnersClientDetail',
+    'viewPartnersSupplierDetail'
+  ];
+  const btns = ['btnSubtabClients', 'btnSubtabCredits', 'btnSubtabLayaways', 'btnSubtabSuppliers'];
+
+  views.forEach(v => {
+    const el = document.getElementById(v);
+    if (el) el.style.display = 'none';
+  });
+
+  btns.forEach(b => {
+    const el = document.getElementById(b);
+    if (el) {
+      el.classList.remove('btn-primary');
+      el.classList.add('btn-outline-primary');
+    }
+  });
+
+  if (subtab === 'clients') {
+    document.getElementById('viewPartnersClients').style.display = 'block';
+    document.getElementById('btnSubtabClients').classList.replace('btn-outline-primary', 'btn-primary');
+  } else if (subtab === 'credits') {
+    document.getElementById('viewPartnersCredits').style.display = 'block';
+    document.getElementById('btnSubtabCredits').classList.replace('btn-outline-primary', 'btn-primary');
+    renderCreditsTable();
+  } else if (subtab === 'layaways') {
+    document.getElementById('viewPartnersLayaways').style.display = 'block';
+    document.getElementById('btnSubtabLayaways').classList.replace('btn-outline-primary', 'btn-primary');
+    renderLayawaysTable();
+  } else if (subtab === 'suppliers') {
+    document.getElementById('viewPartnersSuppliers').style.display = 'block';
+    document.getElementById('btnSubtabSuppliers').classList.replace('btn-outline-primary', 'btn-primary');
+  }
+}
+
+function renderCreditsTable() {
+  const tbody = document.getElementById('tbodyCreditsList');
+  if (!tbody) return;
+
+  const search = (document.getElementById('searchCreditsInput')?.value || '').toLowerCase();
+  const filtered = clientCreditsList.filter(c => 
+    (c.invoice_number && c.invoice_number.toLowerCase().includes(search)) ||
+    (c.client_name && c.client_name.toLowerCase().includes(search)) ||
+    (c.client_phone && c.client_phone.toLowerCase().includes(search))
+  );
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding:20px; color:#64748b;">Aucune vente à crédit enregistrée.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = filtered.map(c => {
+    const isSolde = (c.statut === 'SOLDE');
+    return `
+      <tr>
+        <td><strong>${c.invoice_number || '-'}</strong></td>
+        <td>${c.date_vente ? new Date(c.date_vente).toLocaleDateString('fr-FR') : '-'}</td>
+        <td>
+          <strong>${c.client_name}</strong>
+          ${c.client_phone ? `<div style="font-size:11px; color:#64748b;">${c.client_phone}</div>` : ''}
+        </td>
+        <td style="text-align:right;"><strong>${Number(c.total_ttc || 0).toLocaleString()} F</strong></td>
+        <td style="text-align:right; color:#059669;">${Number((c.montant_avance || 0) + (c.montant_solde || 0)).toLocaleString()} F</td>
+        <td style="text-align:right; font-weight:800; color:${isSolde ? '#15803d' : '#dc2626'};">
+          ${Number(c.solde_restant_du || 0).toLocaleString()} F
+        </td>
+        <td>${c.date_echeance || '-'}</td>
+        <td style="text-align:center;">
+          <span class="status-pill ${isSolde ? 'green' : 'red'}">
+            ${isSolde ? '✓ Soldé' : '⏳ En cours'}
+          </span>
+        </td>
+        <td style="text-align:center;">
+          ${!isSolde ? `
+            <button class="btn btn-sm btn-success" style="padding:2px 8px; font-size:11px;" onclick="openCreditPaymentModal('${c.id}')" title="Encaisser un versement sur ce crédit">
+              <i class="fa-solid fa-money-bill-wave"></i> Encaisser
+            </button>
+          ` : `
+            <span style="font-size:11px; color:#15803d; font-weight:700;">Terminé</span>
+          `}
+        </td>
+      </tr>
+    `;
+  }).join('');
+}
+
+function renderLayawaysTable() {
+  const tbody = document.getElementById('tbodyLayawaysList');
+  if (!tbody) return;
+
+  const search = (document.getElementById('searchLayawaysInput')?.value || '').toLowerCase();
+  const filtered = clientLayawaysList.filter(l => 
+    (l.order_number && l.order_number.toLowerCase().includes(search)) ||
+    (l.client_name && l.client_name.toLowerCase().includes(search)) ||
+    (l.client_phone && l.client_phone.toLowerCase().includes(search))
+  );
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding:20px; color:#64748b;">Aucun plan épargne mensualités en cours.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = filtered.map(l => {
+    const isSolde = (l.statut === 'SOLDE' || l.solde_restant_du === 0);
+    return `
+      <tr>
+        <td><strong>${l.order_number}</strong></td>
+        <td>${l.date_commande ? new Date(l.date_commande).toLocaleDateString('fr-FR') : '-'}</td>
+        <td>
+          <strong>${l.client_name}</strong>
+          ${l.client_phone ? `<div style="font-size:11px; color:#64748b;">${l.client_phone}</div>` : ''}
+        </td>
+        <td style="text-align:right;"><strong>${Number(l.total_ttc || 0).toLocaleString()} F</strong></td>
+        <td style="text-align:right; font-weight:700; color:#059669;">${Number(l.total_verse || 0).toLocaleString()} F</td>
+        <td style="text-align:right; font-weight:800; color:${isSolde ? '#15803d' : '#ea580c'};">
+          ${Number(l.solde_restant_du || 0).toLocaleString()} F
+        </td>
+        <td style="text-align:center;">
+          <span class="badge" style="background:#f1f5f9; color:#1e293b;">${(l.versements || []).length} tranche(s)</span>
+        </td>
+        <td style="text-align:center;">
+          <span class="status-pill ${isSolde ? 'green' : 'orange'}">
+            ${isSolde ? '✓ Soldé (Prêt à livrer)' : '⏳ Épargne en cours'}
+          </span>
+        </td>
+        <td style="text-align:center; white-space:nowrap;">
+          ${!isSolde ? `
+            <button class="btn btn-sm btn-success" style="padding:2px 8px; font-size:11px; margin-right:4px;" onclick="openCreditPaymentModal('${l.id}')" title="Encaisser une mensualité">
+              <i class="fa-solid fa-plus-circle"></i> Mensualité
+            </button>
+          ` : `
+            <span style="font-size:11px; color:#15803d; font-weight:700;">Prêt</span>
+          `}
+          <button class="btn btn-sm btn-outline-secondary" style="padding:2px 6px; font-size:11px;" onclick="viewPrintReceipt('order_deposit', '${l.order_id}')" title="Imprimer l'état des versements">
+            <i class="fa-solid fa-print"></i>
+          </button>
+        </td>
+      </tr>
+    `;
+  }).join('');
+}
+
+function openCreditPaymentModal(targetId) {
+  let name = "";
+  let refDoc = "";
+  let due = 0;
+
+  const cred = clientCreditsList.find(c => c.id === targetId);
+  if (cred) {
+    name = cred.client_name;
+    refDoc = `Crédit Facture ${cred.invoice_number}`;
+    due = cred.solde_restant_du || 0;
+  } else {
+    const lay = clientLayawaysList.find(l => l.id === targetId);
+    if (lay) {
+      name = lay.client_name;
+      refDoc = `Plan Épargne ${lay.order_number}`;
+      due = lay.solde_restant_du || 0;
+    }
+  }
+
+  document.getElementById('payCreditTargetId').value = targetId;
+  document.getElementById('payCreditClientName').innerText = name;
+  document.getElementById('payCreditDocRef').innerText = refDoc;
+  document.getElementById('payCreditDueAmount').innerText = Number(due).toLocaleString() + " FCFA";
+  document.getElementById('payCreditAmountInput').value = due;
+  document.getElementById('payCreditRefInput').value = '';
+  document.getElementById('payCreditMotifInput').value = `Règlement ${refDoc}`;
+
+  document.getElementById('modalCreditPayment').style.display = 'flex';
+}
+
+function closeCreditPaymentModal() {
+  const modal = document.getElementById('modalCreditPayment');
+  if (modal) modal.style.display = 'none';
+}
+
+async function submitCreditPayment() {
+  const id = document.getElementById('payCreditTargetId').value;
+  const montant = parseFloat(document.getElementById('payCreditAmountInput').value) || 0;
+  const mode = document.getElementById('payCreditModeSelect').value;
+  const ref = document.getElementById('payCreditRefInput').value.trim();
+  const motif = document.getElementById('payCreditMotifInput').value.trim();
+
+  if (montant <= 0) {
+    alert("Veuillez saisir un montant supérieur à zéro.");
+    return;
+  }
+
+  const payload = {
+    montant: montant,
+    mode_reglement: mode,
+    reference_piece: ref,
+    motif: motif
+  };
+
+  const res = await api(`/api/client-credits/${id}/payment`, 'POST', payload);
+  if (res.success) {
+    closeCreditPaymentModal();
+    showAppToast("Versement Enregistré", res.message, "success", 4000);
+    await loadClientCredits();
+    await loadDailyCash();
+    await loadClients();
+  } else {
+    alert("Erreur : " + (res.message || "Paiement impossible."));
+  }
+}
+
+/* Guides Pédagogiques enrichis */
+if (typeof FEATURE_GUIDES !== 'undefined') {
+  FEATURE_GUIDES['commerciaux'] = {
+    title: "Commerciaux & Apporteurs d'Affaires (Prescripteurs BTP)",
+    icon: "fa-user-tie",
+    summary: "Gestion du réseau d'artisans prescripteurs, codes promos, commissions et calcul du résultat net.",
+    content: `
+      <div style="margin-bottom:12px; background:#f8fafc; border-left:4px solid #1e3a8a; padding:10px 14px; border-radius:4px;">
+        <strong>Comment fonctionne le réseau d'apporteurs d'affaires ?</strong>
+      </div>
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-handshake"></i> 1. Attribution du Code Promo</h4>
+      <p>Chaque artisan (charpentier, maître carreleur, architecte, chef de chantier) reçoit un code promo exclusif (ex: <code>TCHOUA-TOLE</code>, <code>CARRO-ALAIN</code>).</p>
+      
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-cash-register"></i> 2. Prise en compte à la Vente</h4>
+      <p>Quand le client arrive au magasin sur recommandation de l'artisan, la caissière saisit son code promo dans la zone dédiée au panier. Le système valide automatiquement le commercial et calcule le montant de sa commission selon son taux négocié (ex: 3% à 5%).</p>
+
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-coins"></i> 3. Compte Individuel & Règlements</h4>
+      <p>Chaque commercial dispose de sa fiche récapitulant le nombre de clients envoyés, le total du CA apporté et le montant des commissions dues.</p>
+
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-scale-balanced"></i> 4. Intégration en Charges & Résultat Net</h4>
+      <p>Lorsqu'une commission est réglée (en espèces boutique ou par Mobile Money), le système génère automatiquement une écriture de <strong>Charge d'Exploitation (Commissions Apporteurs)</strong> dans la comptabilité, venant s'imputer directement dans le calcul du Résultat Net de la société.</p>
+    `
+  };
+
+  FEATURE_GUIDES['orders'] = {
+    title: "Commandes Fournisseurs & Approvisionnements",
+    icon: "fa-truck-moving",
+    summary: "Approvisionnement auprès des usines (King Steel, Alucam) et réassortiment des ruptures clients.",
+    content: `
+      <div style="margin-bottom:12px; background:#f8fafc; border-left:4px solid #1e3a8a; padding:10px 14px; border-radius:4px;">
+        <strong>Gestion de la Chaîne d'Approvisionnement :</strong>
+      </div>
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-triangle-exclamation"></i> 1. Besoins Détectés Automatiquement</h4>
+      <p>Dès qu'une vente au comptoir comprend une quantité supérieure au stock disponible en boutique, le reliquat manquant apparaît instantanément dans la table des besoins à approvisionner.</p>
+
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-file-invoice-dollar"></i> 2. Émission du Bon de Commande Fournisseur</h4>
+      <p>La direction regroupe les besoins et génère un bon de commande fournisseur adressé à l'usine partenaire (King Steel, Alucam, etc.).</p>
+
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-box-open"></i> 3. Réception en Magasin & PUMP</h4>
+      <p>À l'arrivée du camion au dépôt, un clic sur <strong>[ Réceptionner ]</strong> intègre immédiatement les quantités au stock physique, recalcule le PUMP selon les normes SYSCOHADA et bascule les commandes clients associées au statut « Prêt en magasin ».</p>
+    `
+  };
+}
+
+/* ==========================================================================
+   CARTE DE VISITE DIGITALE RECTO-VERSO & QR CODE POUR LES COMMERCIAUX
+   ========================================================================== */
+let currentCardCommercial = null;
+
+function openCurrentUserBusinessCard() {
+  const popover = document.getElementById('profileDropdownPopover');
+  if (popover) popover.style.display = 'none';
+
+  if (!currentUser) return;
+  let comm = null;
+  if (currentUser.commercial_id && commerciauxList) {
+    comm = commerciauxList.find(c => c.id === currentUser.commercial_id);
+  }
+  if (!comm && currentUser.code_promo && commerciauxList) {
+    comm = commerciauxList.find(c => c.code_promo === currentUser.code_promo);
+  }
+  if (!comm) {
+    comm = {
+      name: currentUser.name,
+      phone: currentUser.phone || '+237 671 22 33 44',
+      profession: currentUser.roleLabel || 'Commercial Partenaire BTP',
+      code_promo: currentUser.code_promo || 'AFRIBAT-PROMO'
+    };
+  }
+  openBusinessCardModal(comm);
+}
+
+function openBusinessCardModal(commOrId) {
+  let comm = typeof commOrId === 'string' ? (commerciauxList || []).find(c => c.id === commOrId) : commOrId;
+  if (!comm) {
+    alert("Commercial introuvable");
+    return;
+  }
+  currentCardCommercial = comm;
+
+  // Remplir les textes Recto
+  const modalTitle = document.getElementById('cardModalTitle');
+  if (modalTitle) modalTitle.innerText = `Carte Commerciale : ${comm.name}`;
+
+  const elName = document.getElementById('cardCommercialName');
+  if (elName) elName.innerText = comm.name || 'Commercial Partenaire';
+
+  const elProf = document.getElementById('cardCommercialProfession');
+  if (elProf) elProf.innerText = comm.profession || 'Partenaire Commercial BTP';
+
+  const elPhone = document.getElementById('cardCommercialPhone');
+  if (elPhone) elPhone.innerText = comm.phone || '+237 671 22 33 44';
+
+  // Remplir les textes Verso
+  const elCode = document.getElementById('cardPromoCode');
+  if (elCode) elCode.innerText = comm.code_promo || 'CODE-PROMO';
+
+  // Génération du QR Code officiel scannable
+  const compName = getCompanyDisplayName();
+  const compPhone = (companySettings && companySettings.phone) ? companySettings.phone.split('/')[0].trim() : '+237 699 00 11 22';
+  const qrData = `${compName.toUpperCase()}-COMMERCIAL\nNom: ${comm.name}\nTel: ${comm.phone || ''}\nCode Promo: ${comm.code_promo}\nRemise immediate en boutique ${compName} (${compPhone})`;
+  const qrImg = document.getElementById('cardQrImage');
+  if (qrImg) {
+    qrImg.crossOrigin = "anonymous";
+    qrImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${encodeURIComponent(qrData)}&margin=4`;
+    qrImg.onerror = () => {
+      // Fallback si l'image distante échoue
+      qrImg.src = 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200"><rect width="200" height="200" fill="%23f8fafc"/><text x="100" y="95" font-family="sans-serif" font-size="11" font-weight="bold" fill="%230f172a" text-anchor="middle">' + encodeURIComponent(compName) + '</text><text x="100" y="115" font-family="monospace" font-size="14" font-weight="bold" fill="%230284c7" text-anchor="middle">' + encodeURIComponent(comm.code_promo) + '</text></svg>';
+    };
+  }
+
+  const modal = document.getElementById('modalBusinessCard');
+  if (modal) modal.style.display = 'flex';
+}
+
+function closeBusinessCardModal() {
+  const modal = document.getElementById('modalBusinessCard');
+  if (modal) modal.style.display = 'none';
+}
+
+function shareBusinessCardWhatsApp() {
+  if (!currentCardCommercial) return;
+  const comm = currentCardCommercial;
+  const compName = getCompanyDisplayName();
+  const compPhone = (companySettings && companySettings.phone) ? companySettings.phone.split('/')[0].trim() : '+237 699 00 11 22';
+  const msg = `*${compName.toUpperCase()} - CARRELAGE GRAND FORMAT & TÔLES BAC ALU*\n\n` +
+    `Bonjour ! Voici mes coordonnées et mon code parrainage exclusif :\n` +
+    `👤 *${comm.name}* (${comm.profession || 'Partenaire Commercial BTP'})\n` +
+    `📞 Contact direct : ${comm.phone || ''}\n\n` +
+    `🎁 *VOTRE REMISE PRIVILÈGE EN BOUTIQUE* :\n` +
+    `Indiquez mon code promo : *${comm.code_promo}* lors de votre commande chez ${compName} pour bénéficier de réductions immédiates sur les tôles et carrelages !\n\n` +
+    `📍 Showroom & Dépôts : ${(companySettings && companySettings.address) || 'Ndokoti & Bonabéri, Douala'}\n` +
+    `📲 Caisses & Commandes : ${compPhone}`;
+
+  const waUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(msg)}`;
+  window.open(waUrl, '_blank');
+}
+
+function printBusinessCard() {
+  window.print();
+}
+
+function downloadBusinessCardPNG() {
+  if (!currentCardCommercial) return;
+  const comm = currentCardCommercial;
+  const canvas = document.getElementById('canvasBusinessCardExport');
+  if (!canvas) return;
+
+  // Résolution HD : 1200 x 540 pixels (Recto à gauche, Verso à droite)
+  canvas.width = 1200;
+  canvas.height = 540;
+  const ctx = canvas.getContext('2d');
+
+  // Fond d'ensemble
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Fonction utilitaire pour rectangle arrondi
+  function roundRect(ctx, x, y, width, height, radius) {
+    ctx.beginPath();
+    ctx.moveTo(x + radius, y);
+    ctx.lineTo(x + width - radius, y);
+    ctx.quadraticCurveTo(x + width, y, x + width, y + radius);
+    ctx.lineTo(x + width, y + height - radius);
+    ctx.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
+    ctx.lineTo(x + radius, y + height);
+    ctx.quadraticCurveTo(x, y + height, x, y + height - radius);
+    ctx.lineTo(x, y + radius);
+    ctx.quadraticCurveTo(x, y, x + radius, y);
+    ctx.closePath();
+  }
+
+  // --- RECTO (Gauche : x=40, y=40, w=540, h=440) ---
+  const rx = 40, ry = 40, rw = 540, rh = 440;
+  roundRect(ctx, rx, ry, rw, rh, 24);
+  const gradRecto = ctx.createLinearGradient(rx, ry, rx + rw, ry + rh);
+  gradRecto.addColorStop(0, '#0b1329');
+  gradRecto.addColorStop(0.5, '#172554');
+  gradRecto.addColorStop(1, '#1e3a8a');
+  ctx.fillStyle = gradRecto;
+  ctx.fill();
+  ctx.strokeStyle = '#3b82f6';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  // Bandeau doré bas recto
+  ctx.fillStyle = '#f59e0b';
+  ctx.fillRect(rx + 25, ry + rh - 16, rw - 50, 5);
+
+  // En-tête Recto
+  const compName = getCompanyDisplayName();
+  const compPhone = (companySettings && companySettings.phone) ? companySettings.phone : '+237 699 00 11 22 / 677 33 44 55';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#fbbf24';
+  ctx.font = '900 24px sans-serif';
+  ctx.fillText(compName.toUpperCase(), rx + 35, ry + 55);
+
+  ctx.fillStyle = '#93c5fd';
+  ctx.font = 'bold 11px sans-serif';
+  ctx.fillText(((companySettings && companySettings.slogan) || 'CARRELAGE GRAND FORMAT & TÔLES BAC ALU • DOUALA').toUpperCase().slice(0, 56), rx + 35, ry + 82);
+
+  // Badge Partenaire Recto
+  ctx.fillStyle = '#fbbf24';
+  ctx.font = 'bold 12px sans-serif';
+  ctx.textAlign = 'right';
+  ctx.fillText('PARTENAIRE AGRÉÉ', rx + rw - 35, ry + 55);
+
+  // Corps Recto
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 32px sans-serif';
+  ctx.fillText(comm.name || 'Commercial Partenaire', rx + 35, ry + 185);
+
+  ctx.fillStyle = '#38bdf8';
+  ctx.font = 'bold 18px sans-serif';
+  ctx.fillText(comm.profession || 'Partenaire Commercial BTP', rx + 35, ry + 225);
+
+  // Pied Recto
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 16px sans-serif';
+  ctx.fillText('📞 Tél Direct : ' + (comm.phone || '+237 671 22 33 44'), rx + 35, ry + 320);
+
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = '14px sans-serif';
+  ctx.fillText('📍 Showroom & Dépôts : Ndokoti & Bonabéri, Douala', rx + 35, ry + 355);
+  ctx.fillText('🏢 Standard Ventes : +237 699 00 11 22 / 677 33 44 55', rx + 35, ry + 385);
+
+  // --- VERSO (Droite : x=620, y=40, w=540, h=440) ---
+  const vx = 620, vy = 40, vw = 540, vh = 440;
+  roundRect(ctx, vx, vy, vw, vh, 24);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  // En-tête Verso
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#1e3a8a';
+  ctx.font = '900 20px sans-serif';
+  ctx.fillText('REMISE SPÉCIALE CHANTIER & PROMOTION', vx + vw / 2, vy + 48);
+
+  ctx.fillStyle = '#64748b';
+  ctx.font = '12px sans-serif';
+  ctx.fillText(`Présentez ce code ou scannez le QR en caisse ${compName}`, vx + vw / 2, vy + 72);
+
+  // Boîte Code Promo
+  ctx.fillStyle = '#fef3c7';
+  roundRect(ctx, vx + 35, vy + 105, 260, 95, 14);
+  ctx.fill();
+  ctx.strokeStyle = '#f59e0b';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  ctx.fillStyle = '#475569';
+  ctx.font = 'bold 12px sans-serif';
+  ctx.fillText('VOTRE CODE PROMO EXCLUSIF', vx + 165, vy + 135);
+
+  ctx.fillStyle = '#b45309';
+  ctx.font = '900 24px monospace';
+  ctx.fillText(comm.code_promo || 'CODE-PROMO', vx + 165, vy + 172);
+
+  // Textes avantages Verso
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#334155';
+  ctx.font = 'bold 13px sans-serif';
+  ctx.fillText('✔ Remise immédiate sur Tôles Bac Alu', vx + 35, vy + 240);
+  ctx.fillText('✔ Remise immédiate sur Carrelages & Faïences', vx + 35, vy + 270);
+  ctx.fillText('✔ Attribution directe sur devis et commandes', vx + 35, vy + 300);
+  ctx.fillText('✔ Garantie 1er Choix & Livraison chantier', vx + 35, vy + 330);
+
+  // Dessin du QR Code
+  const qrImg = document.getElementById('cardQrImage');
+  if (qrImg && qrImg.complete && qrImg.naturalWidth > 0) {
+    try {
+      ctx.drawImage(qrImg, vx + 325, vy + 110, 180, 180);
+    } catch (err) {
+      drawFallbackQr(ctx, vx + 325, vy + 110, 180, 180);
+    }
+  } else {
+    drawFallbackQr(ctx, vx + 325, vy + 110, 180, 180);
+  }
+
+  function drawFallbackQr(ctx, qx, qy, qw, qh) {
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(qx, qy, qw, qh);
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.strokeRect(qx, qy, qw, qh);
+    ctx.fillStyle = '#0f172a';
+    ctx.font = 'bold 14px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('SCANNEZ ICI', qx + qw / 2, qy + qh / 2);
+  }
+
+  // Pied Verso
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#059669';
+  ctx.font = 'bold 13px sans-serif';
+  ctx.fillText('📲 WhatsApp Caisse : +237 699 00 11 22 | Matériaux Certifiés Cameroun', vx + vw / 2, vy + 400);
+
+  // Téléchargement automatique de l'image PNG
+  try {
+    const link = document.createElement('a');
+    const safeCompanySlug = compName.replace(/[^a-zA-Z0-9_-]/g, '-');
+    link.download = `Carte-Visite-${safeCompanySlug}-${(comm.code_promo || 'COMMERCIAL').replace(/[^a-zA-Z0-9_-]/g, '')}.png`;
+    link.href = canvas.toDataURL('image/png');
+    link.click();
+    showAppToast("Carte Téléchargée", "La carte de visite PNG haute résolution a été enregistrée.", "success", 4000);
+  } catch (err) {
+    alert("Téléchargement de la carte prêt. Vous pouvez aussi faire un clic-droit sur l'aperçu pour enregistrer l'image.");
+  }
+}
+
+

@@ -1,0 +1,22 @@
+# Dépendances Node.js
+node_modules/
+
+# Données métier JSON (JAMAIS sur Git — migration prévue vers Cloudflare D1)
+data/
+data/*.json
+
+# Cloudflare Wrangler (cache local, D1 local & secrets)
+.wrangler/
+.dev.vars
+.dev.vars.*
+
+# Variables d'environnement et secrets
+.env
+.env.local
+.env.*.local
+
+# Logs et fichiers système
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
