@@ -1667,42 +1667,65 @@ app.post('/api/sales/direct', (req, res) => {
   const company = DB.getCompany();
   const nowISO = new Date().toISOString();
 
-  // 1. Check articles existence and calculate stock split (disponible vs à commander)
+  // 1. Check articles existence, validate manual negotiated unit prices, and calculate stock split
+  const tvaRatePct = company.tva_active ? (Number(company.tva_rate) || 19.25) : 0;
+  const tvaFactor = 1 + (tvaRatePct / 100);
   let total_dispo_boutique = 0;
   let total_a_commander = 0;
+  let gross_ttc = 0;
   const splitItems = [];
 
   for (const it of items) {
-    const prod = products.find(p => p.id === it.product_id);
-    if (!prod) {
-      return res.status(400).json({ success: false, message: `Article ${it.name} introuvable.` });
-    }
+    const isService = Boolean(it.is_prestation || String(it.product_id || '').startsWith('SRV-'));
     const requestedQty = Number(it.quantite) || 0;
-    const currentStock = Math.max(0, Number(prod.stock_actuel) || 0);
-    const dispo = Math.min(requestedQty, currentStock);
-    const manquant = Math.max(0, requestedQty - dispo);
+    if (requestedQty <= 0) {
+      return res.status(400).json({ success: false, message: `Quantité invalide pour ${it.name || 'un article'}.` });
+    }
 
-    total_dispo_boutique += dispo;
-    total_a_commander += manquant;
+    const rawUnitTtc = (it.prix_unitaire_ttc !== undefined && it.prix_unitaire_ttc !== '' && it.prix_unitaire_ttc !== null)
+      ? Number(it.prix_unitaire_ttc)
+      : (Number(it.prix_unitaire_ht) || 0) * tvaFactor;
+    if (!rawUnitTtc || rawUnitTtc <= 0) {
+      return res.status(400).json({ success: false, message: `Veuillez saisir un prix de vente final négocié (> 0 FCFA) pour « ${it.name || 'cet article'} ».` });
+    }
+    const unitTtc = Math.round(rawUnitTtc);
+    const unitHt = company.tva_active ? Math.round(unitTtc / tvaFactor) : unitTtc;
+
+    let dispo = requestedQty;
+    let manquant = 0;
+    if (!isService) {
+      const prod = products.find(p => p.id === it.product_id);
+      if (!prod) {
+        return res.status(400).json({ success: false, message: `Article ${it.name} introuvable.` });
+      }
+      const currentStock = Math.max(0, Number(prod.stock_actuel) || 0);
+      dispo = Math.min(requestedQty, currentStock);
+      manquant = Math.max(0, requestedQty - dispo);
+      total_dispo_boutique += dispo;
+      total_a_commander += manquant;
+    }
+
+    gross_ttc += (unitTtc * requestedQty);
 
     splitItems.push({
       ...it,
+      is_prestation: isService,
+      prix_unitaire_ttc: unitTtc,
+      prix_unitaire_ht: unitHt,
+      total_ttc: Math.round(unitTtc * requestedQty),
+      total_ht: Math.round(unitHt * requestedQty),
       quantite_demandee: requestedQty,
       quantite_dispo: dispo,
       quantite_a_commander: manquant
     });
   }
 
-  // 2. Compute totals
-  let total_ht = 0;
-  items.forEach(it => {
-    total_ht += (Number(it.prix_unitaire_ht) * Number(it.quantite));
-  });
-
-  const remise = Number(remise_globale_fcfa) || 0;
-  const net_ht = Math.max(0, total_ht - remise);
-  const tva_montant = company.tva_active ? Math.round(net_ht * (company.tva_rate / 100)) : 0;
-  const total_ttc = net_ht + tva_montant;
+  // 2. Compute exact TTC-first totals (préserve au franc près le prix final négocié avec le client)
+  const remise = Math.max(0, Math.round(Number(remise_globale_fcfa) || 0));
+  const total_ttc = Math.max(0, Math.round(gross_ttc - remise));
+  const net_ht = company.tva_active ? Math.round(total_ttc / tvaFactor) : total_ttc;
+  const tva_montant = total_ttc - net_ht;
+  const total_ht = company.tva_active ? Math.round(gross_ttc / tvaFactor) : Math.round(gross_ttc);
 
   // 3. Credit / Payment split logic
   const isCredit = Boolean(is_credit_sale || (montant_paye_immediat !== undefined && Number(montant_paye_immediat) < total_ttc));
@@ -1757,7 +1780,9 @@ app.post('/api/sales/direct', (req, res) => {
   const besoinsFournisseur = [];
 
   splitItems.forEach(it => {
+    if (it.is_prestation) return;
     const prod = products.find(p => p.id === it.product_id);
+    if (!prod) return;
     const dispo = it.quantite_dispo;
     const manquant = it.quantite_a_commander;
 
@@ -2804,15 +2829,39 @@ app.post('/api/quotes', (req, res) => {
   const clients = DB.getClients();
   const resolvedClient = client || clients.find(c => c.id === client_id) || { name: "Client Comptoir Particulier" };
 
-  let total_ht = 0;
-  items.forEach(it => {
-    total_ht += (Number(it.prix_unitaire_ht) * Number(it.quantite));
-  });
+  const tvaRatePct = company.tva_active ? (Number(company.tva_rate) || 19.25) : 0;
+  const tvaFactor = 1 + (tvaRatePct / 100);
+  let gross_ttc = 0;
+  const normalizedItems = [];
 
-  const remise = Number(remise_globale_fcfa) || 0;
-  const net_ht = Math.max(0, total_ht - remise);
-  const tva_montant = company.tva_active ? Math.round(net_ht * (company.tva_rate / 100)) : 0;
-  const total_ttc = net_ht + tva_montant;
+  for (const it of items) {
+    const qty = Number(it.quantite) || 0;
+    if (qty <= 0) {
+      return res.status(400).json({ success: false, message: `Quantité invalide pour « ${it.name || 'un article'} ».` });
+    }
+    const rawUnitTtc = (it.prix_unitaire_ttc !== undefined && it.prix_unitaire_ttc !== '' && it.prix_unitaire_ttc !== null)
+      ? Number(it.prix_unitaire_ttc)
+      : (Number(it.prix_unitaire_ht) || 0) * tvaFactor;
+    if (!rawUnitTtc || rawUnitTtc <= 0) {
+      return res.status(400).json({ success: false, message: `Veuillez saisir un prix unitaire négocié (> 0 FCFA) pour « ${it.name || 'cet article'} ».` });
+    }
+    const unitTtc = Math.round(rawUnitTtc);
+    const unitHt = company.tva_active ? Math.round(unitTtc / tvaFactor) : unitTtc;
+    gross_ttc += (unitTtc * qty);
+    normalizedItems.push({
+      ...it,
+      prix_unitaire_ttc: unitTtc,
+      prix_unitaire_ht: unitHt,
+      total_ttc: Math.round(unitTtc * qty),
+      total_ht: Math.round(unitHt * qty)
+    });
+  }
+
+  const remise = Math.max(0, Math.round(Number(remise_globale_fcfa) || 0));
+  const total_ttc = Math.max(0, Math.round(gross_ttc - remise));
+  const net_ht = company.tva_active ? Math.round(total_ttc / tvaFactor) : total_ttc;
+  const tva_montant = total_ttc - net_ht;
+  const total_ht = company.tva_active ? Math.round(gross_ttc / tvaFactor) : Math.round(gross_ttc);
 
   const year = new Date().getFullYear();
   const quoteNumber = `DEV-${year}-${String(quotes.length + 1).padStart(4, '0')}`;
@@ -2824,14 +2873,13 @@ app.post('/api/quotes', (req, res) => {
     validite_jours: Number(validite_jours) || 15,
     vendeur_name: authUser ? authUser.name : "Employée Boutique",
     client: resolvedClient,
-    items: items,
+    items: normalizedItems,
     total_ht: total_ht,
     remise_fcfa: remise,
     motif_remise: motif_remise || "",
     net_ht: net_ht,
     tva_montant: tva_montant,
     total_ttc: total_ttc,
-    total_eur: Math.round((total_ttc / company.eur_rate) * 100) / 100,
     statut: "EN_ATTENTE", // EN_ATTENTE, ACCEPTE, CONVERTI, EXPIRE
     observations: observations || ""
   };

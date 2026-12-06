@@ -3876,6 +3876,16 @@ function filterPosCatalog() {
 }
 
 let currentPosTariff = 'DETAIL';
+let isPosQuoteMode = false;
+
+function getPosTvaFactor() {
+  if (typeof companySettings !== 'undefined' && companySettings) {
+    if (companySettings.tva_active === false) return 1;
+    const rate = Number(companySettings.tva_rate);
+    return 1 + ((isNaN(rate) ? 19.25 : rate) / 100);
+  }
+  return 1.1925;
+}
 
 function toggleTileCalculator() {
   const box = document.getElementById('boxTileCalculator');
@@ -3899,37 +3909,60 @@ function setPosTariff(tariff) {
   const btnDetail = document.getElementById('btnTariffDetail');
   const btnGros = document.getElementById('btnTariffGros');
   const labelActive = document.getElementById('activeTariffLabel');
+  const tvaFactor = getPosTvaFactor();
 
   if (tariff === 'GROS') {
     if (btnDetail) btnDetail.className = 'btn btn-sm btn-outline-primary';
     if (btnGros) btnGros.className = 'btn btn-sm btn-primary';
     if (labelActive) {
-      labelActive.innerText = 'Prix Gros (Chantier / BTP)';
+      labelActive.innerText = 'Prix négocié (Réf. Gros)';
       labelActive.style.color = '#0f766e';
     }
   } else {
     if (btnDetail) btnDetail.className = 'btn btn-sm btn-primary';
     if (btnGros) btnGros.className = 'btn btn-sm btn-outline-primary';
     if (labelActive) {
-      labelActive.innerText = 'Prix Détail (Particulier)';
+      labelActive.innerText = 'Prix négocié (Réf. Détail)';
       labelActive.style.color = '#2563eb';
     }
   }
 
-  // Mettre à jour les articles déjà présents dans le panier
+  // Remplissage rapide des articles déjà dans le panier avec le tarif de référence choisi (toujours modifiable manuellement)
+  let updatedCount = 0;
   currentPosCart.forEach(it => {
     if (!it.is_prestation) {
       const prod = productsList.find(p => p.id === it.product_id);
       if (prod) {
-        const detailTtc = prod.prix_vente_detail_ttc || prod.prix_vente_ttc;
-        const grosTtc = prod.prix_vente_gros_ttc || Math.round((detailTtc * 0.88) / 25) * 25;
+        const detailTtc = Number(prod.prix_vente_detail_ttc || prod.prix_vente_ttc) || 0;
+        const grosTtc = Number(prod.prix_vente_gros_ttc) || Math.round((detailTtc * 0.88) / 25) * 25;
         it.tariff = tariff;
         it.prix_unitaire_ttc = (tariff === 'GROS') ? grosTtc : detailTtc;
-        it.prix_unitaire_ht = Math.round(it.prix_unitaire_ttc / 1.1925);
+        it.prix_unitaire_ht = Math.round(it.prix_unitaire_ttc / tvaFactor);
+        updatedCount++;
       }
     }
   });
 
+  if (updatedCount > 0) {
+    showAppToast(
+      tariff === 'GROS' ? 'Prix de référence Gros appliqués' : 'Prix de référence Détail appliqués',
+      `${updatedCount} ligne(s) pré-remplie(s). Vous pouvez ajuster librement chaque prix négocié.`,
+      'info',
+      3000
+    );
+  }
+
+  renderPosCart();
+}
+
+function applyRefPriceToCartItem(productId, price, tariffLabel) {
+  const item = currentPosCart.find(it => it.product_id === productId);
+  if (!item) return;
+  const numPrice = Math.max(0, Math.round(Number(price) || 0));
+  const tvaFactor = getPosTvaFactor();
+  item.prix_unitaire_ttc = numPrice > 0 ? numPrice : '';
+  item.prix_unitaire_ht = numPrice > 0 ? Math.round(numPrice / tvaFactor) : 0;
+  item.tariff = tariffLabel || 'NEGOCIE';
   renderPosCart();
 }
 
@@ -3939,18 +3972,14 @@ function toggleItemTariff(productId) {
   const prod = productsList.find(p => p.id === productId);
   if (!prod) return;
 
-  const detailTtc = prod.prix_vente_detail_ttc || prod.prix_vente_ttc;
-  const grosTtc = prod.prix_vente_gros_ttc || Math.round((detailTtc * 0.88) / 25) * 25;
+  const detailTtc = Number(prod.prix_vente_detail_ttc || prod.prix_vente_ttc) || 0;
+  const grosTtc = Number(prod.prix_vente_gros_ttc) || Math.round((detailTtc * 0.88) / 25) * 25;
 
   if (item.tariff === 'GROS') {
-    item.tariff = 'DETAIL';
-    item.prix_unitaire_ttc = detailTtc;
+    applyRefPriceToCartItem(productId, detailTtc, 'DETAIL');
   } else {
-    item.tariff = 'GROS';
-    item.prix_unitaire_ttc = grosTtc;
+    applyRefPriceToCartItem(productId, grosTtc, 'GROS');
   }
-  item.prix_unitaire_ht = Math.round(item.prix_unitaire_ttc / 1.1925);
-  renderPosCart();
 }
 
 function renderPosCatalog(products) {
@@ -3963,26 +3992,31 @@ function renderPosCatalog(products) {
 
     let stockBadge = '';
     if (isOut) {
-      stockBadge = '<span class="status-pill red">Épuisé en boutique</span>';
+      stockBadge = '<span class="status-pill red" style="font-size:10.5px;">Épuisé</span>';
     } else if (isLow) {
-      stockBadge = `<span class="status-pill amber">${p.stock_actuel} ${p.unite_stock} (Bas)</span>`;
+      stockBadge = `<span class="status-pill amber" style="font-size:10.5px;">${p.stock_actuel} ${p.unite_stock || ''}</span>`;
     } else {
-      stockBadge = `<span class="status-pill green">${p.stock_actuel} ${p.unite_stock}</span>`;
+      stockBadge = `<span class="status-pill green" style="font-size:10.5px;">${p.stock_actuel} ${p.unite_stock || ''}</span>`;
     }
 
-    const detailTtc = p.prix_vente_detail_ttc || p.prix_vente_ttc;
-    const grosTtc = p.prix_vente_gros_ttc || Math.round((detailTtc * 0.88) / 25) * 25;
+    const detailTtc = Number(p.prix_vente_detail_ttc || p.prix_vente_ttc) || 0;
+    const grosTtc = Number(p.prix_vente_gros_ttc) || Math.round((detailTtc * 0.88) / 25) * 25;
+    const specTxt = p.format || p.epaisseur || '';
 
     const tr = document.createElement('tr');
     tr.innerHTML = `
-      <td class="pos-name-cell"><strong>${p.name}</strong><br><small style="color:#64748b;">${p.code}</small></td>
-      <td data-label="Spécifications"><small>${p.format || p.epaisseur || 'Standard'}</small></td>
-      <td data-label="Stock Boutique">${stockBadge}</td>
-      <td data-label="Prix Détail" style="text-align:right; white-space:nowrap;"><strong>${Number(detailTtc).toLocaleString()} F</strong></td>
-      <td data-label="Prix Gros (BTP)" style="text-align:right; white-space:nowrap;"><span class="status-pill green" style="font-size:11px;">${Number(grosTtc).toLocaleString()} F</span></td>
-      <td class="pos-action-cell" style="text-align:center; white-space:nowrap;">
-        <button class="btn btn-sm btn-primary btn-pos-servir" onclick="addToPosCart('${p.id}')" ${isOut ? 'disabled title="Stock épuisé, passer commande"' : ''}>
-          <i class="fa-solid fa-plus"></i> Servir
+      <td class="pos-name-cell">
+        <strong style="display:block; line-height:1.25;">${escapeDialogHtml(p.name)}</strong>
+        <small style="color:#64748b; font-size:11px;">${escapeDialogHtml(p.code)}${specTxt ? ' • ' + escapeDialogHtml(specTxt) : ''}</small>
+      </td>
+      <td data-label="Stock">${stockBadge}</td>
+      <td data-label="Prix Réf. (FCFA)" style="text-align:right; line-height:1.35;">
+        <div style="font-weight:800; color:#1e3a8a; white-space:nowrap;">${detailTtc.toLocaleString()} F</div>
+        <div style="font-size:10.5px; color:#15803d; font-weight:700; white-space:nowrap;">Gros: ${grosTtc.toLocaleString()} F</div>
+      </td>
+      <td class="pos-action-cell" style="text-align:center;">
+        <button class="btn btn-sm ${isOut ? 'btn-outline-primary' : 'btn-primary'} btn-pos-servir" onclick="addToPosCart('${p.id}')" title="${isOut ? 'Stock épuisé — ajoutable au devis ou en commande usine' : 'Ajouter au panier'}">
+          <i class="fa-solid fa-plus"></i> ${isOut ? 'Ajouter' : 'Servir'}
         </button>
       </td>
     `;
@@ -3994,12 +4028,11 @@ function addToPosCart(productId) {
   const prod = productsList.find(p => p.id === productId);
   if (!prod) return;
 
-  const detailTtc = prod.prix_vente_detail_ttc || prod.prix_vente_ttc;
-  const grosTtc = prod.prix_vente_gros_ttc || Math.round((detailTtc * 0.88) / 25) * 25;
-  const unitTtc = (currentPosTariff === 'GROS') ? grosTtc : detailTtc;
-  const unitHt = Math.round(unitTtc / 1.1925);
+  const detailTtc = Number(prod.prix_vente_detail_ttc || prod.prix_vente_ttc) || 0;
+  const grosTtc = Number(prod.prix_vente_gros_ttc) || Math.round((detailTtc * 0.88) / 25) * 25;
 
   const existing = currentPosCart.find(it => it.product_id === productId);
+  let focusNewIdx = -1;
   if (existing) {
     existing.quantite += 1;
   } else {
@@ -4008,16 +4041,90 @@ function addToPosCart(productId) {
       code: prod.code,
       name: prod.name,
       format: prod.format || prod.epaisseur || "",
-      unite_vente: prod.unite_vente,
-      tariff: currentPosTariff,
-      prix_unitaire_ht: unitHt,
-      prix_unitaire_ttc: unitTtc,
+      unite_vente: prod.unite_vente || prod.unite_stock || "unité",
+      tariff: 'NEGOCIE',
+      prix_ref_detail_ttc: detailTtc,
+      prix_ref_gros_ttc: grosTtc,
+      prix_achat_ht: Number(prod.prix_achat_ht) || 0,
+      prix_unitaire_ht: 0,
+      prix_unitaire_ttc: '',
       quantite: 1,
       stock_dispo: Number(prod.stock_actuel) || 0
     });
+    focusNewIdx = currentPosCart.length - 1;
   }
 
   renderPosCart();
+
+  // Placer le curseur dans le champ prix négocié du nouvel article pour saisie manuelle immédiate
+  if (focusNewIdx >= 0) {
+    const priceInput = document.getElementById(`posPriceInput_${focusNewIdx}`);
+    if (priceInput) {
+      priceInput.focus();
+      priceInput.select();
+    }
+  }
+}
+
+function updateCartUnitPrice(productId, rawVal, idx) {
+  const item = currentPosCart.find(it => it.product_id === productId);
+  if (!item) return;
+
+  const str = String(rawVal == null ? '' : rawVal).trim();
+  const num = parseFloat(str);
+  const tvaFactor = getPosTvaFactor();
+
+  if (str === '' || isNaN(num) || num <= 0) {
+    item.prix_unitaire_ttc = '';
+    item.prix_unitaire_ht = 0;
+  } else {
+    item.prix_unitaire_ttc = Math.round(num);
+    item.prix_unitaire_ht = Math.round(item.prix_unitaire_ttc / tvaFactor);
+  }
+  item.tariff = 'NEGOCIE';
+
+  const inputEl = document.getElementById(`posPriceInput_${idx}`);
+  if (inputEl) {
+    inputEl.classList.toggle('is-empty', !(Number(item.prix_unitaire_ttc) > 0));
+  }
+
+  const lineEl = document.getElementById(`posLineTotal_${idx}`);
+  if (lineEl) {
+    const lineTotal = (Number(item.prix_unitaire_ttc) || 0) * (Number(item.quantite) || 0);
+    lineEl.innerText = Number(item.prix_unitaire_ttc) > 0 ? `${Math.round(lineTotal).toLocaleString()} F` : '—';
+  }
+
+  const warnEl = document.getElementById(`posLossWarn_${idx}`);
+  if (warnEl) {
+    const purchaseRef = Number(item.prix_achat_ht) || 0;
+    const isBelowCost = !item.is_prestation && purchaseRef > 0 && Number(item.prix_unitaire_ttc) > 0 && Number(item.prix_unitaire_ttc) < purchaseRef;
+    warnEl.style.display = isBelowCost ? 'inline-block' : 'none';
+  }
+
+  updatePosTotals();
+}
+
+function validatePosCartManualPrices() {
+  for (let idx = 0; idx < currentPosCart.length; idx++) {
+    const it = currentPosCart[idx];
+    const price = Number(it.prix_unitaire_ttc);
+    if (!price || price <= 0) {
+      const inputEl = document.getElementById(`posPriceInput_${idx}`);
+      if (inputEl) {
+        inputEl.classList.add('is-empty');
+        inputEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        inputEl.focus();
+      }
+      showAppToast(
+        'Prix final requis',
+        `Veuillez saisir manuellement le prix de vente négocié (FCFA) pour « ${it.name} » (ou cliquer sur son prix de référence Détail / Gros).`,
+        'warning',
+        4500
+      );
+      return false;
+    }
+  }
+  return true;
 }
 
 function updateCartQty(productId, qty) {
@@ -4040,10 +4147,54 @@ function removeCartItem(productId) {
 
 function clearPosCart() {
   currentPosCart = [];
-  document.getElementById('posDiscountInput').value = 0;
-  document.getElementById('posDiscountMotifInput').value = '';
+  const discEl = document.getElementById('posDiscountInput');
+  const motifEl = document.getElementById('posDiscountMotifInput');
+  if (discEl) discEl.value = 0;
+  if (motifEl) motifEl.value = '';
   clearPosCommercialCode();
+  exitPosQuoteMode();
   renderPosCart();
+}
+
+function startQuoteInPos() {
+  isPosQuoteMode = true;
+  switchTab('pos');
+
+  const banner = document.getElementById('posQuoteModeBanner');
+  if (banner) banner.style.display = 'block';
+
+  const btnQuote = document.getElementById('btnPosSaveQuote');
+  if (btnQuote) {
+    btnQuote.classList.remove('btn-outline-primary');
+    btnQuote.classList.add('btn-primary');
+    btnQuote.innerHTML = '<i class="fa-solid fa-file-invoice"></i> 💾 Enregistrer en Devis / Proforma';
+  }
+
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  setTimeout(() => {
+    const searchEl = document.getElementById('posSearchInput');
+    if (searchEl) searchEl.focus();
+  }, 150);
+
+  showAppToast(
+    'Mode Création de Devis',
+    'Ajoutez vos articles comme une vente normale, saisissez les prix négociés puis cliquez sur « Enregistrer en Devis ».',
+    'info',
+    4500
+  );
+}
+
+function exitPosQuoteMode() {
+  isPosQuoteMode = false;
+  const banner = document.getElementById('posQuoteModeBanner');
+  if (banner) banner.style.display = 'none';
+
+  const btnQuote = document.getElementById('btnPosSaveQuote');
+  if (btnQuote) {
+    btnQuote.classList.remove('btn-primary');
+    btnQuote.classList.add('btn-outline-primary');
+    btnQuote.innerHTML = '<i class="fa-solid fa-file-invoice"></i> 💾 En Devis';
+  }
 }
 
 /* Vérification code commercial / apporteur / client parrain + anti-auto-parrainage */
@@ -4190,7 +4341,7 @@ function renderPosCart() {
   tbody.innerHTML = '';
 
   if (currentPosCart.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:20px; color:#94a3b8;">Le panier est vide. Cliquez sur [+] pour ajouter un article.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:20px; color:#94a3b8;">Le panier est vide. Cliquez sur [+ Servir] pour ajouter un article.</td></tr>';
     const banner = document.getElementById('cartStockSplitBanner');
     if (banner) banner.style.display = 'none';
     updatePosTotals();
@@ -4200,46 +4351,69 @@ function renderPosCart() {
   let totalDispoSum = 0;
   let totalOrderSum = 0;
 
-  currentPosCart.forEach(it => {
+  currentPosCart.forEach((it, idx) => {
     const prod = productsList.find(p => p.id === it.product_id);
-    const stockActuel = prod ? Math.max(0, Number(prod.stock_actuel) || 0) : 0;
+    const stockActuel = prod ? Math.max(0, Number(prod.stock_actuel) || 0) : (it.is_prestation ? 9999 : 0);
     const requested = Number(it.quantite) || 0;
-    const dispo = Math.min(requested, stockActuel);
-    const manquant = Math.max(0, requested - dispo);
+    const dispo = it.is_prestation ? requested : Math.min(requested, stockActuel);
+    const manquant = it.is_prestation ? 0 : Math.max(0, requested - dispo);
 
-    totalDispoSum += dispo;
-    totalOrderSum += manquant;
+    if (!it.is_prestation) {
+      totalDispoSum += dispo;
+      totalOrderSum += manquant;
+    }
 
-    const lineTotal = it.prix_unitaire_ttc * requested;
-    const isGros = it.tariff === 'GROS';
+    const detailRef = Number(it.prix_ref_detail_ttc || (prod ? (prod.prix_vente_detail_ttc || prod.prix_vente_ttc) : 0)) || 0;
+    const grosRef = Number(it.prix_ref_gros_ttc || (prod ? prod.prix_vente_gros_ttc : 0)) || Math.round((detailRef * 0.88) / 25) * 25;
+    const purchaseRef = Number(it.prix_achat_ht || (prod ? prod.prix_achat_ht : 0)) || 0;
+    const numPrice = Number(it.prix_unitaire_ttc) || 0;
+    const hasPrice = numPrice > 0;
+    const lineTotal = hasPrice ? Math.round(numPrice * requested) : 0;
+    const isBelowCost = !it.is_prestation && purchaseRef > 0 && hasPrice && numPrice < purchaseRef;
+
     const tr = document.createElement('tr');
-
     tr.innerHTML = `
       <td>
-        <strong>${it.name}</strong>
+        <strong style="display:block; line-height:1.25;">${escapeDialogHtml(it.name)}</strong>
         ${!it.is_prestation ? `
-          <div style="margin-top:2px;">
-            <span class="status-pill ${isGros ? 'green' : 'blue'}" style="font-size:10px; padding:1px 5px; cursor:pointer;" onclick="toggleItemTariff('${it.product_id}')" title="Cliquer pour basculer Détail / Gros">${isGros ? 'Tarif Gros' : 'Tarif Détail'} ⇄</span>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:4px; align-items:center;">
+            ${detailRef > 0 ? `<button type="button" class="pos-ref-price-chip detail" onclick="applyRefPriceToCartItem('${it.product_id}', ${detailRef}, 'DETAIL')" title="Cliquer pour appliquer le prix de référence Détail">Dét: ${detailRef.toLocaleString()} F</button>` : ''}
+            ${grosRef > 0 ? `<button type="button" class="pos-ref-price-chip gros" onclick="applyRefPriceToCartItem('${it.product_id}', ${grosRef}, 'GROS')" title="Cliquer pour appliquer le prix de référence Gros">Gros: ${grosRef.toLocaleString()} F</button>` : ''}
             ${manquant > 0 ? `
-              <span class="badge" style="background:#fee2e2; color:#b91c1c; font-size:10px; margin-left:4px;">
-                <i class="fa-solid fa-truck"></i> ${manquant} à commander
-              </span>
-              <span class="badge" style="background:#dcfce7; color:#15803d; font-size:10px;">
-                <i class="fa-solid fa-check"></i> ${dispo} en stock
+              <span class="badge" style="background:#fee2e2; color:#b91c1c; font-size:9.5px;">
+                <i class="fa-solid fa-truck"></i> ${manquant} à cmd
               </span>
             ` : `
-              <span class="badge" style="background:#dcfce7; color:#15803d; font-size:10px; margin-left:4px;">
-                <i class="fa-solid fa-check"></i> Dispo (${dispo})
+              <span class="badge" style="background:#dcfce7; color:#15803d; font-size:9.5px;">
+                <i class="fa-solid fa-check"></i> ${dispo} dispo
               </span>
             `}
           </div>
-        ` : ''}
-        <small style="color:#64748b;">${it.unite_vente}</small>
+          <div id="posLossWarn_${idx}" class="pos-loss-warn" style="display:${isBelowCost ? 'inline-block' : 'none'};">
+            <i class="fa-solid fa-triangle-exclamation"></i> Sous prix d'achat (${purchaseRef.toLocaleString()} F)
+          </div>
+        ` : `<small style="color:#64748b;">Prestation de service</small>`}
       </td>
-      <td><input type="number" class="form-control" style="width:65px; padding:4px;" value="${it.quantite}" min="0.1" step="any" onchange="updateCartQty('${it.product_id}', this.value)"></td>
-      <td>${Number(it.prix_unitaire_ttc).toLocaleString()} F</td>
-      <td><strong>${Number(lineTotal).toLocaleString()} F</strong></td>
-      <td><button class="btn btn-sm btn-danger" onclick="removeCartItem('${it.product_id}')"><i class="fa-solid fa-trash"></i></button></td>
+      <td>
+        <input type="number" class="form-control" style="width:58px; padding:4px 6px; text-align:center;" value="${it.quantite}" min="0.1" step="any" onchange="updateCartQty('${it.product_id}', this.value)">
+      </td>
+      <td>
+        <input type="number"
+          id="posPriceInput_${idx}"
+          class="form-control pos-price-input ${hasPrice ? '' : 'is-empty'}"
+          value="${hasPrice ? numPrice : ''}"
+          placeholder="Prix négocié *"
+          min="1"
+          step="1"
+          oninput="updateCartUnitPrice('${it.product_id}', this.value, ${idx})"
+          title="Saisir manuellement le prix unitaire final négocié (FCFA)">
+      </td>
+      <td style="text-align:right; white-space:nowrap;">
+        <strong id="posLineTotal_${idx}">${hasPrice ? lineTotal.toLocaleString() + ' F' : '—'}</strong>
+      </td>
+      <td>
+        <button type="button" class="btn btn-sm btn-danger" onclick="removeCartItem('${it.product_id}')" title="Retirer du panier"><i class="fa-solid fa-trash"></i></button>
+      </td>
     `;
     tbody.appendChild(tr);
   });
@@ -4263,11 +4437,14 @@ function renderPosCart() {
 function updatePosTotals() {
   let subtotal = 0;
   currentPosCart.forEach(it => {
-    subtotal += (it.prix_unitaire_ttc * it.quantite);
+    const unitPrice = Number(it.prix_unitaire_ttc) || 0;
+    const qty = Number(it.quantite) || 0;
+    subtotal += (unitPrice * qty);
   });
 
+  subtotal = Math.round(subtotal);
   const discount = parseFloat(document.getElementById('posDiscountInput').value) || 0;
-  const netTotal = Math.max(0, subtotal - discount);
+  const netTotal = Math.max(0, Math.round(subtotal - discount));
 
   document.getElementById('posSubtotalDisplay').innerText = Number(subtotal).toLocaleString() + " FCFA";
   document.getElementById('posTotalDisplay').innerText = Number(netTotal).toLocaleString() + " FCFA";
@@ -4328,10 +4505,12 @@ function openCreditSaleModalDirect() {
     showAppToast("Panier Vide", "Veuillez ajouter des articles avant d'enregistrer une vente à crédit.", "warning");
     return;
   }
+  if (!validatePosCartManualPrices()) return;
+
   const discount = parseFloat(document.getElementById('posDiscountInput').value) || 0;
   let totalGross = 0;
-  currentPosCart.forEach(it => { totalGross += (it.prix_unitaire_ttc * it.quantite); });
-  const totalNet = Math.max(0, totalGross - discount);
+  currentPosCart.forEach(it => { totalGross += ((Number(it.prix_unitaire_ttc) || 0) * (Number(it.quantite) || 0)); });
+  const totalNet = Math.max(0, Math.round(totalGross - discount));
   const received = parseFloat(document.getElementById('directCashReceived').value) || 0;
   openCreditConfirmModal(totalNet, received);
 }
@@ -4415,6 +4594,7 @@ async function executeDirectSale() {
     showAppToast("Panier Vide", "Veuillez ajouter au moins un produit au panier avant d'encaisser.", "warning");
     return;
   }
+  if (!validatePosCartManualPrices()) return;
 
   const clientId = document.getElementById('posClientSelect').value;
   const clientObj = clientsList.find(c => c.id === clientId) || { name: "Client Comptoir Particulier" };
@@ -4426,8 +4606,8 @@ async function executeDirectSale() {
   const momoRef = document.getElementById('directMomoRef')?.value || '';
 
   let totalGross = 0;
-  currentPosCart.forEach(it => { totalGross += (it.prix_unitaire_ttc * it.quantite); });
-  const totalNet = Math.max(0, totalGross - discount);
+  currentPosCart.forEach(it => { totalGross += ((Number(it.prix_unitaire_ttc) || 0) * (Number(it.quantite) || 0)); });
+  const totalNet = Math.max(0, Math.round(totalGross - discount));
 
   // Si le montant payé en espèces est inférieur au total à payer : confirmation in-app
   if (mode === 'especes' && received < totalNet) {
@@ -4526,6 +4706,7 @@ async function saveCartAsQuote() {
     showAppToast("Panier Vide", "Veuillez ajouter des articles dans le panier avant de le sauvegarder en devis.", "warning");
     return;
   }
+  if (!validatePosCartManualPrices()) return;
 
   // Client actif sélectionné au comptoir
   const clientSel = document.getElementById('posClientSelect');
@@ -4539,20 +4720,65 @@ async function saveCartAsQuote() {
 
   const discount = Number(document.getElementById('posDiscountInput')?.value) || 0;
   const discountMotif = document.getElementById('posDiscountMotifInput')?.value || '';
+  let grossTtc = 0;
+  currentPosCart.forEach(it => { grossTtc += (Number(it.prix_unitaire_ttc) || 0) * (Number(it.quantite) || 0); });
+  const previewNetTtc = Math.max(0, Math.round(grossTtc - discount));
 
-  const items = currentPosCart.map(it => ({
-    product_id: it.product_id,
-    code: it.code,
-    name: it.name,
-    format: it.format || "",
-    quantite: it.quantite,
-    tariff: it.tariff || currentPosTariff,
-    prix_unitaire_ht: it.prix_unitaire_ht,
-    prix_unitaire_ttc: it.prix_unitaire_ttc,
-    total_ht: it.prix_unitaire_ht * it.quantite,
-    total_ttc: it.prix_unitaire_ttc * it.quantite,
-    is_prestation: !!it.is_prestation
-  }));
+  const dialogValues = await openAppFormDialog({
+    title: 'Enregistrer en Devis / Facture Proforma',
+    message: `Client : ${client.name} — ${currentPosCart.length} ligne(s) — Net TTC négocié : ${previewNetTtc.toLocaleString()} FCFA.`,
+    icon: 'fa-file-invoice',
+    variant: 'primary',
+    confirmText: 'Créer le Devis',
+    cancelText: 'Annuler',
+    fields: [
+      {
+        name: 'validite_jours',
+        label: 'Validité du devis (en jours)',
+        type: 'number',
+        value: '15',
+        min: 1,
+        max: 365,
+        required: true,
+        hint: 'Durée pendant laquelle les prix négociés restent valables.'
+      },
+      {
+        name: 'observations',
+        label: 'Observations / Conditions (optionnel)',
+        type: 'text',
+        value: 'Prix négociés valables selon la durée indiquée. Livraison chantier possible en sus.',
+        placeholder: 'Ex: Acompte 50% à la commande, délai 48h...'
+      }
+    ],
+    validate: (vals) => {
+      const days = Number(vals.validite_jours);
+      if (!days || days < 1) return "Veuillez indiquer une validité d'au moins 1 jour.";
+      return null;
+    }
+  });
+
+  if (!dialogValues) return;
+
+  const tvaFactor = getPosTvaFactor();
+  const items = currentPosCart.map(it => {
+    const unitTtc = Math.round(Number(it.prix_unitaire_ttc) || 0);
+    const unitHt = Math.round(unitTtc / tvaFactor);
+    const qty = Number(it.quantite) || 0;
+    return {
+      product_id: it.product_id,
+      code: it.code,
+      name: it.name,
+      format: it.format || "",
+      unite_vente: it.unite_vente || "unité",
+      quantite: qty,
+      tariff: it.tariff || 'NEGOCIE',
+      prix_unitaire_ht: unitHt,
+      prix_unitaire_ttc: unitTtc,
+      total_ht: Math.round(unitHt * qty),
+      total_ttc: Math.round(unitTtc * qty),
+      is_prestation: !!it.is_prestation
+    };
+  });
 
   const payload = {
     client_id: client.id,
@@ -4560,12 +4786,17 @@ async function saveCartAsQuote() {
     items: items,
     remise_globale_fcfa: discount,
     motif_remise: discountMotif,
-    observations: `Devis proforma généré depuis le panier comptoir (${currentPosTariff === 'GROS' ? 'Tarif Gros BTP' : 'Tarif Détail'})`,
-    validite_jours: 15
+    observations: (dialogValues.observations || '').trim() || 'Devis proforma (prix négociés au comptoir)',
+    validite_jours: Math.max(1, Math.round(Number(dialogValues.validite_jours) || 15))
   };
 
   const res = await api('/api/quotes', 'POST', payload);
   if (res.success && res.quote) {
+    exitPosQuoteMode();
+    if (typeof loadQuotes === 'function') {
+      await loadQuotes();
+    }
+
     showTransactionConfirmModal({
       title: "Devis Sauvegardé avec Succès !",
       opBadge: "PROFORMA CRÉÉE EN BASE DE DONNÉES",
@@ -4575,7 +4806,7 @@ async function saveCartAsQuote() {
         { label: "Client Destinataire", value: res.quote.client.name },
         { label: "Validité de l'offre", value: `${res.quote.validite_jours} jours` },
         { label: "Nombre d'articles", value: `${items.length} ligne(s)` },
-        { label: "Grille appliquée", value: currentPosTariff === 'GROS' ? 'Tarif Gros (BTP)' : 'Tarif Détail' }
+        { label: "Tarification", value: 'Prix finaux négociés (FCFA)' }
       ],
       confirmText: "🖨️ Imprimer la Proforma",
       cancelText: "Garder le panier",
@@ -4587,163 +4818,13 @@ async function saveCartAsQuote() {
 
     showAppToast(
       "Devis Enregistré",
-      `Le devis ${res.quote.quote_number} (${res.quote.total_ttc.toLocaleString()} FCFA) a été généré avec succès.`,
+      `Le devis ${res.quote.quote_number} (${Number(res.quote.total_ttc).toLocaleString()} FCFA) a été généré avec succès.`,
       "success",
       4000
     );
   } else {
     showAppToast("Erreur", res.message || "Erreur lors de la sauvegarde du devis.", "error");
   }
-}
-
-function renderPosCart() {
-  const tbody = document.getElementById('tbodyPosCart');
-  tbody.innerHTML = '';
-
-  if (currentPosCart.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:20px; color:#94a3b8;">Le panier est vide. Cliquez sur [+] pour ajouter un article.</td></tr>';
-    updatePosTotals();
-    return;
-  }
-
-  currentPosCart.forEach(it => {
-    const lineTotal = it.prix_unitaire_ttc * it.quantite;
-    const isGros = it.tariff === 'GROS';
-    const tr = document.createElement('tr');
-    tr.innerHTML = `
-      <td>
-        <strong>${it.name}</strong>
-        ${!it.is_prestation ? `<br><span class="status-pill ${isGros ? 'green' : 'blue'}" style="font-size:10px; padding:1px 5px; cursor:pointer;" onclick="toggleItemTariff('${it.product_id}')" title="Cliquer pour basculer Détail / Gros">${isGros ? 'Tarif Gros' : 'Tarif Détail'} ⇄</span>` : ''}
-        <small style="color:#64748b; margin-left:4px;">${it.unite_vente}</small>
-      </td>
-      <td><input type="number" class="form-control" style="width:65px; padding:4px;" value="${it.quantite}" min="0.1" step="any" onchange="updateCartQty('${it.product_id}', this.value)"></td>
-      <td>${Number(it.prix_unitaire_ttc).toLocaleString()} F</td>
-      <td><strong>${Number(lineTotal).toLocaleString()} F</strong></td>
-      <td><button class="btn btn-sm btn-danger" onclick="removeCartItem('${it.product_id}')"><i class="fa-solid fa-trash"></i></button></td>
-    `;
-    tbody.appendChild(tr);
-  });
-
-  updatePosTotals();
-}
-
-function updatePosTotals() {
-  let subtotal = 0;
-  currentPosCart.forEach(it => {
-    subtotal += (it.prix_unitaire_ttc * it.quantite);
-  });
-
-  const discount = parseFloat(document.getElementById('posDiscountInput').value) || 0;
-  const netTotal = Math.max(0, subtotal - discount);
-
-  document.getElementById('posSubtotalDisplay').innerText = Number(subtotal).toLocaleString() + " FCFA";
-  document.getElementById('posTotalDisplay').innerText = Number(netTotal).toLocaleString() + " FCFA";
-
-  document.getElementById('directCashReceived').value = netTotal;
-  computeDirectChange();
-}
-
-function toggleDirectPayFields() {
-  const mode = document.querySelector('input[name="directPayMode"]:checked')?.value || 'especes';
-  document.getElementById('directCashField').style.display = (mode === 'especes') ? 'block' : 'none';
-  document.getElementById('directMomoField').style.display = (mode !== 'especes') ? 'block' : 'none';
-}
-
-function computeDirectChange() {
-  const total = parseFloat(document.getElementById('posTotalDisplay').innerText.replace(/[^0-9]/g, '')) || 0;
-  const received = parseFloat(document.getElementById('directCashReceived').value) || 0;
-  const change = Math.max(0, received - total);
-  document.getElementById('directChangeDisplay').innerText = Number(change).toLocaleString() + " FCFA";
-}
-
-async function executeDirectSale() {
-  if (currentPosCart.length === 0) {
-    showAppToast("Panier Vide", "Veuillez ajouter au moins un produit au panier avant d'encaisser.", "warning");
-    return;
-  }
-
-  const clientId = document.getElementById('posClientSelect').value;
-  const clientObj = clientsList.find(c => c.id === clientId) || { name: "Client Comptoir Particulier" };
-  const mode = document.querySelector('input[name="directPayMode"]:checked')?.value || 'especes';
-  const discount = parseFloat(document.getElementById('posDiscountInput').value) || 0;
-  const motifRemise = document.getElementById('posDiscountMotifInput').value.trim();
-  const received = parseFloat(document.getElementById('directCashReceived').value) || 0;
-  const momoPhone = document.getElementById('directMomoPhone')?.value || '';
-  const momoRef = document.getElementById('directMomoRef')?.value || '';
-
-  let totalGross = 0;
-  currentPosCart.forEach(it => { totalGross += (it.prix_unitaire_ttc * it.quantite); });
-  const totalNet = Math.max(0, totalGross - discount);
-
-  if (mode === 'especes' && received < totalNet) {
-    showAppToast("Montant Espèces Insuffisant", `Le montant reçu (${received.toLocaleString()} F) est inférieur au total à payer (${totalNet.toLocaleString()} F).`, "warning");
-    document.getElementById('directCashReceived').focus();
-    return;
-  }
-
-  const change = (mode === 'especes') ? Math.max(0, received - totalNet) : 0;
-
-  // Confirmation avant d'enregistrer la vente comptoir
-  showTransactionConfirmModal({
-    title: "Confirmation d'Encaissement Vente Comptoir",
-    opBadge: "Vente Directe Boutique",
-    amount: totalNet,
-    details: [
-      { label: "Client", value: `<strong>${clientObj.name}</strong>` },
-      { label: "Articles au panier", value: `${currentPosCart.length} article(s) différent(s)` },
-      { label: "Mode de règlement", value: `<span class="status-pill blue">${mode.toUpperCase()}</span>` },
-      ...(discount > 0 ? [{ label: "Déduction temporaire accordée", value: `-${discount.toLocaleString()} FCFA (${motifRemise || 'Remise'})` }] : []),
-      ...(mode === 'especes' ? [
-        { label: "Espèces reçues", value: `${received.toLocaleString()} FCFA` },
-        { label: "Monnaie à rendre", value: `<strong>${change.toLocaleString()} FCFA</strong>`, highlight: 'green' }
-      ] : [
-        { label: "Téléphone Mobile Money", value: momoPhone || '-' },
-        { label: "Référence Transaction", value: momoRef || '-' }
-      ])
-    ],
-    onConfirm: async () => {
-      const payload = {
-        client: clientObj,
-        items: currentPosCart,
-        remise_globale_fcfa: discount,
-        motif_remise: motifRemise,
-        mode_reglement: mode,
-        montant_recu: received,
-        momo_phone: momoPhone,
-        transaction_ref: momoRef,
-        observations: motifRemise ? `Déduction temporaire accordée : ${motifRemise}` : "Vente directe comptoir"
-      };
-
-      const res = await api('/api/sales/direct', 'POST', payload);
-      if (res.success && res.sale) {
-        clearPosCart();
-        await loadPosCatalog();
-        await loadDailyCash();
-        await loadCommerciaux();
-
-        showAppToast(
-          "Vente Enregistrée",
-          `Facture ${res.invoiceNumber} enregistrée. Encaissement de ${totalNet.toLocaleString()} FCFA validé.`,
-          "success",
-          5000
-        );
-
-        showReceiptCountdownModal({
-          title: "🧾 Vente Enregistrée avec Succès !",
-          message: `
-            Facture N° : <strong>${res.invoiceNumber}</strong><br>
-            Montant réglé : <strong>${totalNet.toLocaleString()} FCFA</strong> (${mode.toUpperCase()})<br>
-            ${change > 0 ? `Monnaie rendue : <strong>${change.toLocaleString()} FCFA</strong>` : ''}
-          `,
-          onPrint: () => {
-            viewPrintReceipt('invoice', res.sale);
-          }
-        });
-      } else {
-        showAppToast("Erreur", res.message || "Erreur lors de la vente.", "error");
-      }
-    }
-  });
 }
 
 // Prestation de service modal
@@ -6030,55 +6111,8 @@ async function loadQuotes() {
 }
 
 function openNewQuoteModal() {
-  modalQuoteItems = [];
-
-  // Populate Clients
-  const selClient = document.getElementById('quoteClientSelect');
-  selClient.innerHTML = '<option value="">-- Sélectionner un client ou Nouveau client ci-dessous --</option>';
-  clientsList.forEach(c => {
-    const opt = document.createElement('option');
-    opt.value = c.id;
-    opt.innerText = `${c.name} (${c.phone || c.city || 'Comptoir'})`;
-    selClient.appendChild(opt);
-  });
-
-  document.getElementById('quoteClientName').value = '';
-  document.getElementById('quoteClientPhone').value = '';
-  document.getElementById('quoteClientCity').value = 'Douala';
-  document.getElementById('quoteValiditySelect').value = '15';
-  document.getElementById('quoteDiscountInput').value = '0';
-  document.getElementById('quoteDiscountMotif').value = '';
-  document.getElementById('quoteNotesInput').value = 'Validité des prix 15 jours. Livraison sur chantier possible en sus.';
-
-  // Populate Products
-  const selProd = document.getElementById('quoteProductSelect');
-  selProd.innerHTML = '<option value="">-- Choisir un produit (Carreaux, Tôles, Accessoires) --</option>';
-  productsList.forEach(p => {
-    const opt = document.createElement('option');
-    opt.value = p.id;
-    const catLabel = p.category_id === 'carreaux' ? 'Carreau' : (p.category_id === 'toles' ? 'Tôle' : 'Matériel');
-    opt.innerText = `[${catLabel}] ${p.name} (${p.format || p.epaisseur || ''}) — ${Number(p.prix_vente_ht).toLocaleString()} F HT`;
-    selProd.appendChild(opt);
-  });
-
-  // Add Service items as options
-  const optTr = document.createElement('option');
-  optTr.value = 'SRV-TRANSPORT';
-  optTr.innerText = `[Service] Transport & Livraison par Camion/Tricycle sur chantier — 15 000 F HT`;
-  selProd.appendChild(optTr);
-
-  const optDec = document.createElement('option');
-  optDec.value = 'SRV-DECOUPE';
-  optDec.innerText = `[Service] Découpe et Façonnage spécial de tôles ou carreaux — 5 000 F HT`;
-  selProd.appendChild(optDec);
-
-  document.getElementById('quoteProductQty').value = '1';
-  document.getElementById('quoteProductPrice').value = '';
-
-  renderQuoteItemsTable();
-  recalcQuoteTotals();
-
-  document.getElementById('modalNewQuote').style.display = 'flex';
+  // Unifié avec l'écran Vente & Comptoir (mode Devis) pour éviter toute duplication de formulaire
+  startQuoteInPos();
 }
 
 function closeNewQuoteModal() {

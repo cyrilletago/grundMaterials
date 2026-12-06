@@ -401,22 +401,22 @@
             </div>
           </div>
 
-          <!-- Barre Grille Tarifaire (Détail vs Gros) & Filtres Articles -->
+          <!-- Barre Prix de Référence (Détail / Gros) & Filtres Articles -->
           <div class="card" style="padding:14px; margin-bottom:14px;">
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px; background:#f8fafc; border:1px solid #e2e8f0; padding:8px 12px; border-radius:6px;">
               <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                <span style="font-size:12px; font-weight:700; color:#1e293b;"><i class="fa-solid fa-tags text-primary"></i> Grille Tarifaire Client :</span>
+                <span style="font-size:12px; font-weight:700; color:#1e293b;"><i class="fa-solid fa-tags text-primary"></i> Remplissage rapide (Réf.) :</span>
                 <div style="display:inline-flex; flex-wrap:wrap; border:1px solid #cbd5e1; border-radius:8px; overflow:hidden;">
-                  <button type="button" id="btnTariffDetail" class="btn btn-sm btn-primary" onclick="setPosTariff('DETAIL')" style="border-radius:0; font-size:11.5px; padding:5px 10px;">
-                    <i class="fa-solid fa-user"></i> Prix Détail (Particulier)
+                  <button type="button" id="btnTariffDetail" class="btn btn-sm btn-primary" onclick="setPosTariff('DETAIL')" style="border-radius:0; font-size:11.5px; padding:5px 10px;" title="Remplir le panier avec les prix de référence Détail">
+                    <i class="fa-solid fa-user"></i> Prix Détail
                   </button>
-                  <button type="button" id="btnTariffGros" class="btn btn-sm btn-outline-primary" onclick="setPosTariff('GROS')" style="border-radius:0; font-size:11.5px; padding:5px 10px; border:none; border-left:1px solid #cbd5e1;">
-                    <i class="fa-solid fa-truck-moving"></i> Prix Gros (Chantier / BTP)
+                  <button type="button" id="btnTariffGros" class="btn btn-sm btn-outline-primary" onclick="setPosTariff('GROS')" style="border-radius:0; font-size:11.5px; padding:5px 10px; border:none; border-left:1px solid #cbd5e1;" title="Remplir le panier avec les prix de référence Gros">
+                    <i class="fa-solid fa-truck-moving"></i> Prix Gros
                   </button>
                 </div>
               </div>
-              <div style="font-size:11px; color:#64748b;">
-                Tarif appliqué : <strong id="activeTariffLabel" style="color:#2563eb;">Détail</strong>
+              <div style="font-size:11px; color:#475569;">
+                <i class="fa-solid fa-hand-holding-dollar text-primary"></i> Prix final saisi manuellement : <strong id="activeTariffLabel" style="color:#2563eb;">Prix négocié client</strong>
               </div>
             </div>
 
@@ -432,18 +432,16 @@
             </div>
           </div>
 
-          <!-- Table des Articles avec Stock Boutique et les 2 Prix (Détail & Gros) -->
-          <div class="card">
-            <div class="table-responsive pos-catalog-scroll" style="max-height:460px; overflow-y:auto;">
+          <!-- Table des Articles compacte (4 colonnes — zéro scroll horizontal sur PC et cartes sur mobile) -->
+          <div class="card" style="padding:12px;">
+            <div class="table-responsive pos-catalog-scroll" style="max-height:480px; overflow-y:auto;">
               <table class="data-table pos-catalog-table" id="tablePosCatalog">
                 <thead>
                   <tr>
-                    <th>Article</th>
-                    <th>Spécifications</th>
-                    <th>Stock Boutique</th>
-                    <th style="text-align:right;">Prix Détail</th>
-                    <th style="text-align:right;">Prix Gros (BTP)</th>
-                    <th style="text-align:center;">Action</th>
+                    <th style="width:44%;">Article & Format</th>
+                    <th style="width:18%;">Stock</th>
+                    <th style="width:22%; text-align:right;">Prix Réf. (Détail / Gros)</th>
+                    <th style="width:16%; text-align:center;">Action</th>
                   </tr>
                 </thead>
                 <tbody id="tbodyPosCatalog">
@@ -464,6 +462,19 @@
               <button class="btn btn-sm btn-secondary" onclick="clearPosCart()"><i class="fa-solid fa-trash"></i> Vider</button>
             </div>
 
+            <!-- Bandeau Mode Création de Devis / Proforma (flux unifié avec Vente & Comptoir) -->
+            <div id="posQuoteModeBanner" style="display:none; background:linear-gradient(90deg, #eff6ff 0%, #eef2ff 100%); border:1px solid #93c5fd; border-left:4px solid #2563eb; padding:10px 12px; border-radius:8px; margin-bottom:12px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                <div style="font-size:12px; color:#1e3a8a; line-height:1.45;">
+                  <strong><i class="fa-solid fa-file-invoice"></i> Mode Devis / Facture Proforma</strong><br>
+                  Ajoutez vos articles, saisissez les prix finaux négociés puis cliquez sur <strong>« Enregistrer en Devis »</strong>.
+                </div>
+                <button type="button" class="btn btn-sm btn-outline-primary" onclick="exitPosQuoteMode()" style="font-size:11px; padding:4px 9px; white-space:nowrap;">
+                  <i class="fa-solid fa-xmark"></i> Mode Vente
+                </button>
+              </div>
+            </div>
+
             <!-- Client -->
             <div class="form-group">
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
@@ -478,15 +489,15 @@
             </div>
 
             <!-- Lignes du Panier -->
-            <div class="table-responsive" style="max-height:200px; overflow-y:auto; margin-bottom:8px;">
-              <table class="data-table">
+            <div class="table-responsive" style="max-height:260px; overflow-y:auto; margin-bottom:8px;">
+              <table class="data-table pos-cart-table" id="tablePosCart">
                 <thead>
                   <tr>
-                    <th>Article</th>
-                    <th style="width:70px;">Qté</th>
-                    <th>P.U TTC</th>
-                    <th>Total</th>
-                    <th></th>
+                    <th>Article & Réf.</th>
+                    <th style="width:64px;">Qté</th>
+                    <th style="width:112px;">Prix Final (F)</th>
+                    <th style="width:86px; text-align:right;">Total</th>
+                    <th style="width:36px;"></th>
                   </tr>
                 </thead>
                 <tbody id="tbodyPosCart">
@@ -613,7 +624,7 @@
               </div>
             </div>
 
-            <button class="btn btn-success btn-lg btn-block" onclick="executeDirectSale()">
+            <button id="btnPosDirectSale" class="btn btn-success btn-lg btn-block" onclick="executeDirectSale()">
               <i class="fa-solid fa-circle-check"></i> Encaisser & Servir le Client (Sortie immédiate)
             </button>
 
@@ -621,7 +632,7 @@
               <button class="btn btn-outline-warning btn-block" onclick="openCreditSaleModalDirect()" title="Accorder un paiement à crédit avec échéance" style="flex:1 1 150px;">
                 <i class="fa-solid fa-handshake"></i> Vente à Crédit
               </button>
-              <button class="btn btn-outline-primary btn-block" onclick="saveCartAsQuote()" title="Sauvegarder les articles de ce panier sous forme de devis" style="flex:1 1 150px;">
+              <button id="btnPosSaveQuote" class="btn btn-outline-primary btn-block" onclick="saveCartAsQuote()" title="Sauvegarder les articles de ce panier sous forme de devis proforma" style="flex:1 1 150px;">
                 <i class="fa-solid fa-file-invoice"></i> 💾 En Devis
               </button>
             </div>
@@ -1888,7 +1899,7 @@
           <button class="btn btn-sm btn-outline-primary" onclick="openFeatureGuideModal('quotes')" title="Comprendre le fonctionnement des devis">
             <i class="fa-solid fa-circle-question"></i> Guide & Explication
           </button>
-          <button class="btn btn-primary" onclick="openNewQuoteModal()">
+          <button class="btn btn-primary" onclick="startQuoteInPos()">
             <i class="fa-solid fa-file-circle-plus"></i> + Nouveau Devis / Facture Proforma
           </button>
         </div>
@@ -1897,10 +1908,10 @@
       <!-- Guide explicatif rapide pour l'employée -->
       <div class="card" style="padding:14px; margin-bottom:16px; background:#eff6ff; border-color:#bfdbfe;">
         <div style="font-size:13px; color:#1e40af; line-height:1.6;">
-          <strong><i class="fa-solid fa-circle-info"></i> Comment fonctionne un Devis ?</strong><br>
-          1. Cliquez sur le bouton bleu <strong>« + Nouveau Devis / Facture Proforma »</strong> ci-dessus pour composer l'offre (sélectionnez le client, ajoutez les carreaux, tôles et transport).<br>
-          2. Cliquez sur <strong>« Imprimer Proforma »</strong> pour remettre un document officiel au client (valable 15 jours avec NUI, RCCM et coordonnées de paiement).<br>
-          3. Dès que le client confirme et revient payer, cliquez sur <strong>« Convertir en Vente »</strong> (si stock disponible) ou sur <strong>« Convertir en Commande »</strong> (s'il verse un acompte ou choisit le plan d'épargne mensualités).
+          <strong><i class="fa-solid fa-circle-info"></i> Interface Unifiée Vente & Devis :</strong><br>
+          1. Cliquez sur <strong>« + Nouveau Devis / Facture Proforma »</strong> pour ouvrir l'écran <strong>Vente & Comptoir</strong> en mode Devis (même catalogue, recherche, scanner code-barres, calculateur chantier, prestations et saisie manuelle du prix négocié).<br>
+          2. Cliquez sur <strong>« 💾 En Devis »</strong> dans le panier, précisez la validité (15 jours par défaut) puis imprimez la Proforma officielle.<br>
+          3. Dès que le client confirme et revient payer, cliquez sur <strong>« Convertir en Vente »</strong> ou <strong>« Convertir en Commande »</strong> directement depuis la liste ci-dessous.
         </div>
       </div>
 
