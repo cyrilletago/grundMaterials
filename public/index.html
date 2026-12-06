@@ -249,10 +249,11 @@
               <div class="popover-avatar-lg" id="popoverAvatarCircle">BF</div>
               <div class="popover-user-meta">
                 <h4 id="popoverUserName">Béatrice FOTSO</h4>
-                <div style="display:flex; align-items:center; gap:6px; margin:2px 0;">
+                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:2px 0;">
                   <span class="status-pill green" id="popoverUserBadge" style="font-size:10px;">Boutique</span>
                   <span id="popoverUserPhone" style="font-size:10px; color:#64748b;">+237 677 33 44 55</span>
                 </div>
+                <div id="popoverUserEmail" style="display:none; font-size:10.5px; color:#2563eb; margin-top:2px; word-break:break-all;"></div>
                 <div class="popover-subtext" id="popoverUserSub">Ventes, Commandes & Stock</div>
               </div>
             </div>
@@ -278,14 +279,17 @@
               <span>Modifier mon profil & mot de passe</span>
             </button>
 
-            <!-- Bascule de profil : STRICTEMENT RÉSERVÉ AU SUPER ADMIN -->
+            <!-- Aperçu par Rôle : STRICTEMENT RÉSERVÉ AU SUPER ADMIN (maintient son compte et rôle principal) -->
             <div id="popoverSwitchProfileSection" style="display:none;">
               <div class="popover-divider"></div>
-              <div class="popover-section-title">
-                <i class="fa-solid fa-user-shield text-primary"></i> Basculer de profil (Super Admin) :
+              <div class="popover-section-title" style="margin-bottom:3px;">
+                <i class="fa-solid fa-eye text-primary"></i> Prévisualiser une vue par rôle (Super Admin)
+              </div>
+              <div style="font-size:10.5px; color:#64748b; margin-bottom:8px; line-height:1.35;">
+                Simule l'affichage d'un rôle tout en conservant votre compte et rôle Super Admin.
               </div>
               <div class="popover-users-list" id="popoverUsersList">
-                <!-- Rempli dynamiquement uniquement pour le Super Admin -->
+                <!-- Rempli dynamiquement avec les rôles métiers pour le Super Admin -->
               </div>
             </div>
 
@@ -298,15 +302,24 @@
       </div>
     </header>
 
-    <!-- BANNIÈRE MODE APERÇU / SWITCH PROFIL (VISIBLE UNIQUEMENT QUAND LE SUPER ADMIN SIMULE UN AUTRE PROFIL) -->
+    <!-- BANNIÈRE MODE APERÇU DE VUE PAR RÔLE (VISIBLE UNIQUEMENT QUAND LE SUPER ADMIN PRÉVISUALISE UN RÔLE) -->
     <div id="impersonationBanner" class="impersonation-banner" style="display:none;">
       <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-        <i class="fa-solid fa-user-secret" style="font-size:16px;"></i>
+        <i class="fa-solid fa-eye" style="font-size:16px;"></i>
         <span id="impersonationBannerText">Mode Aperçu Super Admin actif.</span>
       </div>
-      <button type="button" class="btn btn-sm btn-warning" onclick="stopImpersonation()" style="border-radius:8px; font-weight:700;">
-        <i class="fa-solid fa-rotate-left"></i> Revenir en Super Admin
-      </button>
+      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+        <select id="previewRoleQuickSelect" class="form-control" onchange="setRolePreview(this.value)" style="width:auto; min-width:190px; padding:5px 10px; font-size:12px; font-weight:700; border-radius:8px; background:#eff6ff; color:#1e3a8a; border:1px solid #93c5fd;">
+          <option value="">🛡️ Vue Globale (Super Admin)</option>
+          <option value="partenaire">🤝 Vue Actionnaire / Partenaire</option>
+          <option value="directeur">💼 Vue Directeur Boutique</option>
+          <option value="employe">🛒 Vue Employé(e) Boutique</option>
+          <option value="commercial">📣 Vue Commercial / Apporteur</option>
+        </select>
+        <button type="button" class="btn btn-sm btn-warning" onclick="stopRolePreview()" style="border-radius:8px; font-weight:700;">
+          <i class="fa-solid fa-rotate-left"></i> Revenir à ma Vue Globale
+        </button>
+      </div>
     </div>
 
     <!-- BANNIÈRE D'ALERTE STOCK CRITIQUE (VISIBLE POUR TOUS SAUF LES COMMERCIAUX) -->
@@ -2585,6 +2598,10 @@
             <input type="text" id="newUserUsernameInput" class="form-control" placeholder="Ex: paul.directeur">
           </div>
           <div>
+            <label class="form-label">Adresse e-mail (optionnel)</label>
+            <input type="email" id="newUserEmailInput" class="form-control" placeholder="Ex: paul@grundmaterials.com">
+          </div>
+          <div>
             <label class="form-label" id="newUserPasswordLabel">Mot de passe * (min. 6 car.)</label>
             <input type="password" id="newUserPasswordInput" class="form-control" placeholder="Mot de passe initial">
           </div>
@@ -2626,7 +2643,7 @@
           <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; flex:1;">
             <div class="table-search-box" style="flex:1; min-width:220px;">
               <i class="fa-solid fa-search"></i>
-              <input type="text" id="searchUsersInput" placeholder="Rechercher par nom, identifiant, téléphone..." oninput="renderUsersManagementSection()">
+              <input type="text" id="searchUsersInput" placeholder="Rechercher par nom, identifiant, email, téléphone..." oninput="renderUsersManagementSection()">
             </div>
             <select id="filterUsersRole" class="form-control" style="max-width:220px; padding:7px 12px; font-size:12.5px;" onchange="renderUsersManagementSection()">
               <option value="">Tous les rôles</option>
@@ -2637,7 +2654,12 @@
               <option value="commercial">📣 Commercial / Apporteur</option>
             </select>
           </div>
-          <span class="status-pill blue" id="usersFilteredCountBadge">0 affiché(s)</span>
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <span style="font-size:11.5px; color:#475569; background:#eff6ff; border:1px solid #bfdbfe; padding:4px 10px; border-radius:9999px;">
+              <i class="fa-solid fa-computer-mouse text-primary"></i> Double-cliquez sur une ligne pour consulter le profil
+            </span>
+            <span class="status-pill blue" id="usersFilteredCountBadge">0 affiché(s)</span>
+          </div>
         </div>
 
         <div class="table-responsive">
@@ -4417,6 +4439,10 @@
             <input type="text" id="inputProfileName" class="form-control" required style="width:100%; padding:8px;">
           </div>
           <div class="form-group" style="margin-bottom:12px;">
+            <label style="font-size:12px; font-weight:700;">Adresse e-mail (optionnel) :</label>
+            <input type="email" id="inputProfileEmail" class="form-control" placeholder="ex: prenom@grundmaterials.com" style="width:100%; padding:8px;">
+          </div>
+          <div class="form-group" style="margin-bottom:12px;">
             <label style="font-size:12px; font-weight:700;">Numéro de Téléphone :</label>
             <input type="text" id="inputProfilePhone" class="form-control" placeholder="+237 6xx xx xx xx" style="width:100%; padding:8px;">
           </div>
@@ -4649,6 +4675,26 @@
             <i class="fa-solid fa-print"></i> Imprimer / Exporter PDF
           </button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ====================================================================
+       MODALE : FICHE DÉTAILLÉE D'UN PROFIL UTILISATEUR (DOUBLE-CLIC LIGNE)
+       ==================================================================== -->
+  <div id="modalUserProfileDetail" class="modal-backdrop" style="display:none; z-index:1230;" onclick="if(event.target===this) closeUserDetailModal()">
+    <div class="modal-content" style="max-width:600px;">
+      <div class="modal-header">
+        <div class="modal-title" id="userDetailModalTitle">
+          <i class="fa-solid fa-id-badge text-primary"></i> Fiche Profil Utilisateur
+        </div>
+        <button type="button" class="btn btn-sm btn-secondary" onclick="closeUserDetailModal()"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div class="modal-body" id="userDetailModalBody">
+        <!-- Contenu généré dynamiquement -->
+      </div>
+      <div class="modal-footer" id="userDetailModalFooter">
+        <button type="button" class="btn btn-secondary" onclick="closeUserDetailModal()">Fermer</button>
       </div>
     </div>
   </div>

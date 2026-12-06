@@ -2858,6 +2858,58 @@ body {
   background: #dbeafe;
 }
 
+/* Lignes cliquables tableau utilisateurs & Fiche profil utilisateur */
+.user-row-clickable {
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.user-row-clickable:hover {
+  background-color: #eff6ff !important;
+}
+
+.user-detail-hero {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, #eff6ff 0%, #eef2ff 100%);
+  border: 1px solid #bfdbfe;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
+
+.user-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.user-detail-item {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+
+.user-detail-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: #64748b;
+  margin-bottom: 4px;
+}
+
+.user-detail-value {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #0f172a;
+  word-break: break-word;
+}
+
 .modal-title {
   color: #1e3a8a;
   font-weight: 700;

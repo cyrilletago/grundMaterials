@@ -98,6 +98,17 @@ function userHasAnyRole(user, roleNames) {
   return roleNames.some(r => roles.includes(r));
 }
 
+function normalizeOptionalEmail(raw) {
+  if (raw === undefined || raw === null) return { valid: true, value: '' };
+  const clean = String(raw).trim().toLowerCase();
+  if (!clean) return { valid: true, value: '' };
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  if (!emailRegex.test(clean)) {
+    return { valid: false, message: "Format d'adresse e-mail invalide (ex: nom@domaine.com)." };
+  }
+  return { valid: true, value: clean };
+}
+
 function sanitizeUser(u, includePin = false) {
   if (!u) return null;
   const { password, pin, ...rest } = u;
@@ -105,6 +116,7 @@ function sanitizeUser(u, includePin = false) {
   const primaryRole = getPrimaryRole(roles) || '';
   const out = {
     ...rest,
+    email: rest.email || '',
     role: primaryRole,
     roles,
     roleLabel: rest.roleLabel || buildRoleLabel(roles)
@@ -395,10 +407,15 @@ app.post('/api/users', async (req, res) => {
     });
   }
 
-  const { name, username, password, role, roles, roleLabel, phone, pin, partner_id } = req.body || {};
+  const { name, username, email, password, role, roles, roleLabel, phone, pin, partner_id } = req.body || {};
   const cleanRoles = normalizeUserRoles(roles, role);
   if (!name || !username || cleanRoles.length === 0) {
     return res.status(400).json({ success: false, message: "Le nom, l'identifiant et au moins un rôle valide sont obligatoires." });
+  }
+
+  const emailCheck = normalizeOptionalEmail(email);
+  if (!emailCheck.valid) {
+    return res.status(400).json({ success: false, message: emailCheck.message });
   }
 
   const cleanPassword = password ? String(password).trim() : '';
@@ -434,6 +451,7 @@ app.post('/api/users', async (req, res) => {
     id: "usr_" + Date.now(),
     name: name.trim(),
     username: username.trim().toLowerCase(),
+    email: emailCheck.value,
     password: hashedPassword,
     role: primaryRole,
     roles: cleanRoles,
@@ -441,7 +459,8 @@ app.post('/api/users', async (req, res) => {
     phone: phone ? phone.trim() : "",
     pin: (pin && String(pin).trim()) ? String(pin).trim() : String(Math.floor(1000 + Math.random() * 8999)),
     partner_id: (isPlatformAdmin(authUser) && partner_id) ? String(partner_id).trim() : null,
-    active: true
+    active: true,
+    created_at: new Date().toISOString()
   };
 
   users.push(newUser);
@@ -528,11 +547,19 @@ app.put('/api/users/profile', async (req, res) => {
     return res.status(401).json({ success: false, message: "Non authentifié" });
   }
 
-  const { name, phone, pin, current_password, new_password } = req.body || {};
+  const { name, email, phone, pin, current_password, new_password } = req.body || {};
   const users = DB.getUsers();
   const idx = users.findIndex(u => u.id === authUser.id);
   if (idx === -1) {
     return res.status(404).json({ success: false, message: "Utilisateur non trouvé" });
+  }
+
+  if (email !== undefined) {
+    const emailCheck = normalizeOptionalEmail(email);
+    if (!emailCheck.valid) {
+      return res.status(400).json({ success: false, message: emailCheck.message });
+    }
+    users[idx].email = emailCheck.value;
   }
 
   // Changement de mot de passe personnel optionnel
@@ -551,6 +578,7 @@ app.put('/api/users/profile', async (req, res) => {
   if (name && name.trim()) users[idx].name = name.trim();
   if (phone !== undefined) users[idx].phone = phone.trim();
   if (pin && String(pin).trim()) users[idx].pin = String(pin).trim();
+  users[idx].updated_at = new Date().toISOString();
 
   DB.saveUsers(users);
 
@@ -597,10 +625,18 @@ app.put('/api/users/:id', async (req, res) => {
     });
   }
 
-  const { name, username, password, role, roles, roleLabel, phone, pin, partner_id } = req.body || {};
+  const { name, username, email, password, role, roles, roleLabel, phone, pin, partner_id } = req.body || {};
 
   if (name !== undefined && !String(name).trim()) {
     return res.status(400).json({ success: false, message: "Le nom complet ne peut pas être vide." });
+  }
+
+  if (email !== undefined) {
+    const emailCheck = normalizeOptionalEmail(email);
+    if (!emailCheck.valid) {
+      return res.status(400).json({ success: false, message: emailCheck.message });
+    }
+    users[idx].email = emailCheck.value;
   }
 
   if (username !== undefined) {
@@ -648,6 +684,7 @@ app.put('/api/users/:id', async (req, res) => {
   if (name !== undefined) users[idx].name = String(name).trim();
   if (phone !== undefined) users[idx].phone = String(phone).trim();
   if (pin !== undefined && String(pin).trim()) users[idx].pin = String(pin).trim();
+  users[idx].updated_at = new Date().toISOString();
 
   if (password && String(password).trim()) {
     const cleanPass = String(password).trim();
@@ -3316,13 +3353,16 @@ app.post('/api/accounting/partners', async (req, res) => {
       id: "usr_part_" + Date.now(),
       name: name.trim(),
       username: cleanSlug,
+      email: email ? String(email).trim().toLowerCase() : "",
       password: hashedPassword,
       role: "partenaire",
+      roles: ["partenaire"],
       roleLabel: (role && role.trim()) ? role.trim() : "Partenaire / Actionnaire",
       partner_id: null,
       phone: phone ? phone.trim() : "",
       pin: String(Math.floor(5000 + Math.random() * 4000)),
-      active: true
+      active: true,
+      created_at: new Date().toISOString()
     };
   }
 

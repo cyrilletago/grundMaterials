@@ -157,7 +157,7 @@ function regenerateProductBarcodeForNew() {
 }
 
 async function unlockProductBarcodeAdmin() {
-  if (!currentUser || !['super_admin', 'partenaire', 'admin'].includes(currentUser.role)) {
+  if (!currentUser || !(typeof isPartnerOrHigherUser === 'function' ? isPartnerOrHigherUser() : ['super_admin', 'partenaire', 'admin'].includes(currentUser.role))) {
     showAppToast("Accès Direction Requis", "Seuls les Partenaires ou l'Administrateur de Plateforme peuvent déverrouiller un code-barres déjà attribué.", "warning", 3500);
     return;
   }

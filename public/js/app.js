@@ -9,6 +9,7 @@ let currentUser = null;
 let realUser = null;
 let isImpersonating = false;
 let canSwitchProfile = false;
+let activePreviewRole = null; // Super Admin : 'partenaire' | 'directeur' | 'employe' | 'commercial' | null (Vue Globale)
 let appEnvironment = 'production';
 let usersList = [];
 let companySettings = null;
@@ -55,6 +56,7 @@ async function bootstrapSession() {
       realUser = data.realUser || data.user;
       isImpersonating = Boolean(data.isImpersonating);
       canSwitchProfile = Boolean(data.canSwitchProfile);
+      restoreSavedRolePreview();
       document.body.classList.remove('auth-locked');
       updateImpersonationBanner();
       await loadCompany();
@@ -75,6 +77,8 @@ function showLoginScreen(errorMsg = '') {
   realUser = null;
   isImpersonating = false;
   canSwitchProfile = false;
+  activePreviewRole = null;
+  try { sessionStorage.removeItem('gm_admin_preview_role'); } catch (_) {}
   usersList = [];
   document.body.classList.add('auth-locked');
   updateImpersonationBanner();
@@ -138,6 +142,8 @@ async function submitLoginForm(e) {
       realUser = data.realUser || data.user;
       isImpersonating = Boolean(data.isImpersonating);
       canSwitchProfile = Boolean(data.canSwitchProfile);
+      activePreviewRole = null;
+      try { sessionStorage.removeItem('gm_admin_preview_role'); } catch (_) {}
       document.getElementById('loginPasswordInput').value = '';
       document.body.classList.remove('auth-locked');
       updateImpersonationBanner();
@@ -174,24 +180,133 @@ async function logoutCurrentUser() {
   showLoginScreen();
 }
 
+const ROLE_PREVIEW_OPTIONS = [
+  { role: '', label: 'Vue Globale (Super Admin)', sub: 'Accès complet, administration & gouvernance', icon: 'fa-shield-halved', color: '#dc2626' },
+  { role: 'partenaire', label: 'Vue Actionnaire / Partenaire', sub: 'Finances, Actionnariat, Audit & Gestion équipe', icon: 'fa-crown', color: '#7c3aed' },
+  { role: 'directeur', label: 'Vue Directeur Boutique', sub: 'Tableau de bord, Stock, Devis, Clients & Société', icon: 'fa-briefcase', color: '#1d4ed8' },
+  { role: 'employe', label: 'Vue Employé(e) Boutique', sub: 'Caisse, Vente comptoir, Commandes, Stock & Clients', icon: 'fa-cart-shopping', color: '#0284c7' },
+  { role: 'commercial', label: 'Vue Commercial / Apporteur', sub: 'Espace personnel, Code promo & Commissions', icon: 'fa-handshake', color: '#059669' }
+];
+
+function restoreSavedRolePreview() {
+  activePreviewRole = null;
+  if (!isRealPlatformAdmin()) {
+    try { sessionStorage.removeItem('gm_admin_preview_role'); } catch (_) {}
+    return;
+  }
+  try {
+    const saved = sessionStorage.getItem('gm_admin_preview_role') || '';
+    if (['partenaire', 'directeur', 'employe', 'commercial'].includes(saved)) {
+      activePreviewRole = saved;
+    }
+  } catch (_) {}
+}
+
 function updateImpersonationBanner() {
   const banner = document.getElementById('impersonationBanner');
   const textEl = document.getElementById('impersonationBannerText');
+  const quickSel = document.getElementById('previewRoleQuickSelect');
   if (!banner) return;
-  if (isImpersonating && currentUser && realUser) {
+
+  if (isPreviewingRole() && currentUser) {
+    const meta = getRoleDisplayMeta(activePreviewRole);
+    if (textEl) {
+      textEl.innerHTML = `<strong>Mode Aperçu de Vue :</strong> <span class="status-pill ${meta.badgeClass}" style="margin:0 4px;">Vue ${meta.label}</span> — Connecté avec votre compte <strong>${currentUser.name}</strong> (rôle Super Admin maintenu).`;
+    }
+    if (quickSel) quickSel.value = activePreviewRole;
+    banner.style.display = 'flex';
+  } else if (isImpersonating && currentUser && realUser) {
     const meta = getRoleDisplayMeta(currentUser.role);
     if (textEl) {
       textEl.innerHTML = `<strong>Mode Aperçu Super Admin :</strong> vous naviguez actuellement en tant que <strong>${currentUser.name}</strong> (${meta.label}).`;
     }
+    if (quickSel) quickSel.value = '';
     banner.style.display = 'flex';
   } else {
+    if (quickSel) quickSel.value = '';
     banner.style.display = 'none';
   }
 }
 
+async function setRolePreview(targetRole) {
+  if (!isRealPlatformAdmin()) {
+    showAppToast("Accès réservé", "Seul l'Administrateur de Plateforme peut prévisualiser les vues par rôle.", "error", 3500);
+    return;
+  }
+
+  const normalized = ['partenaire', 'directeur', 'employe', 'commercial'].includes(targetRole) ? targetRole : null;
+  activePreviewRole = normalized;
+  try {
+    if (normalized) {
+      sessionStorage.setItem('gm_admin_preview_role', normalized);
+    } else {
+      sessionStorage.removeItem('gm_admin_preview_role');
+    }
+  } catch (_) {}
+
+  // Si une ancienne impersonation serveur existait, la nettoyer proprement pour rester sur son propre compte Super Admin
+  if (isImpersonating && realUser) {
+    const res = await api('/api/auth/impersonate', 'POST', { target_user_id: realUser.id });
+    if (res.success && res.user) {
+      currentUser = res.user;
+      realUser = res.realUser || realUser;
+      isImpersonating = false;
+    }
+  }
+
+  stockAlertDismissed = false;
+  updateImpersonationBanner();
+  updateUserSelectDropdowns();
+  applyRolePermissions();
+
+  const meta = getRoleDisplayMeta(normalized || 'super_admin');
+  showAppToast(
+    normalized ? `Vue ${meta.label}` : 'Vue Globale rétablie',
+    normalized
+      ? `Vous visualisez l'application comme un profil « ${meta.label} ». Votre compte et rôle Super Admin restent actifs.`
+      : 'Vous êtes revenu sur votre Vue Globale complète (Administrateur Plateforme).',
+    'info',
+    4000
+  );
+
+  // Adapter ou rafraîchir l'onglet actif selon la vue choisie
+  const activePane = document.querySelector('.tab-pane.active');
+  const activeTabId = activePane ? activePane.id : '';
+  const effRole = getEffectiveViewRole();
+
+  if (effRole === 'commercial') {
+    switchTab('tab-commerciaux');
+  } else if (effRole === 'employe') {
+    const allowedEmploye = ['tab-caisse', 'tab-pos', 'tab-orders', 'tab-partners', 'tab-stock', 'tab-quotes', 'tab-commerciaux', 'tab-sales-history'];
+    if (!allowedEmploye.includes(activeTabId)) {
+      switchTab('tab-caisse');
+    } else if (activeTabId === 'tab-commerciaux') {
+      loadCommerciaux();
+    }
+  } else if (effRole === 'directeur') {
+    if (['tab-actionnariat', 'tab-depenses', 'tab-comptabilite', 'tab-audit', 'tab-settings-users'].includes(activeTabId)) {
+      switchTab('tab-dashboard');
+    } else if (activeTabId === 'tab-settings') {
+      renderSettingsHub();
+    } else if (activeTabId === 'tab-commerciaux') {
+      loadCommerciaux();
+    }
+  } else {
+    if (activeTabId === 'tab-actionnariat') loadActionnariatTab();
+    if (activeTabId === 'tab-depenses') loadExpensesTab();
+    if (activeTabId === 'tab-comptabilite') loadAccounting();
+    if (activeTabId === 'tab-settings') renderSettingsHub();
+    if (activeTabId === 'tab-settings-users') renderUsersManagementSection();
+    if (activeTabId === 'tab-commerciaux') loadCommerciaux();
+  }
+}
+
+async function stopRolePreview() {
+  await setRolePreview('');
+}
+
 async function stopImpersonation() {
-  if (!realUser) return;
-  await switchActiveUser(realUser.id);
+  await stopRolePreview();
 }
 
 // API Helper (Session sécurisée via Cookie HttpOnly signé)
@@ -892,6 +1007,7 @@ function initFormDrafts() {
     fields: [
       { id: 'newUserNameInput', meaningful: true, preview: true },
       { id: 'newUserUsernameInput', meaningful: true },
+      { id: 'newUserEmailInput', meaningful: true },
       { id: 'newUserPhoneInput', meaningful: true },
       { id: 'newUserPinInput', meaningful: true },
       { id: 'newUserPartnerSelect' },
@@ -1626,8 +1742,32 @@ function getUserRolesArray(user = currentUser) {
   return user.role ? [user.role] : [];
 }
 
+function isRealPlatformAdmin() {
+  const baseUser = realUser || currentUser;
+  if (!baseUser) return false;
+  return getUserRolesArray(baseUser).includes('super_admin');
+}
+
+function isPreviewingRole() {
+  return Boolean(activePreviewRole && isRealPlatformAdmin());
+}
+
+function getEffectiveViewRoles(user = currentUser) {
+  if (user === currentUser && isPreviewingRole()) {
+    return [activePreviewRole];
+  }
+  return getUserRolesArray(user);
+}
+
+function getEffectiveViewRole(user = currentUser) {
+  if (user === currentUser && isPreviewingRole()) {
+    return activePreviewRole;
+  }
+  return (user && user.role) ? user.role : '';
+}
+
 function userHasRoleClient(user, roleName) {
-  return getUserRolesArray(user).includes(roleName);
+  return getEffectiveViewRoles(user).includes(roleName);
 }
 
 function isPlatformAdminUser(user = currentUser) {
@@ -1635,12 +1775,12 @@ function isPlatformAdminUser(user = currentUser) {
 }
 
 function isPartnerOrHigherUser(user = currentUser) {
-  const roles = getUserRolesArray(user);
+  const roles = getEffectiveViewRoles(user);
   return roles.some(r => ['super_admin', 'partenaire', 'admin'].includes(r));
 }
 
 function isDirectorOrHigherUser(user = currentUser) {
-  const roles = getUserRolesArray(user);
+  const roles = getEffectiveViewRoles(user);
   return roles.some(r => ['super_admin', 'partenaire', 'admin', 'directeur'].includes(r));
 }
 
@@ -1674,14 +1814,15 @@ function getRoleDisplayMeta(role) {
 function switchTab(tabId) {
   closeMobileSidebar();
 
-  // Garde-fous d'accès par rôle
+  // Garde-fous d'accès par rôle (respecte aussi l'aperçu de rôle du Super Admin)
+  const effectiveRole = getEffectiveViewRole();
   if (currentUser) {
-    if (currentUser.role === 'commercial') {
+    if (effectiveRole === 'commercial') {
       if (tabId !== 'tab-commerciaux') {
         showAppToast("Espace Réservé", "Votre profil commercial a accès uniquement à votre espace personnel.", "info", 3000);
         tabId = 'tab-commerciaux';
       }
-    } else if (currentUser.role === 'employe') {
+    } else if (effectiveRole === 'employe') {
       const allowedEmploye = [
         'tab-caisse',
         'tab-pos',
@@ -1696,7 +1837,7 @@ function switchTab(tabId) {
         showAppToast("Accès Réservé", "Cette section est réservée à la Direction et aux Partenaires.", "warning", 3000);
         tabId = 'tab-caisse';
       }
-    } else if (currentUser.role === 'directeur') {
+    } else if (effectiveRole === 'directeur') {
       const allowedDirecteur = [
         'tab-caisse',
         'tab-pos',
@@ -1729,7 +1870,7 @@ function switchTab(tabId) {
   const targetBtn = document.querySelector(`.sidebar-nav [data-tab="${sidebarTabKey}"]`);
   if (targetBtn) targetBtn.classList.add('active');
 
-  const isComm = currentUser && currentUser.role === 'commercial';
+  const isComm = currentUser && effectiveRole === 'commercial';
   const titles = {
     'tab-pos': '⚡ Ventes & Comptoir (Stock & Commandes)',
     'tab-orders': '🚚 Commandes Fournisseurs & Approvisionnements',
@@ -1868,11 +2009,13 @@ function updateUserSelectDropdowns() {
     ? (nameParts[0][0] + nameParts[nameParts.length - 1][0]).toUpperCase()
     : (nameParts[0].substring(0, 2)).toUpperCase();
 
-  // Déterminer l'affichage selon le rôle (super_admin, partenaire, directeur, employe, commercial)
-  const meta = getRoleDisplayMeta(currentUser.role);
-  const roleType = meta.avatarClass;
-  const roleText = meta.label;
-  const roleBadgeClass = meta.badgeClass;
+  // Déterminer l'affichage : on conserve toujours l'identité réelle du Super Admin, en indiquant la vue simulée si active
+  const effRole = getEffectiveViewRole();
+  const realMeta = getRoleDisplayMeta(currentUser.role);
+  const viewMeta = getRoleDisplayMeta(effRole);
+  const roleType = realMeta.avatarClass;
+  const roleText = isPreviewingRole() ? `👁️ Vue : ${viewMeta.shortTag}` : realMeta.label;
+  const roleBadgeClass = isPreviewingRole() ? viewMeta.badgeClass : realMeta.badgeClass;
 
   // Mise à jour de l'avatar Top Bar
   const circleTop = document.getElementById('topbarAvatarCircle');
@@ -1899,61 +2042,74 @@ function updateUserSelectDropdowns() {
 
   const popBadge = document.getElementById('popoverUserBadge');
   if (popBadge) {
-    popBadge.innerText = roleText;
-    popBadge.className = `status-pill ${roleBadgeClass}`;
+    popBadge.innerText = realMeta.label;
+    popBadge.className = `status-pill ${realMeta.badgeClass}`;
   }
 
   const popPhone = document.getElementById('popoverUserPhone');
   if (popPhone) popPhone.innerText = currentUser.phone || '';
 
-  const popSub = document.getElementById('popoverUserSub');
-  if (popSub) popSub.innerText = currentUser.roleLabel || '';
+  const popEmail = document.getElementById('popoverUserEmail');
+  if (popEmail) {
+    if (currentUser.email) {
+      popEmail.innerHTML = `<i class="fa-solid fa-envelope"></i> ${escapeDialogHtml(currentUser.email)}`;
+      popEmail.style.display = 'block';
+    } else {
+      popEmail.textContent = '';
+      popEmail.style.display = 'none';
+    }
+  }
 
-  // Bannière commerciale dans le popover si profil commercial
+  const popSub = document.getElementById('popoverUserSub');
+  if (popSub) {
+    popSub.innerText = isPreviewingRole()
+      ? `Aperçu actif : Vue ${viewMeta.label} (rôle principal maintenu)`
+      : (currentUser.roleLabel || '');
+  }
+
+  // Bannière commerciale dans le popover si profil commercial réel
   const commBanner = document.getElementById('popoverCommercialCard');
   const commCode = document.getElementById('popoverCommCode');
-  if (currentUser.role === 'commercial') {
+  if (currentUser.role === 'commercial' && !isPreviewingRole()) {
     if (commBanner) commBanner.style.display = 'block';
     if (commCode) commCode.innerText = currentUser.code_promo || 'PROMO';
   } else {
     if (commBanner) commBanner.style.display = 'none';
   }
 
-  // Liste des utilisateurs pour bascule rapide : STRICTEMENT RÉSERVÉE AU SUPER ADMIN AUTHENTIFIÉ
+  // Sélecteur de VUE PAR RÔLE : STRICTEMENT RÉSERVÉ AU SUPER ADMIN AUTHENTIFIÉ
+  // Le Super Admin conserve son compte et son rôle principal, sans usurper le compte d'un autre utilisateur
   const switchSection = document.getElementById('popoverSwitchProfileSection');
   const listContainer = document.getElementById('popoverUsersList');
+  const allowRolePreview = isRealPlatformAdmin();
   if (switchSection) {
-    switchSection.style.display = canSwitchProfile ? 'block' : 'none';
+    switchSection.style.display = allowRolePreview ? 'block' : 'none';
   }
-  if (listContainer && canSwitchProfile) {
+  if (listContainer && allowRolePreview) {
     listContainer.innerHTML = '';
-    usersList.forEach(u => {
-      if (u.active === false) return;
-      const isCur = u.id === currentUser.id;
-      const uMeta = getRoleDisplayMeta(u.role);
-      const uRoleTag = uMeta.shortTag;
-      const uInitials = (u.name || 'U').split(' ').filter(Boolean).map(p => p[0]).slice(0, 2).join('').toUpperCase();
-
+    const currentViewKey = activePreviewRole || '';
+    ROLE_PREVIEW_OPTIONS.forEach(opt => {
+      const isCur = opt.role === currentViewKey;
       const item = document.createElement('div');
       item.className = `popover-user-item ${isCur ? 'active' : ''}`;
       item.onclick = () => {
-        switchActiveUser(u.id);
+        setRolePreview(opt.role);
         const popover = document.getElementById('profileDropdownPopover');
         if (popover) popover.style.display = 'none';
         const chevron = document.getElementById('topbarAvatarChevron');
         if (chevron) chevron.style.transform = 'rotate(0deg)';
       };
       item.innerHTML = `
-        <div style="display:flex; align-items:center; gap:8px;">
-          <div style="width:24px; height:24px; border-radius:50%; background:${uMeta.color}; color:white; font-size:10px; font-weight:800; display:flex; align-items:center; justify-content:center;">
-            ${uInitials}
+        <div style="display:flex; align-items:center; gap:9px; min-width:0;">
+          <div style="width:28px; height:28px; border-radius:9px; background:${opt.color}; color:white; font-size:12px; display:flex; align-items:center; justify-content:center; flex-shrink:0;">
+            <i class="fa-solid ${opt.icon}"></i>
           </div>
-          <div>
-            <div style="font-weight:700; font-size:12px; line-height:1.2;">${u.name}</div>
-            <div style="font-size:10px; color:#64748b;">${uRoleTag}</div>
+          <div style="min-width:0;">
+            <div style="font-weight:700; font-size:12px; line-height:1.25;">${opt.label}</div>
+            <div style="font-size:10px; color:#64748b; line-height:1.25;">${opt.sub}</div>
           </div>
         </div>
-        ${isCur ? '<i class="fa-solid fa-check text-primary" style="font-size:13px;"></i>' : ''}
+        ${isCur ? '<i class="fa-solid fa-circle-check text-primary" style="font-size:14px; flex-shrink:0;"></i>' : ''}
       `;
       listContainer.appendChild(item);
     });
@@ -2012,6 +2168,8 @@ function openProfileEditModal() {
 
   if (!currentUser) return;
   document.getElementById('inputProfileName').value = currentUser.name || '';
+  const emailEl = document.getElementById('inputProfileEmail');
+  if (emailEl) emailEl.value = currentUser.email || '';
   document.getElementById('inputProfilePhone').value = currentUser.phone || '';
   document.getElementById('inputProfilePin').value = currentUser.pin || '';
   const curPassEl = document.getElementById('inputProfileCurPass');
@@ -2040,6 +2198,7 @@ function closeProfileEditModal() {
 async function saveUserProfile(e) {
   e.preventDefault();
   const name = document.getElementById('inputProfileName').value.trim();
+  const email = (document.getElementById('inputProfileEmail')?.value || '').trim();
   const phone = document.getElementById('inputProfilePhone').value.trim();
   const pin = document.getElementById('inputProfilePin').value.trim();
   const current_password = document.getElementById('inputProfileCurPass')?.value || '';
@@ -2049,12 +2208,16 @@ async function saveUserProfile(e) {
     showAppToast("Champ requis", "Le nom est obligatoire.", "warning");
     return;
   }
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    showAppToast("E-mail invalide", "Veuillez saisir une adresse e-mail valide (ou laisser vide).", "warning");
+    return;
+  }
   if (new_password && new_password.length < 6) {
     showAppToast("Mot de passe trop court", "Le nouveau mot de passe doit contenir au moins 6 caractères.", "warning");
     return;
   }
 
-  const payload = { name, phone, pin };
+  const payload = { name, email, phone, pin };
   if (new_password) {
     payload.current_password = current_password;
     payload.new_password = new_password;
@@ -2171,7 +2334,7 @@ function updatePartnerGovernanceButtons() {
 
 function applyRolePermissions() {
   if (!currentUser) return;
-  const role = currentUser.role;
+  const role = getEffectiveViewRole();
 
   // 1. RÔLE COMMERCIAL : ESPACE UNIQUE & STRICTEMENT RESTREINT
   if (role === 'commercial') {
@@ -2408,7 +2571,7 @@ function renderUsersManagementSection() {
     const uRoles = getUserRolesArray(u);
     if (roleFilter && !uRoles.includes(roleFilter)) return false;
     if (searchTerm) {
-      const hay = `${u.name || ''} ${u.username || ''} ${u.phone || ''} ${u.roleLabel || ''} ${uRoles.join(' ')}`.toLowerCase();
+      const hay = `${u.name || ''} ${u.username || ''} ${u.email || ''} ${u.phone || ''} ${u.roleLabel || ''} ${uRoles.join(' ')}`.toLowerCase();
       if (!hay.includes(searchTerm)) return false;
     }
     return true;
@@ -2434,23 +2597,27 @@ function renderUsersManagementSection() {
     const linkedPartner = partnersAll.find(p => p.user_id === u.id || p.id === u.partner_id);
     const safeName = String(u.name || '').replace(/'/g, "\\'");
     return `
-      <tr>
+      <tr class="user-row-clickable" ondblclick="openUserDetailModal('${u.id}')" title="Double-cliquez pour consulter le profil complet">
         <td>
-          <strong>${u.name}</strong>
-          ${u.phone ? `<br><small style="color:#64748b;"><i class="fa-solid fa-phone"></i> ${u.phone}</small>` : ''}
+          <strong>${escapeDialogHtml(u.name)}</strong>
+          ${u.email ? `<br><small style="color:#2563eb;"><i class="fa-solid fa-envelope"></i> ${escapeDialogHtml(u.email)}</small>` : ''}
+          ${u.phone ? `<br><small style="color:#64748b;"><i class="fa-solid fa-phone"></i> ${escapeDialogHtml(u.phone)}</small>` : ''}
         </td>
-        <td><code style="font-size:12px; color:#0f172a;">${u.username || '-'}</code></td>
+        <td><code style="font-size:12px; color:#0f172a;">${escapeDialogHtml(u.username || '-')}</code></td>
         <td>
           <div style="display:flex; flex-wrap:wrap; gap:3px;">${renderRoleBadgesHtml(u)}</div>
-          ${linkedPartner ? `<div style="font-size:10.5px; color:#1d4ed8; font-weight:600; margin-top:3px;"><i class="fa-solid fa-handshake"></i> Actionnaire : ${linkedPartner.name}</div>` : ''}
-          ${u.code_promo ? `<div style="font-size:10px; color:#b45309; font-family:monospace;">Code: ${u.code_promo}</div>` : ''}
+          ${linkedPartner ? `<div style="font-size:10.5px; color:#1d4ed8; font-weight:600; margin-top:3px;"><i class="fa-solid fa-handshake"></i> Actionnaire : ${escapeDialogHtml(linkedPartner.name)}</div>` : ''}
+          ${u.code_promo ? `<div style="font-size:10px; color:#b45309; font-family:monospace;">Code: ${escapeDialogHtml(u.code_promo)}</div>` : ''}
         </td>
-        <td style="text-align:center; font-family:monospace; font-weight:700;">${u.pin || '••••'}</td>
+        <td style="text-align:center; font-family:monospace; font-weight:700;">${escapeDialogHtml(u.pin || '••••')}</td>
         <td style="text-align:center;">
           <span class="status-pill ${u.active !== false ? 'green' : 'red'}">${u.active !== false ? 'Actif' : 'Désactivé'}</span>
         </td>
-        <td style="text-align:center;">
+        <td style="text-align:center;" ondblclick="event.stopPropagation()">
           <div style="display:flex; gap:5px; justify-content:center; flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm btn-outline-info" style="padding:4px 8px; font-size:11px;" onclick="openUserDetailModal('${u.id}')" title="Consulter la fiche complète (ou double-clic sur la ligne)">
+              <i class="fa-solid fa-eye"></i>
+            </button>
             ${canManage ? `
               <button type="button" class="btn btn-sm btn-primary" style="padding:4px 8px; font-size:11px;" onclick="startEditUser('${u.id}')" title="Modifier ce compte utilisateur">
                 <i class="fa-solid fa-pen"></i> Modifier
@@ -2472,6 +2639,142 @@ function renderUsersManagementSection() {
       </tr>
     `;
   }).join('');
+}
+
+function describeUserRolesAccess(roles) {
+  if (!roles || roles.length === 0) return "Aucun rôle actif — connexion bloquée.";
+  if (roles.includes('super_admin')) return "Accès global complet : gouvernance plateforme, actionnariat, comptabilité, audit, gestion complète des utilisateurs et aperçu des vues par rôle.";
+  if (roles.includes('partenaire')) return "Accès Direction & Associés : Actionnariat, Dépenses, Comptabilité générale, Audit, Tableau de bord et gestion Directeur/Employés/Commerciaux.";
+  if (roles.includes('directeur')) return "Accès Direction Boutique : Caisse, Ventes, Commandes, Stock, Devis, Clients, Tableau de bord, Identité société et Catégories.";
+  if (roles.includes('employe')) return "Accès Opérations Boutique : Caisse du jour, Vente comptoir, Commandes, Clients, Stock, Devis et Historique des ventes.";
+  if (roles.includes('commercial')) return "Accès Espace Commercial : Code promo personnel, suivi des ventes apportées anonymisées, commissions et carte digitale.";
+  return "Accès standard.";
+}
+
+function openUserDetailModal(userId) {
+  const u = (usersList || []).find(it => it.id === userId);
+  if (!u) return;
+
+  const modal = document.getElementById('modalUserProfileDetail');
+  const titleEl = document.getElementById('userDetailModalTitle');
+  const bodyEl = document.getElementById('userDetailModalBody');
+  const footerEl = document.getElementById('userDetailModalFooter');
+  if (!modal || !bodyEl) return;
+
+  const uRoles = getUserRolesArray(u);
+  const meta = getRoleDisplayMeta(u.role);
+  const initials = (u.name || 'U').split(' ').filter(Boolean).map(p => p[0]).slice(0, 2).join('').toUpperCase();
+  const partnersAll = (partnersAccountingData && partnersAccountingData.partners)
+    ? partnersAccountingData.partners
+    : ((companySettings && Array.isArray(companySettings.partners)) ? companySettings.partners : []);
+  const linkedPartner = partnersAll.find(p => p.user_id === u.id || p.id === u.partner_id);
+
+  const isSuperAdmin = isPlatformAdminUser();
+  const isSelf = currentUser && u.id === currentUser.id;
+  const canManage = isSuperAdmin || uRoles.every(r => ['directeur', 'employe', 'commercial'].includes(r));
+  const safeName = String(u.name || '').replace(/'/g, "\\'");
+
+  const formatDate = (iso) => {
+    if (!iso) return 'Non renseignée';
+    try {
+      return new Date(iso).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    } catch (_) {
+      return iso;
+    }
+  };
+
+  if (titleEl) {
+    titleEl.innerHTML = `<i class="fa-solid fa-id-badge text-primary"></i> Fiche Profil — ${escapeDialogHtml(u.name)}`;
+  }
+
+  bodyEl.innerHTML = `
+    <div class="user-detail-hero">
+      <div class="popover-avatar-lg ${meta.avatarClass}" style="width:56px; height:56px; font-size:20px; flex-shrink:0;">
+        ${escapeDialogHtml(initials)}
+      </div>
+      <div style="flex:1; min-width:180px;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <h3 style="margin:0; font-size:17px; color:#1e3a8a;">${escapeDialogHtml(u.name)}</h3>
+          <span class="status-pill ${u.active !== false ? 'green' : 'red'}">${u.active !== false ? 'Compte Actif' : 'Compte Désactivé'}</span>
+          ${isSelf ? '<span class="status-pill blue">Votre compte</span>' : ''}
+        </div>
+        <div style="font-size:12.5px; color:#475569; margin-top:4px;">
+          Identifiant : <code style="font-weight:700; color:#0f172a;">@${escapeDialogHtml(u.username || '-')}</code>
+          ${u.roleLabel ? ` • <span>${escapeDialogHtml(u.roleLabel)}</span>` : ''}
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:8px;">
+          ${renderRoleBadgesHtml(u)}
+        </div>
+      </div>
+    </div>
+
+    <div class="user-detail-grid">
+      <div class="user-detail-item">
+        <div class="user-detail-label"><i class="fa-solid fa-envelope text-primary"></i> Adresse e-mail</div>
+        <div class="user-detail-value">${u.email ? escapeDialogHtml(u.email) : '<span style="color:#94a3b8; font-weight:500;">Non renseignée</span>'}</div>
+      </div>
+      <div class="user-detail-item">
+        <div class="user-detail-label"><i class="fa-solid fa-phone text-success"></i> Téléphone / WhatsApp</div>
+        <div class="user-detail-value">${u.phone ? escapeDialogHtml(u.phone) : '<span style="color:#94a3b8; font-weight:500;">Non renseigné</span>'}</div>
+      </div>
+      <div class="user-detail-item">
+        <div class="user-detail-label"><i class="fa-solid fa-hashtag text-warning"></i> Code PIN (Caisse)</div>
+        <div class="user-detail-value" style="font-family:monospace; letter-spacing:2px;">${u.pin ? escapeDialogHtml(u.pin) : '••••'}</div>
+      </div>
+      <div class="user-detail-item">
+        <div class="user-detail-label"><i class="fa-solid fa-fingerprint text-primary"></i> ID Technique</div>
+        <div class="user-detail-value" style="font-family:monospace; font-size:12px;">${escapeDialogHtml(u.id)}</div>
+      </div>
+      ${linkedPartner ? `
+        <div class="user-detail-item" style="background:#eff6ff; border-color:#bfdbfe;">
+          <div class="user-detail-label" style="color:#1e40af;"><i class="fa-solid fa-handshake"></i> Actionnaire / Partenaire Lié</div>
+          <div class="user-detail-value" style="color:#1e3a8a;">
+            ${escapeDialogHtml(linkedPartner.name)} — <strong>${Number(linkedPartner.share_percent || 0)}%</strong> des parts
+          </div>
+        </div>
+      ` : ''}
+      ${u.code_promo ? `
+        <div class="user-detail-item" style="background:#fffbeb; border-color:#fde68a;">
+          <div class="user-detail-label" style="color:#b45309;"><i class="fa-solid fa-ticket"></i> Code Promo Commercial</div>
+          <div class="user-detail-value" style="font-family:monospace; color:#92400e;">${escapeDialogHtml(u.code_promo)}</div>
+        </div>
+      ` : ''}
+      ${(u.created_at || u.updated_at) ? `
+        <div class="user-detail-item">
+          <div class="user-detail-label"><i class="fa-solid fa-clock"></i> Historique du compte</div>
+          <div style="font-size:12px; color:#334155; line-height:1.45;">
+            ${u.created_at ? `<div>Créé le : <strong>${formatDate(u.created_at)}</strong></div>` : ''}
+            ${u.updated_at ? `<div>Modifié le : <strong>${formatDate(u.updated_at)}</strong></div>` : ''}
+          </div>
+        </div>
+      ` : ''}
+    </div>
+
+    <div style="padding:12px 14px; border-radius:12px; background:#f0fdf4; border:1px solid #bbf7d0; font-size:12.5px; color:#166534; line-height:1.45;">
+      <strong><i class="fa-solid fa-shield-halved"></i> Périmètre d'accès :</strong> ${escapeDialogHtml(describeUserRolesAccess(uRoles))}
+    </div>
+  `;
+
+  if (footerEl) {
+    footerEl.innerHTML = `
+      <button type="button" class="btn btn-secondary" onclick="closeUserDetailModal()">Fermer</button>
+      ${canManage ? `
+        <button type="button" class="btn btn-outline-primary" onclick="closeUserDetailModal(); resetUserPassword('${u.id}', '${safeName}')">
+          <i class="fa-solid fa-key"></i> Réinitialiser MDP
+        </button>
+        <button type="button" class="btn btn-primary" onclick="closeUserDetailModal(); startEditUser('${u.id}')">
+          <i class="fa-solid fa-pen"></i> Modifier ce compte
+        </button>
+      ` : ''}
+    `;
+  }
+
+  modal.style.display = 'flex';
+}
+
+function closeUserDetailModal() {
+  const modal = document.getElementById('modalUserProfileDetail');
+  if (modal) modal.style.display = 'none';
 }
 
 function renderUserRolesCheckboxes(selectedRoles = []) {
@@ -2517,6 +2820,8 @@ function startEditUser(userId) {
   document.getElementById('editUserId').value = u.id;
   document.getElementById('newUserNameInput').value = u.name || '';
   document.getElementById('newUserUsernameInput').value = u.username || '';
+  const emailEl = document.getElementById('newUserEmailInput');
+  if (emailEl) emailEl.value = u.email || '';
   document.getElementById('newUserPasswordInput').value = '';
   document.getElementById('newUserPhoneInput').value = u.phone || '';
   document.getElementById('newUserPinInput').value = u.pin || '';
@@ -2546,7 +2851,7 @@ function startEditUser(userId) {
 function cancelEditUser() {
   const idEl = document.getElementById('editUserId');
   if (idEl) idEl.value = '';
-  ['newUserNameInput', 'newUserUsernameInput', 'newUserPasswordInput', 'newUserPhoneInput', 'newUserPinInput'].forEach(id => {
+  ['newUserNameInput', 'newUserUsernameInput', 'newUserEmailInput', 'newUserPasswordInput', 'newUserPhoneInput', 'newUserPinInput'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.value = '';
   });
@@ -2608,6 +2913,7 @@ async function submitNewUserForm() {
   const editId = (document.getElementById('editUserId')?.value || '').trim();
   const name = document.getElementById('newUserNameInput')?.value.trim();
   const username = document.getElementById('newUserUsernameInput')?.value.trim();
+  const email = (document.getElementById('newUserEmailInput')?.value || '').trim();
   const password = document.getElementById('newUserPasswordInput')?.value.trim() || '';
   const roles = getSelectedUserRoles();
   const phone = document.getElementById('newUserPhoneInput')?.value.trim();
@@ -2616,6 +2922,10 @@ async function submitNewUserForm() {
 
   if (!name || !username || roles.length === 0) {
     showAppToast("Champs requis", "Veuillez renseigner le nom, l'identifiant et cocher au moins un rôle.", "warning");
+    return;
+  }
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    showAppToast("E-mail invalide", "Veuillez saisir une adresse e-mail valide (ou laisser ce champ vide).", "warning");
     return;
   }
 
@@ -2633,6 +2943,7 @@ async function submitNewUserForm() {
     const payload = {
       name,
       username,
+      email,
       roles,
       phone,
       pin: pin || undefined,
@@ -2644,6 +2955,7 @@ async function submitNewUserForm() {
     res = await api('/api/users', 'POST', {
       name,
       username,
+      email,
       password,
       roles,
       phone,
@@ -2714,7 +3026,7 @@ function checkStockAlerts() {
 
   // RÈGLE FORMELLE DU CAHIER DES CHARGES :
   // Les commerciaux NE DOIVENT JAMAIS voir les alertes de stock, ni le badge, ni la bannière
-  if (currentUser && currentUser.role === 'commercial') {
+  if (currentUser && getEffectiveViewRole() === 'commercial') {
     if (badge) badge.style.display = 'none';
     if (banner) banner.style.display = 'none';
     return;
@@ -2867,7 +3179,7 @@ function handleAppRouting() {
   const fullHash = (window.location.hash || '').replace('#', '').trim();
   if (!fullHash) {
     // Par défaut : la vendeuse arrive directement sur la caisse du jour, le commercial sur son espace
-    if (currentUser && currentUser.role === 'commercial') {
+    if (currentUser && getEffectiveViewRole() === 'commercial') {
       navigateTo('commerciaux');
     } else {
       navigateTo('caisse');
@@ -8361,7 +8673,7 @@ async function loadCommerciaux() {
     const res = await api('/api/commerciaux');
     if (res.success) {
       commerciauxList = res.commerciaux || [];
-      if (currentUser && currentUser.role === 'commercial') {
+      if (currentUser && getEffectiveViewRole() === 'commercial') {
         renderCommercialPersonalDashboard();
       } else {
         renderCommerciauxTable();
@@ -8374,24 +8686,30 @@ async function loadCommerciaux() {
 }
 
 function renderCommercialPersonalDashboard() {
-  if (!currentUser || currentUser.role !== 'commercial') return;
+  if (!currentUser || getEffectiveViewRole() !== 'commercial') return;
 
-  const comm = (commerciauxList || []).find(c => 
-    c.id === currentUser.commercial_id || 
+  let comm = (commerciauxList || []).find(c =>
+    c.id === currentUser.commercial_id ||
     (c.code_promo && currentUser.code_promo && c.code_promo.toUpperCase() === currentUser.code_promo.toUpperCase())
-  ) || {
-    name: currentUser.name,
-    code_promo: currentUser.code_promo || '---',
-    profession: currentUser.roleLabel || 'Commercial Partenaire BTP',
-    taux_commission: 3.0,
-    nombre_ventes: 0,
-    total_ca_fcfa: 0,
-    total_commissions_fcfa: 0,
-    commissions_payees_fcfa: 0,
-    commissions_dues_fcfa: 0,
-    ventes: [],
-    reglements: []
-  };
+  );
+  if (!comm && isPreviewingRole() && commerciauxList && commerciauxList.length > 0) {
+    comm = commerciauxList[0];
+  }
+  if (!comm) {
+    comm = {
+      name: isPreviewingRole() ? `${currentUser.name} (Aperçu Commercial)` : currentUser.name,
+      code_promo: currentUser.code_promo || 'APERCU-PROMO',
+      profession: isPreviewingRole() ? 'Aperçu Vue Commercial / Apporteur' : (currentUser.roleLabel || 'Commercial Partenaire BTP'),
+      taux_commission: 3.0,
+      nombre_ventes: 0,
+      total_ca_fcfa: 0,
+      total_commissions_fcfa: 0,
+      commissions_payees_fcfa: 0,
+      commissions_dues_fcfa: 0,
+      ventes: [],
+      reglements: []
+    };
+  }
 
   // Header personnel
   const elWelcome = document.getElementById('commPersonalWelcome');
@@ -8637,7 +8955,7 @@ function showCommerciauxGlobalList() {
   const personalView = document.getElementById('commercialPersonalView');
   const detailView = document.getElementById('viewCommercialDetail');
 
-  if (currentUser && currentUser.role === 'commercial') {
+  if (currentUser && getEffectiveViewRole() === 'commercial') {
     if (globalHeader) globalHeader.style.display = 'none';
     if (globalKpis) globalKpis.style.display = 'none';
     if (globalTable) globalTable.style.display = 'none';
