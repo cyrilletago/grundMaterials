@@ -1974,17 +1974,12 @@
         </div>
       </div>
 
-      <!-- KPIs Synthèse Actionnariat -->
+      <!-- KPIs Synthèse Actionnariat (Capital Contribué Cumulé uniquement) -->
       <div class="kpi-grid" style="margin-bottom:16px;">
-        <div class="kpi-card blue">
-          <div class="kpi-title">Capital Social Statutaire</div>
-          <div class="kpi-value" id="partnerTotalCapitalDisplay">5 000 000 FCFA</div>
-          <div class="kpi-sub"><span id="partnerCountBadge">0 partenaire(s)</span></div>
-        </div>
         <div class="kpi-card green">
-          <div class="kpi-title">Total Contribué (Tous Actionnaires)</div>
+          <div class="kpi-title">Capital Contribué Cumulé (Tous Actionnaires)</div>
           <div class="kpi-value" id="partnerTotalContribDisplay">0 FCFA</div>
-          <div class="kpi-sub">Apports + Dépenses directes</div>
+          <div class="kpi-sub">Apports + Dépenses directes • <strong id="partnerCountBadge">0 actionnaire(s)</strong></div>
         </div>
         <div class="kpi-card purple">
           <div class="kpi-title">Solde Net CCA Dû aux Actionnaires</div>
@@ -3868,26 +3863,28 @@
     <div class="modal-content" style="max-width:680px;">
       <div class="modal-header">
         <div class="modal-title">
-          <i class="fa-solid fa-chart-pie text-primary"></i> Capital Social & Répartition des Parts (Tous Partenaires)
+          <i class="fa-solid fa-chart-pie text-primary"></i> Répartition des Parts & Droits (Tous Actionnaires)
         </div>
         <button class="btn btn-sm btn-secondary" onclick="closePartnerSharesModal()"><i class="fa-solid fa-xmark"></i></button>
       </div>
       <div class="modal-body">
-        <div style="background:#f8fafc; border:1px solid #e2e8f0; padding:10px 14px; border-radius:6px; font-size:12px; margin-bottom:14px; color:#475569;">
-          Définissez le capital social total et répartissez les pourcentages entre tous vos partenaires. Vous pouvez ajouter autant d'actionnaires que nécessaire.
+        <div style="background:#f8fafc; border:1px solid #e2e8f0; padding:10px 14px; border-radius:8px; font-size:12px; margin-bottom:14px; color:#475569;">
+          Répartissez les pourcentages finaux (droits) entre tous vos actionnaires. Le capital pris en compte correspond au <strong>capital contribué cumulé réel</strong> de tous les actionnaires.
         </div>
 
-        <div style="display:flex; gap:10px; align-items:flex-end; flex-wrap:wrap; margin-bottom:14px;">
-          <div style="flex:1; min-width:200px;">
-            <label class="form-label">Capital Social Total (FCFA) :</label>
-            <input type="number" id="psTotalCapitalInput" class="form-control" value="5000000" oninput="recalcDynamicSharesUI()" style="font-weight:800;">
+        <div style="display:flex; gap:10px; align-items:center; justify-content:space-between; flex-wrap:wrap; margin-bottom:14px; background:#f0fdf4; border:1px solid #bbf7d0; padding:10px 14px; border-radius:12px;">
+          <div>
+            <div style="font-size:11px; font-weight:700; color:#166534; text-transform:uppercase;">Capital Contribué Cumulé (Tous Actionnaires)</div>
+            <div id="psTotalContribDisplay" style="font-size:19px; font-weight:900; color:#15803d;">0 FCFA</div>
           </div>
-          <button type="button" class="btn btn-sm btn-primary" onclick="addPartnerRowInSharesModal()">
-            <i class="fa-solid fa-user-plus"></i> + Ajouter une ligne Partenaire
-          </button>
-          <button type="button" class="btn btn-sm btn-warning" onclick="autoBalanceSharesByContribution()" title="Calculer automatiquement les % proportionnellement aux montants réellement contribués">
-            <i class="fa-solid fa-scale-balanced"></i> Calculer selon Contributions
-          </button>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm btn-primary" onclick="addPartnerRowInSharesModal()">
+              <i class="fa-solid fa-user-plus"></i> + Ajouter une ligne
+            </button>
+            <button type="button" class="btn btn-sm btn-warning" onclick="autoBalanceSharesByContribution()" title="Calculer automatiquement les % proportionnellement aux montants réellement contribués">
+              <i class="fa-solid fa-scale-balanced"></i> Calculer selon Contributions
+            </button>
+          </div>
         </div>
 
         <div id="psPartnersDynamicList" style="display:flex; flex-direction:column; gap:10px; max-height:330px; overflow-y:auto;">

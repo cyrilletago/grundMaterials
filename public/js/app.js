@@ -6679,26 +6679,16 @@ async function loadPartnersAccounting() {
   const partners = res.partners || [];
 
   const elCountBadge = document.getElementById('partnerCountBadge');
-  const elCapDisplay = document.getElementById('partnerTotalCapitalDisplay');
-  const elCapEurDisplay = document.getElementById('partnerTotalCapitalEurDisplay');
   const elContribDisplay = document.getElementById('partnerTotalContribDisplay');
-  const elContribEurDisplay = document.getElementById('partnerTotalContribEurDisplay');
   const elCcaDisplay = document.getElementById('partnerTotalCcaDisplay');
-  const elCcaEurDisplay = document.getElementById('partnerTotalCcaEurDisplay');
   const elRembDisplay = document.getElementById('partnerTotalRembDisplay');
 
   const totalCcaFcfa = partners.reduce((s, p) => s + (Number(p.solde_cca_fcfa) || 0), 0);
-  const eurRate = companySettings ? (Number(companySettings.eur_rate) || 655.957) : 655.957;
-  const totalCcaEur = Math.round((totalCcaFcfa / eurRate) * 100) / 100;
   const totalRembFcfa = partners.reduce((s, p) => s + (Number(p.total_remboursements_fcfa) || 0), 0);
 
-  if (elCountBadge) elCountBadge.innerText = `${partners.length} partenaire(s)`;
-  if (elCapDisplay) elCapDisplay.innerText = Number(res.capital_social_fcfa || 0).toLocaleString() + ' FCFA';
-  if (elCapEurDisplay) elCapEurDisplay.innerText = Number(res.capital_social_eur || 0).toLocaleString() + ' €';
+  if (elCountBadge) elCountBadge.innerText = `${partners.length} actionnaire(s)`;
   if (elContribDisplay) elContribDisplay.innerText = Number(res.total_contribue_all_fcfa || 0).toLocaleString() + ' FCFA';
-  if (elContribEurDisplay) elContribEurDisplay.innerText = Number(res.total_contribue_all_eur || 0).toLocaleString() + ' €';
   if (elCcaDisplay) elCcaDisplay.innerText = totalCcaFcfa.toLocaleString() + ' FCFA';
-  if (elCcaEurDisplay) elCcaEurDisplay.innerText = totalCcaEur.toLocaleString() + ' €';
   if (elRembDisplay) elRembDisplay.innerText = totalRembFcfa.toLocaleString() + ' FCFA';
 
   populateDynamicPartnerSelects(partners);
@@ -7394,9 +7384,6 @@ async function submitPartnerExpense() {
    GESTION DYNAMIQUE DU CAPITAL & DES PARTS POUR N PARTENAIRES
    ========================================================================== */
 function openPartnerSharesModal() {
-  const totalCap = (partnersAccountingData && partnersAccountingData.capital_social_fcfa) ? partnersAccountingData.capital_social_fcfa : 5000000;
-  document.getElementById('psTotalCapitalInput').value = totalCap;
-
   const existing = (partnersAccountingData && partnersAccountingData.partners) ? partnersAccountingData.partners : [];
   dynamicSharesDraft = existing.map(p => ({
     id: p.id,
@@ -7445,7 +7432,7 @@ function renderDynamicSharesRows() {
           <input type="number" class="form-control" style="font-size:12px; font-weight:900; text-align:right; border-color:#c084fc;" value="${finalPct}" min="0" max="100" step="0.1" oninput="dynamicSharesDraft[${idx}].share_percent = parseFloat(this.value) || 0; recalcDynamicSharesUI();">
         </div>
         <div>
-          <label class="form-label" style="font-size:10px;">Capital Souscrit :</label>
+          <label class="form-label" style="font-size:10px;">Quote-part (% Final) :</label>
           <input type="text" id="psDynAmt_${idx}" class="form-control" readonly style="font-size:11.5px; background:#f1f5f9; font-weight:700; text-align:right;">
         </div>
         <div>
@@ -7531,7 +7518,10 @@ function autoBalanceSharesByContribution() {
 }
 
 function recalcDynamicSharesUI() {
-  const total = Number(document.getElementById('psTotalCapitalInput')?.value) || 0;
+  const total = dynamicSharesDraft.reduce((s, p) => s + (Number(p.total_contribue_fcfa) || 0), 0);
+  const totalDisplay = document.getElementById('psTotalContribDisplay');
+  if (totalDisplay) totalDisplay.innerText = total.toLocaleString() + ' FCFA';
+
   let sumPct = 0;
   dynamicSharesDraft.forEach((p, idx) => {
     const pct = Number(p.share_percent) || 0;
@@ -7551,7 +7541,7 @@ function recalcDynamicSharesUI() {
   const alertEl = document.getElementById('psPercentAlert');
   if (!alertEl) return;
   if (Math.abs(sumPct - 100) < 0.01) {
-    alertEl.innerText = `✅ Total Répartition : 100% (${total.toLocaleString()} FCFA • ${dynamicSharesDraft.length} partenaires)`;
+    alertEl.innerText = `✅ Total Répartition : 100% (Capital contribué cumulé : ${total.toLocaleString()} FCFA • ${dynamicSharesDraft.length} actionnaires)`;
     alertEl.style.background = '#f0fdf4';
     alertEl.style.color = '#15803d';
   } else {
@@ -7562,7 +7552,7 @@ function recalcDynamicSharesUI() {
 }
 
 async function savePartnerShares() {
-  const total = Number(document.getElementById('psTotalCapitalInput').value) || 0;
+  const total = dynamicSharesDraft.reduce((s, p) => s + (Number(p.total_contribue_fcfa) || 0), 0);
   const sumPct = Math.round(dynamicSharesDraft.reduce((s, p) => s + (Number(p.share_percent) || 0), 0) * 100) / 100;
 
   if (Math.abs(sumPct - 100) >= 0.01) {
@@ -7578,19 +7568,17 @@ async function savePartnerShares() {
     email: p.email || '',
     share_percent: Number(p.share_percent) || 0,
     motif_ajustement: (p.motif_ajustement || '').trim(),
-    capital_souscrit_fcfa: Math.round(total * ((Number(p.share_percent) || 0) / 100)),
     cca_account: p.cca_account || `cca_${p.id}`
   }));
 
   const res = await api('/api/accounting/partners/shares', 'PUT', {
-    capital_social_fcfa: total,
     partners: partnersPayload
   });
 
   if (res.success) {
     closePartnerSharesModal();
     await refreshFinanceViews();
-    showAppToast("Actionnariat Mis à Jour", `Capital : ${total.toLocaleString()} FCFA réparti sur ${partnersPayload.length} partenaire(s).`, "success");
+    showAppToast("Actionnariat Mis à Jour", `Répartition enregistrée sur ${partnersPayload.length} actionnaire(s) (Capital contribué cumulé : ${total.toLocaleString()} FCFA).`, "success");
   } else {
     showAppToast("Erreur", res.message || "Erreur lors de la mise à jour.", "error");
   }

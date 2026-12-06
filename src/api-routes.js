@@ -33,7 +33,7 @@ function getSessionSecret() {
 
 function sanitizeCompany(company) {
   if (!company) return {};
-  const { _session_secret, ...safe } = company;
+  const { _session_secret, _catalog_seeded_v1, ...safe } = company;
   return {
     ...safe,
     role_permissions: getEffectiveRolePermissionsMatrix(safe)
@@ -3361,7 +3361,7 @@ app.get('/api/accounting/partners', (req, res) => {
   const total_dette_associes_fcfa = partnerSummaries.reduce((sum, p) => sum + p.solde_cca_fcfa, 0);
   const total_shares_percent = Math.round(partnerSummaries.reduce((sum, p) => sum + (Number(p.share_percent) || 0), 0) * 100) / 100;
 
-  // Ajouter le % réel d'argent donné vs % final attribué + écart (droits / travail)
+  // Ajouter le % réel d'argent donné vs % final attribué + quote-part calculée sur le capital contribué cumulé
   partnerSummaries.forEach(p => {
     const contribPct = total_contribue_all_fcfa > 0
       ? Math.round((p.total_contribue_fcfa / total_contribue_all_fcfa) * 1000) / 10
@@ -3370,18 +3370,16 @@ app.get('/api/accounting/partners', (req, res) => {
     p.contribution_percent = contribPct;
     p.share_percent = finalPct;
     p.share_adjustment_percent = Math.round((finalPct - contribPct) * 10) / 10;
+    p.capital_souscrit_fcfa = Math.round(total_contribue_all_fcfa * (finalPct / 100));
   });
 
   res.json({
     success: true,
-    capital_social_fcfa: capital_social,
-    capital_social_eur: Math.round((capital_social / eur_rate) * 100) / 100,
-    eur_rate,
+    capital_contribue_cumule_fcfa: total_contribue_all_fcfa,
+    capital_social_fcfa: total_contribue_all_fcfa,
     total_shares_percent,
     total_contribue_all_fcfa,
-    total_contribue_all_eur: Math.round((total_contribue_all_fcfa / eur_rate) * 100) / 100,
     total_dette_associes_fcfa,
-    total_dette_associes_eur: Math.round((total_dette_associes_fcfa / eur_rate) * 100) / 100,
     partners: partnerSummaries
   });
 });
@@ -3563,12 +3561,9 @@ app.put('/api/accounting/partners/shares', (req, res) => {
     });
   }
 
-  const { capital_social_fcfa, partners } = req.body;
+  const { partners } = req.body;
   const company = DB.getCompany();
   const existingPartners = getCompanyPartners(company);
-
-  const nextCapital = Number(capital_social_fcfa) || Number(company.capital_social_fcfa) || 5000000;
-  company.capital_social_fcfa = nextCapital;
 
   if (Array.isArray(partners) && partners.length > 0) {
     company.partners = partners.map((p, idx) => {
@@ -3584,14 +3579,13 @@ app.put('/api/accounting/partners/shares', (req, res) => {
         email: p.email !== undefined ? p.email : ((existing && existing.email) || ''),
         share_percent: share,
         motif_ajustement: p.motif_ajustement !== undefined ? String(p.motif_ajustement).trim() : ((existing && existing.motif_ajustement) || ''),
-        capital_souscrit_fcfa: Math.round(nextCapital * (share / 100)),
         cca_account: (existing && existing.cca_account) || p.cca_account || `cca_${id}`
       };
     });
   }
 
   DB.saveCompany(company);
-  DB.logAudit(authUser, "MODIFICATION_ACTIONNARIAT", `Mise à jour du capital social (${nextCapital.toLocaleString()} FCFA) et de la répartition des parts (${company.partners.length} partenaires).`, "ADMIN");
+  DB.logAudit(authUser, "MODIFICATION_ACTIONNARIAT", `Mise à jour de la répartition des parts (${company.partners.length} actionnaires).`, "ADMIN");
 
   res.json({ success: true, message: "Actionnariat mis à jour avec succès.", company: sanitizeCompany(company) });
 });
