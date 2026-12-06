@@ -619,6 +619,11 @@ const stockTableCtrl = createTableController({
             <button class="btn btn-sm btn-outline-primary" onclick="openNewProductModal('${p.id}')" title="Modifier la fiche article, prix et spécifications">
               <i class="fa-solid fa-pen-to-square"></i>
             </button>
+            ${isDirectorOrHigherUser() ? `
+              <button class="btn btn-sm btn-danger" onclick="deleteProduct('${p.id}', '${String(p.name || '').replace(/'/g, "\\'")}')" title="Supprimer cet article">
+                <i class="fa-solid fa-trash"></i>
+              </button>
+            ` : ''}
           </div>
         </td>
       </tr>
@@ -728,6 +733,9 @@ const quotesTableCtrl = createTableController({
                 <i class="fa-solid fa-truck-ramp-box"></i> Commande
               </button>
             ` : ''}
+            <button class="btn btn-sm btn-danger" onclick="deleteQuote('${q.id}', '${String(q.quote_number || '').replace(/'/g, "\\'")}')" title="Supprimer ce devis">
+              <i class="fa-solid fa-trash"></i>
+            </button>
           </div>
         </td>
       </tr>
@@ -860,16 +868,41 @@ function closeMobileSidebar() {
   if (backdrop) backdrop.classList.remove('active');
 }
 
+function getUserRolesArray(user = currentUser) {
+  if (!user) return [];
+  if (Array.isArray(user.roles) && user.roles.length > 0) {
+    return user.roles;
+  }
+  return user.role ? [user.role] : [];
+}
+
+function userHasRoleClient(user, roleName) {
+  return getUserRolesArray(user).includes(roleName);
+}
+
 function isPlatformAdminUser(user = currentUser) {
-  return Boolean(user && user.role === 'super_admin');
+  return userHasRoleClient(user, 'super_admin');
 }
 
 function isPartnerOrHigherUser(user = currentUser) {
-  return Boolean(user && ['super_admin', 'partenaire', 'admin'].includes(user.role));
+  const roles = getUserRolesArray(user);
+  return roles.some(r => ['super_admin', 'partenaire', 'admin'].includes(r));
 }
 
 function isDirectorOrHigherUser(user = currentUser) {
-  return Boolean(user && ['super_admin', 'partenaire', 'admin', 'directeur'].includes(user.role));
+  const roles = getUserRolesArray(user);
+  return roles.some(r => ['super_admin', 'partenaire', 'admin', 'directeur'].includes(r));
+}
+
+function renderRoleBadgesHtml(user) {
+  const roles = getUserRolesArray(user);
+  if (roles.length === 0) {
+    return '<span class="status-pill gray" style="font-size:10.5px;">Aucun rôle (bloqué)</span>';
+  }
+  return roles.map(r => {
+    const m = getRoleDisplayMeta(r);
+    return `<span class="status-pill ${m.badgeClass}" style="font-size:10.5px; font-weight:700; margin-right:4px; margin-bottom:2px;">${m.label}</span>`;
+  }).join('');
 }
 
 function getRoleDisplayMeta(role) {
@@ -1589,26 +1622,8 @@ function renderUsersManagementSection() {
       : '<strong style="color:#7c3aed;">Mode Partenaire :</strong> CRUD complet sur le <strong>Directeur</strong>, les <strong>Employés</strong> et les <strong>Commerciaux</strong>. Les comptes Actionnaires / Super Admin sont gérés par le Super Admin.';
   }
 
-  // Remplir le sélecteur de rôles autorisés pour l'utilisateur connecté
-  const roleSel = document.getElementById('newUserRoleSelect');
-  if (roleSel) {
-    const prev = roleSel.value;
-    const roleOptions = isSuperAdmin
-      ? [
-          { value: 'partenaire', label: '🤝 Partenaire / Actionnaire' },
-          { value: 'directeur', label: '💼 Directeur / Gérant Boutique' },
-          { value: 'employe', label: '🛒 Employé(e) Boutique' },
-          { value: 'commercial', label: '📣 Commercial / Apporteur' },
-          { value: 'super_admin', label: '🛡️ Administrateur de Plateforme' }
-        ]
-      : [
-          { value: 'directeur', label: '💼 Directeur / Gérant Boutique' },
-          { value: 'employe', label: '🛒 Employé(e) Boutique' },
-          { value: 'commercial', label: '📣 Commercial / Apporteur' }
-        ];
-    roleSel.innerHTML = roleOptions.map(o => `<option value="${o.value}">${o.label}</option>`).join('');
-    if (prev && roleOptions.some(o => o.value === prev)) roleSel.value = prev;
-  }
+  // Remplir les cases multi-rôles autorisées pour l'utilisateur connecté
+  renderUserRolesCheckboxes(getSelectedUserRoles());
 
   // Option Super Admin : lier le compte à un actionnaire existant
   const partnerWrap = document.getElementById('newUserPartnerWrap');
@@ -1634,9 +1649,10 @@ function renderUsersManagementSection() {
   const roleFilter = document.getElementById('filterUsersRole')?.value || '';
 
   const filteredUsers = (usersList || []).filter(u => {
-    if (roleFilter && u.role !== roleFilter) return false;
+    const uRoles = getUserRolesArray(u);
+    if (roleFilter && !uRoles.includes(roleFilter)) return false;
     if (searchTerm) {
-      const hay = `${u.name || ''} ${u.username || ''} ${u.phone || ''} ${u.roleLabel || ''}`.toLowerCase();
+      const hay = `${u.name || ''} ${u.username || ''} ${u.phone || ''} ${u.roleLabel || ''} ${uRoles.join(' ')}`.toLowerCase();
       if (!hay.includes(searchTerm)) return false;
     }
     return true;
@@ -1655,9 +1671,9 @@ function renderUsersManagementSection() {
   }
 
   tbody.innerHTML = filteredUsers.map(u => {
-    const m = getRoleDisplayMeta(u.role);
+    const uRoles = getUserRolesArray(u);
     const isSelf = currentUser && u.id === currentUser.id;
-    const canManage = isSuperAdmin || ['directeur', 'employe', 'commercial'].includes(u.role);
+    const canManage = isSuperAdmin || uRoles.every(r => ['directeur', 'employe', 'commercial'].includes(r));
     const canToggleOrDelete = !isSelf && canManage;
     const linkedPartner = partnersAll.find(p => p.user_id === u.id || p.id === u.partner_id);
     const safeName = String(u.name || '').replace(/'/g, "\\'");
@@ -1669,8 +1685,8 @@ function renderUsersManagementSection() {
         </td>
         <td><code style="font-size:12px; color:#0f172a;">${u.username || '-'}</code></td>
         <td>
-          <span class="status-pill ${m.badgeClass}" style="font-size:11px; font-weight:700;">${m.label}</span>
-          ${linkedPartner ? `<div style="font-size:10.5px; color:#1d4ed8; font-weight:600; margin-top:2px;"><i class="fa-solid fa-handshake"></i> Actionnaire : ${linkedPartner.name}</div>` : ''}
+          <div style="display:flex; flex-wrap:wrap; gap:3px;">${renderRoleBadgesHtml(u)}</div>
+          ${linkedPartner ? `<div style="font-size:10.5px; color:#1d4ed8; font-weight:600; margin-top:3px;"><i class="fa-solid fa-handshake"></i> Actionnaire : ${linkedPartner.name}</div>` : ''}
           ${u.code_promo ? `<div style="font-size:10px; color:#b45309; font-family:monospace;">Code: ${u.code_promo}</div>` : ''}
         </td>
         <td style="text-align:center; font-family:monospace; font-weight:700;">${u.pin || '••••'}</td>
@@ -1702,6 +1718,37 @@ function renderUsersManagementSection() {
   }).join('');
 }
 
+function renderUserRolesCheckboxes(selectedRoles = []) {
+  const wrap = document.getElementById('newUserRolesCheckboxes');
+  if (!wrap) return;
+  const isSuperAdmin = isPlatformAdminUser();
+  const roleOptions = isSuperAdmin
+    ? [
+        { value: 'super_admin', label: '🛡️ Administrateur Plateforme' },
+        { value: 'partenaire', label: '🤝 Actionnaire / Partenaire' },
+        { value: 'directeur', label: '💼 Directeur Boutique' },
+        { value: 'employe', label: '🛒 Employé(e) Boutique' },
+        { value: 'commercial', label: '📣 Commercial / Apporteur' }
+      ]
+    : [
+        { value: 'directeur', label: '💼 Directeur Boutique' },
+        { value: 'employe', label: '🛒 Employé(e) Boutique' },
+        { value: 'commercial', label: '📣 Commercial / Apporteur' }
+      ];
+  const checkedSet = new Set(selectedRoles && selectedRoles.length > 0 ? selectedRoles : ['employe']);
+  wrap.innerHTML = roleOptions.map(o => `
+    <label class="role-checkbox-pill">
+      <input type="checkbox" name="userRoleCheckbox" value="${o.value}" ${checkedSet.has(o.value) ? 'checked' : ''}>
+      <span>${o.label}</span>
+    </label>
+  `).join('');
+}
+
+function getSelectedUserRoles() {
+  const boxes = document.querySelectorAll('#newUserRolesCheckboxes input[name="userRoleCheckbox"]:checked');
+  return Array.from(boxes).map(b => b.value);
+}
+
 function startEditUser(userId) {
   const u = (usersList || []).find(it => it.id === userId);
   if (!u) return;
@@ -1718,10 +1765,8 @@ function startEditUser(userId) {
   document.getElementById('newUserPhoneInput').value = u.phone || '';
   document.getElementById('newUserPinInput').value = u.pin || '';
 
-  const roleSel = document.getElementById('newUserRoleSelect');
-  if (roleSel && Array.from(roleSel.options).some(o => o.value === u.role)) {
-    roleSel.value = u.role;
-  }
+  renderUserRolesCheckboxes(getUserRolesArray(u));
+
   const partnerSel = document.getElementById('newUserPartnerSelect');
   if (partnerSel) {
     partnerSel.value = linkedPartner ? linkedPartner.id : '';
@@ -1750,6 +1795,7 @@ function cancelEditUser() {
   });
   const pSel = document.getElementById('newUserPartnerSelect');
   if (pSel) pSel.value = '';
+  renderUserRolesCheckboxes(['employe']);
 
   const titleEl = document.getElementById('userFormCardTitle');
   const passLabel = document.getElementById('newUserPasswordLabel');
@@ -1782,13 +1828,13 @@ async function submitNewUserForm() {
   const name = document.getElementById('newUserNameInput')?.value.trim();
   const username = document.getElementById('newUserUsernameInput')?.value.trim();
   const password = document.getElementById('newUserPasswordInput')?.value.trim() || '';
-  const role = document.getElementById('newUserRoleSelect')?.value;
+  const roles = getSelectedUserRoles();
   const phone = document.getElementById('newUserPhoneInput')?.value.trim();
   const pin = document.getElementById('newUserPinInput')?.value.trim();
   const partner_id = document.getElementById('newUserPartnerSelect')?.value || '';
 
-  if (!name || !username || !role) {
-    showAppToast("Champs requis", "Veuillez renseigner le nom, l'identifiant et le rôle.", "warning");
+  if (!name || !username || roles.length === 0) {
+    showAppToast("Champs requis", "Veuillez renseigner le nom, l'identifiant et cocher au moins un rôle.", "warning");
     return;
   }
 
@@ -1806,7 +1852,7 @@ async function submitNewUserForm() {
     const payload = {
       name,
       username,
-      role,
+      roles,
       phone,
       pin: pin || undefined,
       partner_id: isPlatformAdminUser() ? (partner_id || null) : undefined
@@ -1818,7 +1864,7 @@ async function submitNewUserForm() {
       name,
       username,
       password,
-      role,
+      roles,
       phone,
       pin: pin || undefined,
       partner_id: partner_id || undefined
@@ -2293,12 +2339,20 @@ function renderClientsTable(list) {
         ${creditRemaining > 0 ? Number(creditRemaining).toLocaleString() + ' FCFA' : '<span style="color:#64748b; font-weight:normal;">Aucun</span>'}
       </td>
       <td style="text-align:center; white-space:nowrap;">
-        <button class="btn btn-sm btn-outline-primary" style="padding:2px 8px; font-size:11px; margin-right:4px;" onclick="navigateTo('client-detail', { id: '${c.id}' })" title="Voir la fiche détaillée du client">
+        <button class="btn btn-sm btn-outline-primary" style="padding:3px 8px; font-size:11px; margin-right:3px;" onclick="navigateTo('client-detail', { id: '${c.id}' })" title="Voir la fiche détaillée du client">
           <i class="fa-solid fa-id-card"></i> Fiche
         </button>
-        <button class="btn btn-sm btn-primary" style="padding:2px 8px; font-size:11px;" onclick="serveClientAtPos('${c.id}')" title="Initier une vente pour ce client">
+        <button class="btn btn-sm btn-primary" style="padding:3px 8px; font-size:11px; margin-right:3px;" onclick="serveClientAtPos('${c.id}')" title="Initier une vente pour ce client">
           <i class="fa-solid fa-cart-shopping"></i> Vente
         </button>
+        <button class="btn btn-sm btn-outline-secondary" style="padding:3px 7px; font-size:11px; margin-right:3px;" onclick="editClientQuick('${c.id}')" title="Modifier ce client">
+          <i class="fa-solid fa-pen"></i>
+        </button>
+        ${!c.is_default && c.id !== 'CLI-001' && isDirectorOrHigherUser() ? `
+          <button class="btn btn-sm btn-danger" style="padding:3px 7px; font-size:11px;" onclick="deleteClient('${c.id}', '${String(c.name || '').replace(/'/g, "\\'")}')" title="Supprimer ce client">
+            <i class="fa-solid fa-trash"></i>
+          </button>
+        ` : ''}
       </td>
     `;
     tbody.appendChild(tr);
@@ -2370,10 +2424,18 @@ function renderSuppliersTable(list) {
       <td><span class="status-pill blue">${s.category || 'Matériaux'}</span></td>
       <td><i class="fa-solid fa-phone text-muted"></i> ${s.phone || '-'} <br><small style="color:#64748b;">${s.city || 'Douala'}</small></td>
       <td><small>${s.contribuable || '-'}</small></td>
-      <td style="text-align:center;">
-        <button class="btn btn-sm btn-outline-primary" style="padding:2px 8px; font-size:11px;" onclick="navigateTo('fournisseur-detail', { id: '${s.id}' })" title="Voir la fiche détaillée de l'usine partenaire">
+      <td style="text-align:center; white-space:nowrap;">
+        <button class="btn btn-sm btn-outline-primary" style="padding:3px 8px; font-size:11px; margin-right:3px;" onclick="navigateTo('fournisseur-detail', { id: '${s.id}' })" title="Voir la fiche détaillée de l'usine partenaire">
           <i class="fa-solid fa-industry"></i> Fiche
         </button>
+        ${isDirectorOrHigherUser() ? `
+          <button class="btn btn-sm btn-outline-secondary" style="padding:3px 7px; font-size:11px; margin-right:3px;" onclick="editSupplierQuick('${s.id}')" title="Modifier ce fournisseur">
+            <i class="fa-solid fa-pen"></i>
+          </button>
+          <button class="btn btn-sm btn-danger" style="padding:3px 7px; font-size:11px;" onclick="deleteSupplier('${s.id}', '${String(s.name || '').replace(/'/g, "\\'")}')" title="Supprimer ce fournisseur">
+            <i class="fa-solid fa-trash"></i>
+          </button>
+        ` : ''}
       </td>
     `;
     tbody.appendChild(tr);
@@ -5386,19 +5448,22 @@ async function loadPartnersAccounting() {
             <div style="margin-top:5px;">
               ${p.linked_user ? `
                 <span class="status-pill blue" style="font-size:10px; padding:2px 8px;">
-                  <i class="fa-solid fa-key"></i> Compte : ${p.linked_user.username}${p.linked_user.role === 'super_admin' ? ' (Super Admin)' : ''}
+                  <i class="fa-solid fa-key"></i> Compte : ${p.linked_user.username} (${(p.linked_user.roles || [p.linked_user.role]).map(r => getRoleDisplayMeta(r).shortTag).join(' + ')})
                 </span>
               ` : `
                 <span class="status-pill gray" style="font-size:10px; padding:2px 8px;">
-                  <i class="fa-solid fa-user-slash"></i> Sans compte d'accès
+                  <i class="fa-solid fa-user-slash"></i> Sans compte d'accès (Ne peut pas se connecter)
                 </span>
               `}
             </div>
           </div>
-          <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
+          <div style="display:flex; align-items:center; gap:5px; flex-shrink:0;">
             ${isSuperAdmin ? `
-              <button type="button" class="btn btn-sm btn-outline-primary" style="padding:4px 9px; font-size:11px; border-radius:8px;" onclick="openAddPartnerModal('${p.id}')" title="Modifier le partenaire, son % final ou ses droits (Super Admin)">
+              <button type="button" class="btn btn-sm btn-outline-primary" style="padding:4px 9px; font-size:11px; border-radius:8px;" onclick="openAddPartnerModal('${p.id}')" title="Modifier l'actionnaire, son % final ou son compte lié (Super Admin)">
                 <i class="fa-solid fa-pen"></i>
+              </button>
+              <button type="button" class="btn btn-sm btn-danger" style="padding:4px 9px; font-size:11px; border-radius:8px;" onclick="deletePartner('${p.id}', '${String(p.name || '').replace(/'/g, "\\'")}')" title="Supprimer cet actionnaire (aucun compte utilisateur supprimé)">
+                <i class="fa-solid fa-trash"></i>
               </button>
             ` : ''}
           </div>
@@ -5575,13 +5640,97 @@ function onPartnerAccountModeChange() {
   if (createWrap) createWrap.style.display = mode === 'create' ? 'block' : 'none';
 }
 
+function checkMatchingUsersForPartner() {
+  const banner = document.getElementById('partnerUserMatchBanner');
+  if (!banner) return;
+  const nameVal = (document.getElementById('addPartnerNameInput')?.value || '').trim().toLowerCase();
+  const phoneVal = (document.getElementById('addPartnerPhoneInput')?.value || '').replace(/\s+/g, '');
+  const mode = document.getElementById('addPartnerAccountMode')?.value || 'none';
+
+  if (mode === 'existing' || (nameVal.length < 2 && phoneVal.length < 4)) {
+    banner.style.display = 'none';
+    return;
+  }
+
+  const activeUsers = (usersList || []).filter(u => u.active !== false);
+  const matches = activeUsers.filter(u => {
+    const uName = (u.name || '').toLowerCase();
+    const uUser = (u.username || '').toLowerCase();
+    const uPhone = (u.phone || '').replace(/\s+/g, '');
+    const nameMatch = nameVal.length >= 2 && (uName.includes(nameVal) || nameVal.includes(uName) || uUser.includes(nameVal));
+    const phoneMatch = phoneVal.length >= 4 && uPhone && uPhone.includes(phoneVal);
+    return nameMatch || phoneMatch;
+  });
+
+  if (matches.length === 0) {
+    banner.style.display = 'none';
+    return;
+  }
+
+  banner.innerHTML = `
+    <div style="font-weight:800; margin-bottom:6px;">
+      <i class="fa-solid fa-lightbulb"></i> Utilisateur(s) existant(s) trouvé(s) dans le système :
+    </div>
+    <div style="display:flex; flex-direction:column; gap:6px;">
+      ${matches.slice(0, 3).map(u => {
+        const rolesTxt = getUserRolesArray(u).map(r => getRoleDisplayMeta(r).shortTag).join(' + ');
+        return `
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; background:#ffffff; padding:6px 10px; border-radius:8px; border:1px solid #fde68a; flex-wrap:wrap;">
+            <div>
+              <strong style="color:#1f2937;">${u.name}</strong>
+              <code style="font-size:11px; margin-left:4px;">${u.username}</code>
+              <span class="status-pill blue" style="font-size:10px; margin-left:4px;">${rolesTxt}</span>
+            </div>
+            <button type="button" class="btn btn-sm btn-primary" style="padding:3px 10px; font-size:11px;" onclick="linkMatchedUserToPartner('${u.id}')">
+              <i class="fa-solid fa-link"></i> Lier cet utilisateur
+            </button>
+          </div>
+        `;
+      }).join('')}
+    </div>
+  `;
+  banner.style.display = 'block';
+}
+
+function linkMatchedUserToPartner(userId) {
+  const u = (usersList || []).find(it => it.id === userId);
+  if (!u) return;
+  populatePartnerLinkedUserOptions(u.id);
+  const modeSel = document.getElementById('addPartnerAccountMode');
+  if (modeSel) modeSel.value = 'existing';
+  onPartnerAccountModeChange();
+  const phoneEl = document.getElementById('addPartnerPhoneInput');
+  if (phoneEl && !phoneEl.value.trim() && u.phone) phoneEl.value = u.phone;
+  const banner = document.getElementById('partnerUserMatchBanner');
+  if (banner) banner.style.display = 'none';
+  showAppToast("Utilisateur lié", `Cet actionnaire sera associé au compte "${u.name}" (${u.username}) en cumulant le rôle Actionnaire.`, "info", 4000);
+}
+
+async function deletePartner(partnerId, partnerName) {
+  if (!isPlatformAdminUser()) {
+    showAppToast("Accès Super Admin Requis", "Seul l'Administrateur de Plateforme peut supprimer un actionnaire.", "error");
+    return;
+  }
+  if (!confirm(`Voulez-vous vraiment supprimer l'actionnaire "${partnerName}" ?\n(Le compte utilisateur éventuel ne sera PAS supprimé ; la suppression n'est autorisée que s'il n'y a aucune écriture comptable active rattachée.)`)) {
+    return;
+  }
+  const res = await api(`/api/accounting/partners/${partnerId}`, 'DELETE');
+  if (res.success) {
+    if (activeHistoryPartnerId === partnerId) closePartnerHistoryPanel();
+    await Promise.all([refreshFinanceViews(), loadUsers(), loadCompany()]);
+    showAppToast("Actionnaire Supprimé", res.message, "success", 4500);
+  } else {
+    showAppToast("Suppression impossible", res.message || "Erreur lors de la suppression.", "error", 5000);
+  }
+}
+
 function populatePartnerLinkedUserOptions(selectedUserId = '') {
   const sel = document.getElementById('addPartnerLinkedUserSelect');
   if (!sel) return;
   const activeUsers = (usersList || []).filter(u => u.active !== false);
   sel.innerHTML = activeUsers.map(u => {
-    const meta = getRoleDisplayMeta(u.role);
-    return `<option value="${u.id}">${u.name} (${u.username}) — ${meta.label}</option>`;
+    const rolesTxt = getUserRolesArray(u).map(r => getRoleDisplayMeta(r).shortTag).join(' + ');
+    return `<option value="${u.id}">${u.name} (${u.username}) — ${rolesTxt}</option>`;
   }).join('');
   if (selectedUserId && activeUsers.some(u => u.id === selectedUserId)) {
     sel.value = selectedUserId;
@@ -5599,6 +5748,8 @@ function openAddPartnerModal(partnerId = null) {
 
   if (accUserEl) accUserEl.value = '';
   if (accPassEl) accPassEl.value = '';
+  const matchBanner = document.getElementById('partnerUserMatchBanner');
+  if (matchBanner) matchBanner.style.display = 'none';
 
   if (partnerId && partnersAccountingData && partnersAccountingData.partners) {
     const p = partnersAccountingData.partners.find(it => it.id === partnerId);
@@ -8711,3 +8862,102 @@ function downloadBusinessCardPNG() {
 }
 
 
+
+/* ==========================================================================
+   COMPLÉMENT CRUD COMPLET : PRODUITS, CLIENTS, FOURNISSEURS & DEVIS
+   ========================================================================== */
+async function deleteProduct(productId, productName) {
+  if (!confirm(`Voulez-vous vraiment supprimer l'article "${productName}" du catalogue ?`)) return;
+  const res = await api(`/api/products/${productId}`, 'DELETE');
+  if (res.success) {
+    await Promise.all([loadPosCatalog(), loadStockInventory()]);
+    showAppToast("Article Supprimé", res.message, "success", 3500);
+  } else {
+    showAppToast("Suppression refusée", res.message || "Erreur lors de la suppression.", "error");
+  }
+}
+
+async function editClientQuick(clientId) {
+  const c = (clientsList || []).find(it => it.id === clientId);
+  if (!c) return;
+  const nextName = prompt("Nom complet du client :", c.name || '');
+  if (nextName === null || !nextName.trim()) return;
+  const nextPhone = prompt("Téléphone / WhatsApp :", c.phone || '');
+  if (nextPhone === null) return;
+  const nextCity = prompt("Ville :", c.city || 'Douala');
+  if (nextCity === null) return;
+  const nextAddress = prompt("Adresse / Quartier :", c.address || '');
+  if (nextAddress === null) return;
+
+  const res = await api(`/api/clients/${clientId}`, 'PUT', {
+    name: nextName.trim(),
+    phone: nextPhone.trim(),
+    city: nextCity.trim(),
+    address: nextAddress.trim()
+  });
+  if (res.success) {
+    await loadClients();
+    showAppToast("Client Mis à Jour", res.message, "success", 3500);
+  } else {
+    showAppToast("Erreur", res.message || "Impossible de modifier ce client.", "error");
+  }
+}
+
+async function deleteClient(clientId, clientName) {
+  if (!confirm(`Voulez-vous vraiment supprimer le client "${clientName}" ?`)) return;
+  const res = await api(`/api/clients/${clientId}`, 'DELETE');
+  if (res.success) {
+    await loadClients();
+    showAppToast("Client Supprimé", res.message, "success", 3500);
+  } else {
+    showAppToast("Suppression refusée", res.message || "Impossible de supprimer ce client.", "error", 4500);
+  }
+}
+
+async function editSupplierQuick(supplierId) {
+  const s = (suppliersList || []).find(it => it.id === supplierId);
+  if (!s) return;
+  const nextName = prompt("Nom du fournisseur / usine :", s.name || '');
+  if (nextName === null || !nextName.trim()) return;
+  const nextPhone = prompt("Téléphone :", s.phone || '');
+  if (nextPhone === null) return;
+  const nextCity = prompt("Ville :", s.city || 'Douala');
+  if (nextCity === null) return;
+  const nextCat = prompt("Spécialité / Catégorie :", s.category || 'Matériaux de construction');
+  if (nextCat === null) return;
+
+  const res = await api(`/api/suppliers/${supplierId}`, 'PUT', {
+    name: nextName.trim(),
+    phone: nextPhone.trim(),
+    city: nextCity.trim(),
+    category: nextCat.trim()
+  });
+  if (res.success) {
+    await loadSuppliers();
+    showAppToast("Fournisseur Mis à Jour", res.message, "success", 3500);
+  } else {
+    showAppToast("Erreur", res.message || "Impossible de modifier ce fournisseur.", "error");
+  }
+}
+
+async function deleteSupplier(supplierId, supplierName) {
+  if (!confirm(`Voulez-vous vraiment supprimer le fournisseur "${supplierName}" ?`)) return;
+  const res = await api(`/api/suppliers/${supplierId}`, 'DELETE');
+  if (res.success) {
+    await loadSuppliers();
+    showAppToast("Fournisseur Supprimé", res.message, "success", 3500);
+  } else {
+    showAppToast("Suppression refusée", res.message || "Impossible de supprimer ce fournisseur.", "error", 4500);
+  }
+}
+
+async function deleteQuote(quoteId, quoteNumber) {
+  if (!confirm(`Voulez-vous vraiment supprimer le devis ${quoteNumber} ?`)) return;
+  const res = await api(`/api/quotes/${quoteId}`, 'DELETE');
+  if (res.success) {
+    await loadQuotes();
+    showAppToast("Devis Supprimé", res.message, "success", 3500);
+  } else {
+    showAppToast("Suppression refusée", res.message || "Impossible de supprimer ce devis.", "error");
+  }
+}

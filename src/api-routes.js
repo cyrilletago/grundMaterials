@@ -36,10 +36,80 @@ function sanitizeCompany(company) {
   return safe;
 }
 
+const VALID_ROLES = ['super_admin', 'partenaire', 'directeur', 'employe', 'commercial'];
+const ROLE_PRIORITY = ['super_admin', 'partenaire', 'directeur', 'employe', 'commercial'];
+
+const ROLE_DEFAULT_LABELS = {
+  'super_admin': 'Administrateur de Plateforme',
+  'partenaire': 'Partenaire / Actionnaire',
+  'directeur': 'Directeur / Gérant Boutique',
+  'employe': 'Employé(e) Boutique',
+  'commercial': 'Commercial / Apporteur d\'Affaires'
+};
+
+function normalizeUserRoles(rolesInput, fallbackRole) {
+  let raw = [];
+  if (Array.isArray(rolesInput)) {
+    raw = rolesInput;
+  } else if (typeof rolesInput === 'string' && rolesInput.trim()) {
+    raw = rolesInput.split(',');
+  } else if (fallbackRole) {
+    raw = [fallbackRole];
+  }
+  const normalized = [];
+  raw.forEach(r => {
+    let clean = String(r || '').trim().toLowerCase();
+    if (clean === 'admin') clean = 'partenaire';
+    if (VALID_ROLES.includes(clean) && !normalized.includes(clean)) {
+      normalized.push(clean);
+    }
+  });
+  normalized.sort((a, b) => ROLE_PRIORITY.indexOf(a) - ROLE_PRIORITY.indexOf(b));
+  return normalized;
+}
+
+function getUserRoles(user) {
+  if (!user) return [];
+  if (Array.isArray(user.roles)) {
+    return normalizeUserRoles(user.roles, null);
+  }
+  return normalizeUserRoles(null, user.role);
+}
+
+function getPrimaryRole(rolesArr) {
+  if (!Array.isArray(rolesArr) || rolesArr.length === 0) return null;
+  for (const r of ROLE_PRIORITY) {
+    if (rolesArr.includes(r)) return r;
+  }
+  return rolesArr[0];
+}
+
+function buildRoleLabel(rolesArr) {
+  if (!rolesArr || rolesArr.length === 0) return 'Aucun rôle';
+  return rolesArr.map(r => ROLE_DEFAULT_LABELS[r] || r.toUpperCase()).join(' • ');
+}
+
+function userHasRole(user, roleName) {
+  return getUserRoles(user).includes(roleName);
+}
+
+function userHasAnyRole(user, roleNames) {
+  const roles = getUserRoles(user);
+  return roleNames.some(r => roles.includes(r));
+}
+
 function sanitizeUser(u, includePin = false) {
   if (!u) return null;
   const { password, pin, ...rest } = u;
-  return includePin ? { ...rest, pin } : rest;
+  const roles = getUserRoles(u);
+  const primaryRole = getPrimaryRole(roles) || '';
+  const out = {
+    ...rest,
+    role: primaryRole,
+    roles,
+    roleLabel: rest.roleLabel || buildRoleLabel(roles)
+  };
+  return includePin ? { ...out, pin } : out;
 }
 
 function isRequestHttps(req) {
@@ -68,24 +138,16 @@ function getRealAuthUser(req) {
 }
 
 function isPlatformAdmin(user) {
-  return Boolean(user && user.role === 'super_admin');
+  return userHasRole(user, 'super_admin');
 }
 
 function isPartnerOrHigher(user) {
-  return Boolean(user && ['super_admin', 'partenaire', 'admin'].includes(user.role));
+  return userHasAnyRole(user, ['super_admin', 'partenaire']);
 }
 
 function isDirectorOrHigher(user) {
-  return Boolean(user && ['super_admin', 'partenaire', 'admin', 'directeur'].includes(user.role));
+  return userHasAnyRole(user, ['super_admin', 'partenaire', 'directeur']);
 }
-
-const ROLE_DEFAULT_LABELS = {
-  'super_admin': 'Administrateur de Plateforme',
-  'partenaire': 'Partenaire / Actionnaire',
-  'directeur': 'Directeur / Gérant Boutique',
-  'employe': 'Employé(e) Boutique',
-  'commercial': 'Commercial / Apporteur d\'Affaires'
-};
 
 // ==========================================
 // MIDDLEWARE GLOBAL DE SESSION SIGNÉE (PRODUCTION-READY)
@@ -113,12 +175,12 @@ app.use(async (req, res, next) => {
     const payload = await verifySessionToken(token, secret);
     if (payload && payload.uid) {
       const users = DB.getUsers();
-      const realUser = users.find(u => u.id === payload.uid && u.active !== false);
+      const realUser = users.find(u => u.id === payload.uid && u.active !== false && getUserRoles(u).length > 0);
       if (realUser) {
         let activeUser = realUser;
         let isImpersonating = false;
         if (payload.act && payload.act !== realUser.id && isPlatformAdmin(realUser)) {
-          const target = users.find(u => u.id === payload.act && u.active !== false);
+          const target = users.find(u => u.id === payload.act && u.active !== false && getUserRoles(u).length > 0);
           if (target) {
             activeUser = target;
             isImpersonating = true;
@@ -219,6 +281,13 @@ app.post('/api/auth/login', async (req, res) => {
   }
 
   const found = users[idx];
+  const foundRoles = getUserRoles(found);
+  if (foundRoles.length === 0) {
+    return res.status(403).json({
+      success: false,
+      message: "Ce compte ne dispose d'aucun rôle actif autorisant la connexion à la plateforme."
+    });
+  }
   const check = await verifyPassword(String(password), found.password);
   if (!check.valid) {
     return res.status(401).json({ success: false, message: "Identifiant ou mot de passe incorrect." });
@@ -326,9 +395,10 @@ app.post('/api/users', async (req, res) => {
     });
   }
 
-  const { name, username, password, role, roleLabel, phone, pin, partner_id } = req.body || {};
-  if (!name || !username || !role) {
-    return res.status(400).json({ success: false, message: "Le nom, l'identifiant et le rôle sont obligatoires." });
+  const { name, username, password, role, roles, roleLabel, phone, pin, partner_id } = req.body || {};
+  const cleanRoles = normalizeUserRoles(roles, role);
+  if (!name || !username || cleanRoles.length === 0) {
+    return res.status(400).json({ success: false, message: "Le nom, l'identifiant et au moins un rôle valide sont obligatoires." });
   }
 
   const cleanPassword = password ? String(password).trim() : '';
@@ -339,21 +409,17 @@ app.post('/api/users', async (req, res) => {
     });
   }
 
-  const cleanRole = String(role).trim().toLowerCase();
-  const allowedAll = ['super_admin', 'partenaire', 'directeur', 'employe', 'commercial'];
-  if (!allowedAll.includes(cleanRole)) {
-    return res.status(400).json({ success: false, message: `Rôle invalide : ${role}` });
-  }
+  const primaryRole = getPrimaryRole(cleanRoles);
 
   // RÈGLE STRICTE DE GOUVERNANCE :
-  // - Seul l'Administrateur de Plateforme (super_admin) peut créer un compte Actionnaire/Partenaire ou Super Admin
+  // - Seul l'Administrateur de Plateforme (super_admin) peut attribuer super_admin ou partenaire
   // - Les Partenaires peuvent créer le Directeur, les Employés et les Commerciaux
   if (!isPlatformAdmin(authUser)) {
     const allowedForPartner = ['directeur', 'employe', 'commercial'];
-    if (!allowedForPartner.includes(cleanRole)) {
+    if (cleanRoles.some(r => !allowedForPartner.includes(r))) {
       return res.status(403).json({
         success: false,
-        message: "Seul l'Administrateur de Plateforme peut ajouter un Actionnaire / Partenaire ou un Administrateur. En tant que Partenaire, vous pouvez ajouter le Directeur et les Employés."
+        message: "Seul l'Administrateur de Plateforme peut attribuer le rôle Actionnaire / Partenaire ou Administrateur. En tant que Partenaire, vous pouvez ajouter le Directeur, les Employés et les Commerciaux."
       });
     }
   }
@@ -369,8 +435,9 @@ app.post('/api/users', async (req, res) => {
     name: name.trim(),
     username: username.trim().toLowerCase(),
     password: hashedPassword,
-    role: cleanRole,
-    roleLabel: (roleLabel && roleLabel.trim()) ? roleLabel.trim() : (ROLE_DEFAULT_LABELS[cleanRole] || cleanRole.toUpperCase()),
+    role: primaryRole,
+    roles: cleanRoles,
+    roleLabel: (roleLabel && roleLabel.trim()) ? roleLabel.trim() : buildRoleLabel(cleanRoles),
     phone: phone ? phone.trim() : "",
     pin: (pin && String(pin).trim()) ? String(pin).trim() : String(Math.floor(1000 + Math.random() * 8999)),
     partner_id: (isPlatformAdmin(authUser) && partner_id) ? String(partner_id).trim() : null,
@@ -520,16 +587,17 @@ app.put('/api/users/:id', async (req, res) => {
   }
 
   const target = users[idx];
+  const targetRoles = getUserRoles(target);
   const isSuperAdmin = isPlatformAdmin(authUser);
 
-  if (!isSuperAdmin && !['directeur', 'employe', 'commercial'].includes(target.role)) {
+  if (!isSuperAdmin && targetRoles.some(r => !['directeur', 'employe', 'commercial'].includes(r))) {
     return res.status(403).json({
       success: false,
       message: "Seul l'Administrateur de Plateforme peut modifier un compte Partenaire ou Administrateur."
     });
   }
 
-  const { name, username, password, role, roleLabel, phone, pin, partner_id } = req.body || {};
+  const { name, username, password, role, roles, roleLabel, phone, pin, partner_id } = req.body || {};
 
   if (name !== undefined && !String(name).trim()) {
     return res.status(400).json({ success: false, message: "Le nom complet ne peut pas être vide." });
@@ -547,32 +615,32 @@ app.put('/api/users/:id', async (req, res) => {
     users[idx].username = cleanUsername;
   }
 
-  if (role !== undefined) {
-    const cleanRole = String(role).trim().toLowerCase();
-    const allowedAll = ['super_admin', 'partenaire', 'directeur', 'employe', 'commercial'];
-    if (!allowedAll.includes(cleanRole)) {
-      return res.status(400).json({ success: false, message: `Rôle invalide : ${role}` });
+  if (roles !== undefined || role !== undefined) {
+    const cleanRoles = normalizeUserRoles(roles, role);
+    if (cleanRoles.length === 0) {
+      return res.status(400).json({ success: false, message: "Veuillez sélectionner au moins un rôle valide (sinon désactivez le compte)." });
     }
-    if (!isSuperAdmin && !['directeur', 'employe', 'commercial'].includes(cleanRole)) {
+    if (!isSuperAdmin && cleanRoles.some(r => !['directeur', 'employe', 'commercial'].includes(r))) {
       return res.status(403).json({
         success: false,
         message: "Seul l'Administrateur de Plateforme peut attribuer le rôle Partenaire ou Administrateur."
       });
     }
     // Empêcher de retirer le rôle super_admin au dernier Super Admin actif
-    if (target.role === 'super_admin' && cleanRole !== 'super_admin') {
-      const otherActiveAdmins = users.filter((u, i) => i !== idx && u.role === 'super_admin' && u.active !== false);
+    if (targetRoles.includes('super_admin') && !cleanRoles.includes('super_admin')) {
+      const otherActiveAdmins = users.filter((u, i) => i !== idx && userHasRole(u, 'super_admin') && u.active !== false);
       if (otherActiveAdmins.length === 0) {
         return res.status(400).json({
           success: false,
-          message: "Impossible de changer le rôle du dernier Administrateur de Plateforme actif."
+          message: "Impossible de retirer le rôle Administrateur au dernier Super Admin actif."
         });
       }
     }
-    users[idx].role = cleanRole;
+    users[idx].roles = cleanRoles;
+    users[idx].role = getPrimaryRole(cleanRoles);
     users[idx].roleLabel = (roleLabel && String(roleLabel).trim())
       ? String(roleLabel).trim()
-      : (ROLE_DEFAULT_LABELS[cleanRole] || cleanRole.toUpperCase());
+      : buildRoleLabel(cleanRoles);
   } else if (roleLabel && String(roleLabel).trim()) {
     users[idx].roleLabel = String(roleLabel).trim();
   }
@@ -650,15 +718,15 @@ app.delete('/api/users/:id', (req, res) => {
     return res.status(400).json({ success: false, message: "Vous ne pouvez pas supprimer votre propre compte." });
   }
 
-  if (!isPlatformAdmin(authUser) && !['directeur', 'employe', 'commercial'].includes(target.role)) {
+  if (!isPlatformAdmin(authUser) && getUserRoles(target).some(r => !['directeur', 'employe', 'commercial'].includes(r))) {
     return res.status(403).json({
       success: false,
       message: "Seul l'Administrateur de Plateforme peut supprimer un compte Partenaire ou Administrateur."
     });
   }
 
-  if (target.role === 'super_admin') {
-    const otherActiveAdmins = users.filter((u, i) => i !== idx && u.role === 'super_admin' && u.active !== false);
+  if (userHasRole(target, 'super_admin')) {
+    const otherActiveAdmins = users.filter((u, i) => i !== idx && userHasRole(u, 'super_admin') && u.active !== false);
     if (otherActiveAdmins.length === 0) {
       return res.status(400).json({
         success: false,
@@ -960,6 +1028,22 @@ app.put('/api/products/:id', (req, res) => {
   res.json({ success: true, product: products[index] });
 });
 
+app.delete('/api/products/:id', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!isDirectorOrHigher(authUser)) {
+    return res.status(403).json({ success: false, message: "Action réservée à la direction / administrateurs." });
+  }
+  const products = DB.getProducts();
+  const idx = products.findIndex(p => p.id === req.params.id);
+  if (idx === -1) {
+    return res.status(404).json({ success: false, message: "Article introuvable." });
+  }
+  const deleted = products.splice(idx, 1)[0];
+  DB.saveProducts(products);
+  DB.logAudit(authUser, "SUPPRESSION_ARTICLE", `Suppression de l'article ${deleted.name} (${deleted.code})`, "STOCK");
+  res.json({ success: true, message: `Article "${deleted.name}" supprimé.` });
+});
+
 // ==========================================
 // 4. CLIENTS & SUPPLIERS & DEPOTS
 // ==========================================
@@ -990,6 +1074,52 @@ app.post('/api/clients', (req, res) => {
   clients.push(newClient);
   DB.saveClients(clients);
   res.json({ success: true, client: newClient, message: "Client enregistré avec succès." });
+});
+
+app.put('/api/clients/:id', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (authUser && userHasRole(authUser, 'commercial') && !isDirectorOrHigher(authUser) && !userHasRole(authUser, 'employe')) {
+    return res.status(403).json({ success: false, message: "Action non autorisée." });
+  }
+  const clients = DB.getClients();
+  const idx = clients.findIndex(c => c.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ success: false, message: "Client introuvable." });
+
+  const { name, phone, niu, city, address, credit_limit } = req.body || {};
+  if (name !== undefined && !String(name).trim()) {
+    return res.status(400).json({ success: false, message: "Le nom du client est obligatoire." });
+  }
+  if (name !== undefined) clients[idx].name = String(name).trim();
+  if (phone !== undefined) clients[idx].phone = String(phone).trim();
+  if (niu !== undefined) clients[idx].niu = String(niu).trim();
+  if (city !== undefined) clients[idx].city = String(city).trim();
+  if (address !== undefined) clients[idx].address = String(address).trim();
+  if (credit_limit !== undefined) clients[idx].credit_limit = Number(credit_limit) || 0;
+
+  DB.saveClients(clients);
+  DB.logAudit(authUser, "MODIFICATION_CLIENT", `Mise à jour de la fiche client ${clients[idx].name}`, "CLIENTS");
+  res.json({ success: true, client: clients[idx], message: `Client "${clients[idx].name}" mis à jour.` });
+});
+
+app.delete('/api/clients/:id', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!isDirectorOrHigher(authUser)) {
+    return res.status(403).json({ success: false, message: "Action réservée à la direction / administrateurs." });
+  }
+  const clients = DB.getClients();
+  const idx = clients.findIndex(c => c.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ success: false, message: "Client introuvable." });
+  if (clients[idx].is_default || clients[idx].id === 'CLI-001') {
+    return res.status(400).json({ success: false, message: "Le client générique par défaut ne peut pas être supprimé." });
+  }
+  const credits = DB.getClientCredits().filter(cr => cr.client_id === clients[idx].id && Number(cr.reste_a_payer || 0) > 0);
+  if (credits.length > 0) {
+    return res.status(400).json({ success: false, message: "Impossible de supprimer ce client : il possède encore un crédit impayé." });
+  }
+  const deleted = clients.splice(idx, 1)[0];
+  DB.saveClients(clients);
+  DB.logAudit(authUser, "SUPPRESSION_CLIENT", `Suppression du client ${deleted.name} (${deleted.id})`, "CLIENTS");
+  res.json({ success: true, message: `Client "${deleted.name}" supprimé.` });
 });
 
 // Promouvoir un client existant en Commercial / Client Parrain (1% par défaut)
@@ -1137,6 +1267,44 @@ app.post('/api/suppliers', (req, res) => {
   suppliers.push(newSupplier);
   DB.saveSuppliers(suppliers);
   res.json({ success: true, supplier: newSupplier, message: "Fournisseur enregistré avec succès." });
+});
+
+app.put('/api/suppliers/:id', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!isDirectorOrHigher(authUser)) {
+    return res.status(403).json({ success: false, message: "Action réservée à la direction / administrateurs." });
+  }
+  const suppliers = DB.getSuppliers();
+  const idx = suppliers.findIndex(s => s.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ success: false, message: "Fournisseur introuvable." });
+
+  const { name, phone, city, category, contribuable } = req.body || {};
+  if (name !== undefined && !String(name).trim()) {
+    return res.status(400).json({ success: false, message: "Le nom du fournisseur est obligatoire." });
+  }
+  if (name !== undefined) suppliers[idx].name = String(name).trim();
+  if (phone !== undefined) suppliers[idx].phone = String(phone).trim();
+  if (city !== undefined) suppliers[idx].city = String(city).trim();
+  if (category !== undefined) suppliers[idx].category = String(category).trim();
+  if (contribuable !== undefined) suppliers[idx].contribuable = String(contribuable).trim();
+
+  DB.saveSuppliers(suppliers);
+  DB.logAudit(authUser, "MODIFICATION_FOURNISSEUR", `Mise à jour du fournisseur ${suppliers[idx].name}`, "FOURNISSEURS");
+  res.json({ success: true, supplier: suppliers[idx], message: `Fournisseur "${suppliers[idx].name}" mis à jour.` });
+});
+
+app.delete('/api/suppliers/:id', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!isDirectorOrHigher(authUser)) {
+    return res.status(403).json({ success: false, message: "Action réservée à la direction / administrateurs." });
+  }
+  const suppliers = DB.getSuppliers();
+  const idx = suppliers.findIndex(s => s.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ success: false, message: "Fournisseur introuvable." });
+  const deleted = suppliers.splice(idx, 1)[0];
+  DB.saveSuppliers(suppliers);
+  DB.logAudit(authUser, "SUPPRESSION_FOURNISSEUR", `Suppression du fournisseur ${deleted.name}`, "FOURNISSEURS");
+  res.json({ success: true, message: `Fournisseur "${deleted.name}" supprimé.` });
 });
 
 app.get('/api/depots', (req, res) => {
@@ -2571,6 +2739,20 @@ app.post('/api/quotes/:id/convert-to-order', (req, res) => {
   res.json({ success: true, quote });
 });
 
+app.delete('/api/quotes/:id', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (authUser && userHasRole(authUser, 'commercial') && !isDirectorOrHigher(authUser) && !userHasRole(authUser, 'employe')) {
+    return res.status(403).json({ success: false, message: "Action non autorisée." });
+  }
+  const quotes = DB.getQuotes();
+  const idx = quotes.findIndex(q => q.id === req.params.id || q.quote_number === req.params.id);
+  if (idx === -1) return res.status(404).json({ success: false, message: "Devis introuvable." });
+  const deleted = quotes.splice(idx, 1)[0];
+  DB.saveQuotes(quotes);
+  DB.logAudit(authUser, "SUPPRESSION_DEVIS", `Suppression du devis ${deleted.quote_number}`, "VENTE");
+  res.json({ success: true, message: `Devis ${deleted.quote_number} supprimé.` });
+});
+
 // ==========================================
 // 9. CAISSE & SITUATION JOURNALIÈRE (BILLETAGE FCFA)
 // ==========================================
@@ -3016,6 +3198,7 @@ app.get('/api/accounting/partners', (req, res) => {
     const total_contribue = total_apports_cca + total_depenses_directes;
     const solde_cca = total_contribue - total_remboursements;
     const linkedUserObj = users.find(u => (p.user_id && u.id === p.user_id) || u.partner_id === p.id) || null;
+    const linkedRoles = linkedUserObj ? getUserRoles(linkedUserObj) : [];
 
     return {
       ...p,
@@ -3024,8 +3207,10 @@ app.get('/api/accounting/partners', (req, res) => {
         id: linkedUserObj.id,
         username: linkedUserObj.username,
         name: linkedUserObj.name,
-        role: linkedUserObj.role,
-        active: linkedUserObj.active !== false
+        role: getPrimaryRole(linkedRoles) || '',
+        roles: linkedRoles,
+        active: linkedUserObj.active !== false,
+        can_login: linkedUserObj.active !== false && linkedRoles.length > 0
       } : null,
       capital_souscrit_fcfa: Math.round(capital_social * ((Number(p.share_percent) || 0) / 100)),
       total_apports_cca_fcfa: total_apports_cca,
@@ -3167,12 +3352,17 @@ app.post('/api/accounting/partners', async (req, res) => {
 
   if (mode === 'create' && linkedUser) {
     linkedUser.partner_id = newPartner.id;
+    linkedUser.roles = ['partenaire'];
     users.push(linkedUser);
     DB.saveUsers(users);
   } else if (mode === 'existing' && linkedUser) {
     const uIdx = users.findIndex(u => u.id === linkedUser.id);
     if (uIdx !== -1) {
       users[uIdx].partner_id = newPartner.id;
+      const mergedRoles = normalizeUserRoles([...getUserRoles(users[uIdx]), 'partenaire']);
+      users[uIdx].roles = mergedRoles;
+      users[uIdx].role = getPrimaryRole(mergedRoles);
+      users[uIdx].roleLabel = buildRoleLabel(mergedRoles);
       DB.saveUsers(users);
     }
   }
@@ -3226,6 +3416,49 @@ app.post('/api/accounting/partners', async (req, res) => {
     initial_entry: initialEntry,
     message: `Actionnaire "${newPartner.name}" ajouté avec succès${linkedUser ? ` (Compte lié : ${linkedUser.username})` : ' (sans compte d\'accès)'}${initAmount > 0 ? ` — Contribution : ${initAmount.toLocaleString()} FCFA` : ''}.`
   });
+});
+
+// Répartition globale du capital social & parts (DOIT être avant /api/accounting/partners/:id)
+app.put('/api/accounting/partners/shares', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!isPlatformAdmin(authUser)) {
+    return res.status(403).json({
+      success: false,
+      message: "Action réservée exclusivement à l'Administrateur de Plateforme."
+    });
+  }
+
+  const { capital_social_fcfa, partners } = req.body;
+  const company = DB.getCompany();
+  const existingPartners = getCompanyPartners(company);
+
+  const nextCapital = Number(capital_social_fcfa) || Number(company.capital_social_fcfa) || 5000000;
+  company.capital_social_fcfa = nextCapital;
+
+  if (Array.isArray(partners) && partners.length > 0) {
+    company.partners = partners.map((p, idx) => {
+      const existing = existingPartners.find(ep => ep.id === p.id);
+      const id = p.id || `partner_${Date.now()}_${idx}`;
+      const share = Math.max(0, Math.min(100, Number(p.share_percent) || 0));
+      return {
+        ...(existing || {}),
+        id,
+        name: (p.name || (existing && existing.name) || `Partenaire ${idx + 1}`).trim(),
+        role: (p.role !== undefined ? p.role : (existing && existing.role) || 'Partenaire / Actionnaire').trim(),
+        phone: p.phone !== undefined ? p.phone : ((existing && existing.phone) || ''),
+        email: p.email !== undefined ? p.email : ((existing && existing.email) || ''),
+        share_percent: share,
+        motif_ajustement: p.motif_ajustement !== undefined ? String(p.motif_ajustement).trim() : ((existing && existing.motif_ajustement) || ''),
+        capital_souscrit_fcfa: Math.round(nextCapital * (share / 100)),
+        cca_account: (existing && existing.cca_account) || p.cca_account || `cca_${id}`
+      };
+    });
+  }
+
+  DB.saveCompany(company);
+  DB.logAudit(authUser, "MODIFICATION_ACTIONNARIAT", `Mise à jour du capital social (${nextCapital.toLocaleString()} FCFA) et de la répartition des parts (${company.partners.length} partenaires).`, "ADMIN");
+
+  res.json({ success: true, message: "Actionnariat mis à jour avec succès.", company: sanitizeCompany(company) });
 });
 
 // Modifier les informations d'un partenaire & son lien compte utilisateur (EXCLUSIF ADMINISTRATEUR DE PLATEFORME)
@@ -3286,6 +3519,10 @@ app.put('/api/accounting/partners/:id', async (req, res) => {
         return res.status(400).json({ success: false, message: "Compte utilisateur sélectionné introuvable." });
       }
       targetUser.partner_id = partnerId;
+      const mergedRoles = normalizeUserRoles([...getUserRoles(targetUser), 'partenaire']);
+      targetUser.roles = mergedRoles;
+      targetUser.role = getPrimaryRole(mergedRoles);
+      targetUser.roleLabel = buildRoleLabel(mergedRoles);
       partners[idx].user_id = targetUser.id;
       DB.saveUsers(users);
     } else if (account_mode === 'create') {
@@ -3306,6 +3543,7 @@ app.put('/api/accounting/partners/:id', async (req, res) => {
         username: cleanSlug,
         password: hashedPassword,
         role: "partenaire",
+        roles: ["partenaire"],
         roleLabel: partners[idx].role || "Partenaire / Actionnaire",
         partner_id: partnerId,
         phone: partners[idx].phone || "",
@@ -3324,7 +3562,7 @@ app.put('/api/accounting/partners/:id', async (req, res) => {
   res.json({ success: true, partner: partners[idx], message: `Actionnaire "${partners[idx].name}" mis à jour.` });
 });
 
-// Supprimer un partenaire (uniquement si aucune écriture comptable liée — EXCLUSIF ADMINISTRATEUR DE PLATEFORME)
+// Supprimer un actionnaire (uniquement si aucune écriture comptable active — ne supprime JAMAIS un compte utilisateur)
 app.delete('/api/accounting/partners/:id', (req, res) => {
   const authUser = getAuthUser(req);
   if (!isPlatformAdmin(authUser)) {
@@ -3337,10 +3575,7 @@ app.delete('/api/accounting/partners/:id', (req, res) => {
   const partners = getCompanyPartners(company);
   const target = partners.find(p => p.id === req.params.id);
   if (!target) {
-    return res.status(404).json({ success: false, message: "Partenaire introuvable." });
-  }
-  if (partners.length <= 1) {
-    return res.status(400).json({ success: false, message: "La société doit conserver au moins un partenaire." });
+    return res.status(404).json({ success: false, message: "Actionnaire introuvable." });
   }
 
   const entries = DB.getAccountingEntries().filter(e => e.statut !== 'ANNULE');
@@ -3348,64 +3583,28 @@ app.delete('/api/accounting/partners/:id', (req, res) => {
   if (hasEntries) {
     return res.status(400).json({
       success: false,
-      message: `Impossible de supprimer "${target.name}" car des écritures comptables lui sont rattachées. Vous pouvez mettre sa part à 0% ou renommer sa fiche.`
+      message: `Impossible de supprimer "${target.name}" car des écritures comptables actives lui sont rattachées. Annulez d'abord ces écritures ou mettez sa part à 0%.`
     });
   }
 
   company.partners = partners.filter(p => p.id !== target.id);
   DB.saveCompany(company);
 
-  // Supprimer également le compte utilisateur lié à ce partenaire s'il existe
+  // Détacher proprement tout compte utilisateur lié SANS jamais supprimer le compte utilisateur
   const users = DB.getUsers();
-  const filteredUsers = users.filter(u => u.partner_id !== target.id);
-  if (filteredUsers.length !== users.length) {
-    DB.saveUsers(filteredUsers);
+  let usersChanged = false;
+  users.forEach(u => {
+    if (u.partner_id === target.id) {
+      u.partner_id = null;
+      usersChanged = true;
+    }
+  });
+  if (usersChanged) {
+    DB.saveUsers(users);
   }
 
-  DB.logAudit(authUser, "SUPPRESSION_PARTENAIRE", `Suppression du partenaire ${target.name}`, "ADMIN");
-  res.json({ success: true, message: `Partenaire "${target.name}" supprimé.` });
-});
-
-app.put('/api/accounting/partners/shares', (req, res) => {
-  const authUser = getAuthUser(req);
-  if (!isPlatformAdmin(authUser)) {
-    return res.status(403).json({
-      success: false,
-      message: "Action réservée exclusivement à l'Administrateur de Plateforme."
-    });
-  }
-
-  const { capital_social_fcfa, partners } = req.body;
-  const company = DB.getCompany();
-  const existingPartners = getCompanyPartners(company);
-
-  const nextCapital = Number(capital_social_fcfa) || Number(company.capital_social_fcfa) || 5000000;
-  company.capital_social_fcfa = nextCapital;
-
-  if (Array.isArray(partners) && partners.length > 0) {
-    company.partners = partners.map((p, idx) => {
-      const existing = existingPartners.find(ep => ep.id === p.id);
-      const id = p.id || `partner_${Date.now()}_${idx}`;
-      const share = Math.max(0, Math.min(100, Number(p.share_percent) || 0));
-      return {
-        ...(existing || {}),
-        id,
-        name: (p.name || (existing && existing.name) || `Partenaire ${idx + 1}`).trim(),
-        role: (p.role !== undefined ? p.role : (existing && existing.role) || 'Partenaire / Actionnaire').trim(),
-        phone: p.phone !== undefined ? p.phone : ((existing && existing.phone) || ''),
-        email: p.email !== undefined ? p.email : ((existing && existing.email) || ''),
-        share_percent: share,
-        motif_ajustement: p.motif_ajustement !== undefined ? String(p.motif_ajustement).trim() : ((existing && existing.motif_ajustement) || ''),
-        capital_souscrit_fcfa: Math.round(nextCapital * (share / 100)),
-        cca_account: (existing && existing.cca_account) || p.cca_account || `cca_${id}`
-      };
-    });
-  }
-
-  DB.saveCompany(company);
-  DB.logAudit(authUser, "MODIFICATION_ACTIONNARIAT", `Mise à jour du capital social (${nextCapital.toLocaleString()} FCFA) et de la répartition des parts (${company.partners.length} partenaires).`, "ADMIN");
-
-  res.json({ success: true, message: "Actionnariat mis à jour avec succès.", company });
+  DB.logAudit(authUser, "SUPPRESSION_PARTENAIRE", `Suppression de l'actionnaire ${target.name}`, "ADMIN");
+  res.json({ success: true, message: `Actionnaire "${target.name}" supprimé (aucun compte utilisateur n'a été supprimé).` });
 });
 
 function isShareholderAccountingEntry(e, partners = []) {

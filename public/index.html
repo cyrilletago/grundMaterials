@@ -2588,12 +2588,6 @@
             <label class="form-label" id="newUserPasswordLabel">Mot de passe * (min. 6 car.)</label>
             <input type="password" id="newUserPasswordInput" class="form-control" placeholder="Mot de passe initial">
           </div>
-          <div>
-            <label class="form-label">Rôle *</label>
-            <select id="newUserRoleSelect" class="form-control" style="font-weight:700;">
-              <!-- Rempli dynamiquement selon le rôle connecté (super_admin vs partenaire) -->
-            </select>
-          </div>
           <div id="newUserPartnerWrap" style="display:none;">
             <label class="form-label">Lier à un actionnaire (optionnel)</label>
             <select id="newUserPartnerSelect" class="form-control">
@@ -2608,8 +2602,18 @@
             <label class="form-label">Code PIN (caisse)</label>
             <input type="text" id="newUserPinInput" class="form-control" placeholder="Ex: 4545" maxlength="6">
           </div>
-          <div style="display:flex; gap:8px;">
-            <button type="button" id="btnSubmitUserForm" class="btn btn-primary" style="width:100%;" onclick="submitNewUserForm()">
+        </div>
+
+        <!-- Sélecteur Multi-Rôles (un utilisateur peut cumuler plusieurs rôles : ex. Admin + Actionnaire, Directeur + Actionnaire...) -->
+        <div style="margin-top:14px; padding:12px 14px; background:#f9fafb; border:1px solid #e5e7eb; border-radius:12px;">
+          <label class="form-label" style="margin-bottom:8px;">
+            <i class="fa-solid fa-layer-group text-primary"></i> Rôle(s) attribué(s) * <small style="font-weight:500; color:#6b7280;">(plusieurs choix possibles — ex : Admin + Actionnaire, Directeur + Actionnaire)</small>
+          </label>
+          <div id="newUserRolesCheckboxes" class="multi-role-pills">
+            <!-- Rempli dynamiquement selon le rôle connecté -->
+          </div>
+          <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:12px;">
+            <button type="button" id="btnSubmitUserForm" class="btn btn-primary" onclick="submitNewUserForm()">
               <i class="fa-solid fa-plus"></i> Créer le Compte
             </button>
           </div>
@@ -3675,8 +3679,8 @@
         <input type="hidden" id="editPartnerId" value="">
         <div class="form-row">
           <div>
-            <label class="form-label">Nom complet du partenaire <span class="text-danger">*</span> :</label>
-            <input type="text" id="addPartnerNameInput" class="form-control" placeholder="Ex: M. Samuel ETO'O, Mme Claire M..." required>
+            <label class="form-label">Nom complet de l'actionnaire <span class="text-danger">*</span> :</label>
+            <input type="text" id="addPartnerNameInput" class="form-control" placeholder="Ex: M. Samuel ETO'O, Mme Claire M..." oninput="checkMatchingUsersForPartner()" required>
           </div>
           <div>
             <label class="form-label">Rôle / Fonction :</label>
@@ -3687,12 +3691,17 @@
         <div class="form-row" style="margin-top:10px;">
           <div>
             <label class="form-label">Téléphone / WhatsApp :</label>
-            <input type="text" id="addPartnerPhoneInput" class="form-control" placeholder="Ex: +237 6... ou +33 6...">
+            <input type="text" id="addPartnerPhoneInput" class="form-control" placeholder="Ex: +237 6... ou +33 6..." oninput="checkMatchingUsersForPartner()">
           </div>
           <div>
             <label class="form-label">Email (optionnel) :</label>
             <input type="email" id="addPartnerEmailInput" class="form-control" placeholder="partenaire@exemple.com">
           </div>
+        </div>
+
+        <!-- Détection intelligente d'utilisateurs existants à lier -->
+        <div id="partnerUserMatchBanner" style="display:none; margin-top:10px; padding:10px 12px; background:#fef3c7; border:1px solid #fcd34d; border-radius:12px; font-size:12px; color:#92400e;">
+          <!-- Suggestions dynamiques d'utilisateurs existants -->
         </div>
 
         <div class="form-row" style="margin-top:10px;">
@@ -3713,8 +3722,8 @@
             <i class="fa-solid fa-key"></i> Compte d'accès à la plateforme (optionnel) :
           </div>
           <select id="addPartnerAccountMode" class="form-control" onchange="onPartnerAccountModeChange()">
-            <option value="none">👤 Aucun compte d'accès (Actionnaire suivi sans connexion)</option>
-            <option value="existing">🔗 Lier à un compte existant (ex: Super Admin ou autre utilisateur)</option>
+            <option value="none">👤 Aucun compte d'accès (Actionnaire uniquement — ne peut pas se connecter)</option>
+            <option value="existing">🔗 Lier à un utilisateur existant (cumul des rôles : Admin + Actionnaire, Directeur + Actionnaire...)</option>
             <option value="create">🔑 Créer un nouveau compte Partenaire (Identifiant + Mot de passe)</option>
           </select>
 

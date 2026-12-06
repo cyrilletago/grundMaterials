@@ -2986,3 +2986,46 @@ body.auth-locked .auth-login-screen {
   flex-wrap: wrap;
   margin-bottom: 18px;
 }
+
+/* ==========================================================================
+   SÉLECTEUR MULTI-RÔLES (PILLULES COCHABLES FAÇON LANGUAGEFLOW)
+   ========================================================================== */
+.multi-role-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.role-checkbox-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 1.5px solid #d1d5db;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #374151;
+  cursor: pointer;
+  user-select: none;
+  transition: all 0.15s ease;
+}
+
+.role-checkbox-pill:hover {
+  border-color: #93c5fd;
+  background: #eff6ff;
+}
+
+.role-checkbox-pill input[type="checkbox"] {
+  accent-color: #2563eb;
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+}
+
+.role-checkbox-pill:has(input:checked) {
+  background: #dbeafe;
+  border-color: #2563eb;
+  color: #1e40af;
+}
