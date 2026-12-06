@@ -420,6 +420,10 @@ body {
   gap: 10px;
 }
 
+.screen-header > div {
+  flex-wrap: wrap;
+}
+
 .screen-header h2,
 .screen-header p {
   display: none !important; /* Pas de répétition du titre déjà dans la topbar persistante */
@@ -474,9 +478,15 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
   padding-bottom: 12px;
   margin-bottom: 16px;
   border-bottom: 1px solid var(--gray-100);
+}
+
+.card-header > div {
+  flex-wrap: wrap;
 }
 
 .card-title {
@@ -684,11 +694,21 @@ body {
   border-radius: 10px;
   font-size: 13px;
   font-weight: 600;
+  line-height: 1.3;
+  text-align: center;
+  white-space: normal;
+  word-break: break-word;
+  max-width: 100%;
+  height: auto;
   cursor: pointer;
   border: none;
   transition: all 0.18s ease;
   text-decoration: none;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+.btn i {
+  flex-shrink: 0;
 }
 
 .btn:hover {
@@ -797,6 +817,18 @@ body {
   color: #7f1d1d;
 }
 
+.btn-outline-warning {
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fcd34d;
+  font-weight: 600;
+}
+.btn-outline-warning:hover {
+  background: #fde68a;
+  color: #78350f;
+  border-color: #f59e0b;
+}
+
 .btn-success {
   background: #16a34a;
   color: #ffffff;
@@ -821,8 +853,14 @@ body {
   background: #b91c1c;
 }
 
+.btn-xs {
+  padding: 4px 9px;
+  font-size: 11.5px;
+  border-radius: 8px;
+}
+
 .btn-sm {
-  padding: 5px 10px;
+  padding: 6px 11px;
   font-size: 12px;
 }
 
@@ -1418,28 +1456,29 @@ body {
 
   .kpi-card .kpi-label, .kpi-label, .kpi-title {
     font-size: 11px !important;
-    line-height: 1.2 !important;
-    margin-bottom: 2px !important;
+    line-height: 1.25 !important;
+    margin-bottom: 3px !important;
     color: #64748b !important;
-    white-space: nowrap !important;
-    overflow: hidden !important;
-    text-overflow: ellipsis !important;
+    white-space: normal !important;
+    overflow: visible !important;
+    text-overflow: clip !important;
   }
 
   .kpi-card .kpi-value, .kpi-value {
     font-size: 15px !important;
     font-weight: 800 !important;
     line-height: 1.2 !important;
-    white-space: nowrap !important;
+    white-space: normal !important;
+    word-break: break-word !important;
   }
 
   .kpi-card .kpi-sub, .kpi-sub {
-    font-size: 9px !important;
-    line-height: 1.1 !important;
+    font-size: 10px !important;
+    line-height: 1.25 !important;
     margin-top: 2px !important;
-    white-space: nowrap !important;
-    overflow: hidden !important;
-    text-overflow: ellipsis !important;
+    white-space: normal !important;
+    overflow: visible !important;
+    text-overflow: clip !important;
   }
 
   .confirm-recap-item.full-width {
@@ -2057,17 +2096,17 @@ body {
    ========================================================================== */
 .caisse-shortcuts-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 12px;
-  margin-bottom: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
 }
 
 .shortcut-action-card {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 14px;
+  gap: 12px;
+  padding: 14px 16px;
   border-radius: var(--radius-md);
   border: 1.5px solid var(--gray-200);
   background: #f8fafc;
@@ -2076,7 +2115,8 @@ body {
   text-align: left;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
   min-width: 0;
-  overflow: hidden;
+  overflow: visible;
+  height: auto;
 }
 
 .shortcut-action-card:hover {
@@ -2085,9 +2125,9 @@ body {
 }
 
 .shortcut-action-card .shortcut-icon {
-  width: 38px;
-  height: 38px;
-  border-radius: 9px;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2101,48 +2141,51 @@ body {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .shortcut-action-card .shortcut-header-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
   min-width: 0;
 }
 
 .shortcut-action-card .shortcut-title {
-  font-size: 12.5px;
+  font-size: 13.5px;
   font-weight: 800;
-  line-height: 1.25;
+  line-height: 1.3;
   color: inherit;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  word-break: break-word;
   min-width: 0;
 }
 
 .shortcut-action-card .shortcut-badge {
-  font-size: 8.5px;
+  font-size: 9px;
   font-weight: 800;
   letter-spacing: 0.4px;
   text-transform: uppercase;
-  padding: 1px 5px;
-  border-radius: 4px;
+  padding: 2px 7px;
+  border-radius: 9999px;
   background: rgba(0, 0, 0, 0.08);
   flex-shrink: 0;
   white-space: nowrap;
 }
 
 .shortcut-action-card .shortcut-desc {
-  font-size: 10.5px;
+  font-size: 11.5px;
   color: #64748b;
-  margin-top: 2px;
-  line-height: 1.2;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  margin-top: 3px;
+  line-height: 1.35;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  word-break: break-word;
 }
 
 .shortcut-action-card.primary {
@@ -2207,27 +2250,28 @@ body {
 
 @media (max-width: 600px) {
   .caisse-shortcuts-grid {
-    grid-template-columns: repeat(2, 1fr) !important;
-    gap: 8px !important;
+    grid-template-columns: 1fr !important;
+    gap: 10px !important;
   }
   .shortcut-action-card {
-    padding: 8px 10px !important;
-    gap: 8px !important;
+    padding: 12px 14px !important;
+    gap: 10px !important;
   }
   .shortcut-action-card .shortcut-icon {
-    width: 32px !important;
-    height: 32px !important;
-    font-size: 13px !important;
+    width: 36px !important;
+    height: 36px !important;
+    font-size: 15px !important;
   }
   .shortcut-action-card .shortcut-title {
-    font-size: 11.5px !important;
+    font-size: 13px !important;
   }
   .shortcut-action-card .shortcut-badge {
-    font-size: 7.5px !important;
-    padding: 1px 4px !important;
+    font-size: 8.5px !important;
+    padding: 2px 6px !important;
   }
   .shortcut-action-card .shortcut-desc {
-    display: none !important; /* Cache la description sur mobile pour éviter tout débordement */
+    display: block !important;
+    font-size: 11px !important;
   }
 }
 
@@ -2756,6 +2800,7 @@ body {
   display: flex;
   justify-content: flex-end;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
 }
 

@@ -396,13 +396,13 @@
           <!-- Barre Grille Tarifaire (Détail vs Gros) & Filtres Articles -->
           <div class="card" style="padding:14px; margin-bottom:14px;">
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px; background:#f8fafc; border:1px solid #e2e8f0; padding:8px 12px; border-radius:6px;">
-              <div style="display:flex; align-items:center; gap:8px;">
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                 <span style="font-size:12px; font-weight:700; color:#1e293b;"><i class="fa-solid fa-tags text-primary"></i> Grille Tarifaire Client :</span>
-                <div style="display:inline-flex; border:1px solid #cbd5e1; border-radius:6px; overflow:hidden;">
-                  <button type="button" id="btnTariffDetail" class="btn btn-sm btn-primary" onclick="setPosTariff('DETAIL')" style="border-radius:0; font-size:11px; padding:4px 10px;">
+                <div style="display:inline-flex; flex-wrap:wrap; border:1px solid #cbd5e1; border-radius:8px; overflow:hidden;">
+                  <button type="button" id="btnTariffDetail" class="btn btn-sm btn-primary" onclick="setPosTariff('DETAIL')" style="border-radius:0; font-size:11.5px; padding:5px 10px;">
                     <i class="fa-solid fa-user"></i> Prix Détail (Particulier)
                   </button>
-                  <button type="button" id="btnTariffGros" class="btn btn-sm btn-outline-primary" onclick="setPosTariff('GROS')" style="border-radius:0; font-size:11px; padding:4px 10px; border:none; border-left:1px solid #cbd5e1;">
+                  <button type="button" id="btnTariffGros" class="btn btn-sm btn-outline-primary" onclick="setPosTariff('GROS')" style="border-radius:0; font-size:11.5px; padding:5px 10px; border:none; border-left:1px solid #cbd5e1;">
                     <i class="fa-solid fa-truck-moving"></i> Prix Gros (Chantier / BTP)
                   </button>
                 </div>
@@ -609,11 +609,11 @@
               <i class="fa-solid fa-circle-check"></i> Encaisser & Servir le Client (Sortie immédiate)
             </button>
 
-            <div style="display:flex; gap:6px; margin-top:8px;">
-              <button class="btn btn-outline-warning btn-block" onclick="openCreditSaleModalDirect()" title="Accorder un paiement à crédit avec échéance" style="flex:1;">
+            <div style="display:flex; gap:8px; margin-top:8px; flex-wrap:wrap;">
+              <button class="btn btn-outline-warning btn-block" onclick="openCreditSaleModalDirect()" title="Accorder un paiement à crédit avec échéance" style="flex:1 1 150px;">
                 <i class="fa-solid fa-handshake"></i> Vente à Crédit
               </button>
-              <button class="btn btn-outline-primary btn-block" onclick="saveCartAsQuote()" title="Sauvegarder les articles de ce panier sous forme de devis" style="flex:1;">
+              <button class="btn btn-outline-primary btn-block" onclick="saveCartAsQuote()" title="Sauvegarder les articles de ce panier sous forme de devis" style="flex:1 1 150px;">
                 <i class="fa-solid fa-file-invoice"></i> 💾 En Devis
               </button>
             </div>
@@ -1330,22 +1330,22 @@
           <div class="card-header">
             <div class="card-title"><i class="fa-solid fa-scale-balanced text-success"></i> Trésorerie du Jour</div>
           </div>
-          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap:10px; margin-bottom:14px;">
-            <div style="background:#f8fafc; padding:10px 12px; border-radius:8px; border:1px solid #e2e8f0; min-width:0; overflow:hidden;">
-              <div style="font-size:11px; color:#64748b; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="Fond de caisse départ">Fond de départ :</div>
-              <strong style="font-size:15px; display:block; margin-top:3px; word-break:break-all;" id="caisseSoldeOuverture">0 FCFA</strong>
+          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap:10px; margin-bottom:14px;">
+            <div style="background:#f8fafc; padding:10px 12px; border-radius:10px; border:1px solid #e2e8f0; min-width:0;">
+              <div style="font-size:11.5px; color:#64748b; line-height:1.25;" title="Fond de caisse départ">Fond de départ :</div>
+              <strong style="font-size:15px; display:block; margin-top:3px; word-break:break-word;" id="caisseSoldeOuverture">0 FCFA</strong>
             </div>
-            <div style="background:#ecfdf5; padding:10px 12px; border-radius:8px; border:1px solid #a7f3d0; min-width:0; overflow:hidden;">
-              <div style="font-size:11px; color:#065f46; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="Total Encaissements Espèces">Total Espèces :</div>
-              <strong style="font-size:15px; color:#059669; display:block; margin-top:3px; word-break:break-all;" id="caisseTotalEspeces">0 FCFA</strong>
+            <div style="background:#ecfdf5; padding:10px 12px; border-radius:10px; border:1px solid #a7f3d0; min-width:0;">
+              <div style="font-size:11.5px; color:#065f46; line-height:1.25;" title="Total Encaissements Espèces">Total Espèces :</div>
+              <strong style="font-size:15px; color:#059669; display:block; margin-top:3px; word-break:break-word;" id="caisseTotalEspeces">0 FCFA</strong>
             </div>
-            <div style="background:#fef2f2; padding:10px 12px; border-radius:8px; border:1px solid #fecaca; min-width:0; overflow:hidden;">
-              <div style="font-size:11px; color:#991b1b; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="Total Dépenses Boutique">Dépenses Jour :</div>
-              <strong style="font-size:15px; color:#dc2626; display:block; margin-top:3px; word-break:break-all;" id="caisseTotalDepenses">0 FCFA</strong>
+            <div style="background:#fef2f2; padding:10px 12px; border-radius:10px; border:1px solid #fecaca; min-width:0;">
+              <div style="font-size:11.5px; color:#991b1b; line-height:1.25;" title="Total Dépenses Boutique">Dépenses Jour :</div>
+              <strong style="font-size:15px; color:#dc2626; display:block; margin-top:3px; word-break:break-word;" id="caisseTotalDepenses">0 FCFA</strong>
             </div>
-            <div style="background:#eff6ff; padding:10px 12px; border-radius:8px; border:1px solid #bfdbfe; min-width:0; overflow:hidden;">
-              <div style="font-size:11px; color:#1e40af; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="Solde Théorique en Caisse">Solde Théorique :</div>
-              <strong style="font-size:16px; color:#1d4ed8; display:block; margin-top:3px; word-break:break-all;" id="caisseSoldeTheorique">0 FCFA</strong>
+            <div style="background:#eff6ff; padding:10px 12px; border-radius:10px; border:1px solid #bfdbfe; min-width:0;">
+              <div style="font-size:11.5px; color:#1e40af; line-height:1.25;" title="Solde Théorique en Caisse">Solde Théorique :</div>
+              <strong style="font-size:16px; color:#1d4ed8; display:block; margin-top:3px; word-break:break-word;" id="caisseSoldeTheorique">0 FCFA</strong>
             </div>
           </div>
 
