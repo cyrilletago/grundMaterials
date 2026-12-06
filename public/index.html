@@ -4440,15 +4440,15 @@
               <input type="password" id="inputProfileNewPass" class="form-control" placeholder="Nouveau mot de passe">
             </div>
           </div>
-          <div id="commercialProfileDetails" style="display:none; background:#f0f9ff; border:1px solid #bae6fd; border-radius:8px; padding:10px; margin-bottom:14px;">
+          <div id="commercialProfileDetails" style="display:none; background:#f0f9ff; border:1px solid #bae6fd; border-radius:8px; padding:10px; margin-bottom:6px;">
             <div style="font-size:11px; font-weight:700; color:#0369a1; text-transform:uppercase;">Code Parrainage Commercial :</div>
             <div style="font-size:15px; font-weight:900; color:#0284c7; font-family:monospace; margin-top:3px;" id="profileCodePromoDisplay">---</div>
           </div>
-          <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px;">
-            <button type="button" class="btn btn-secondary" onclick="closeProfileEditModal()">Annuler</button>
-            <button type="submit" class="btn btn-primary"><i class="fa-solid fa-check"></i> Enregistrer</button>
-          </div>
         </form>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="closeProfileEditModal()">Annuler</button>
+        <button type="submit" form="formEditProfile" class="btn btn-primary"><i class="fa-solid fa-check"></i> Enregistrer</button>
       </div>
     </div>
   </div>
@@ -4649,6 +4649,32 @@
             <i class="fa-solid fa-print"></i> Imprimer / Exporter PDF
           </button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ====================================================================
+       MODALE UNIVERSELLE IN-APP (CONFIRMATION & SAISIE — THÈME LANGUAGEFLOW)
+       Remplace 100% des prompt() / confirm() / alert() natifs du navigateur
+       ==================================================================== -->
+  <div id="modalAppUniversalDialog" class="modal-backdrop" style="display:none; z-index:3500;">
+    <div class="modal-content" id="appDialogContent" style="max-width:500px;">
+      <div class="modal-header" id="appDialogHeader">
+        <div class="modal-title" id="appDialogTitle" style="display:flex; align-items:center; gap:10px;">
+          <i class="fa-solid fa-circle-question text-primary"></i> Confirmation
+        </div>
+        <button type="button" class="btn btn-sm btn-secondary" id="appDialogCloseBtn" aria-label="Fermer">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div id="appDialogMessage" style="font-size:13.5px; color:#334155; line-height:1.55; white-space:pre-line;"></div>
+        <div id="appDialogFieldsContainer" style="display:none; margin-top:14px; flex-direction:column; gap:12px;"></div>
+        <div id="appDialogError" style="display:none; margin-top:12px; padding:10px 12px; border-radius:12px; background:#fef2f2; border:1px solid #fecaca; color:#b91c1c; font-size:12.5px; font-weight:600;"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="appDialogCancelBtn">Annuler</button>
+        <button type="button" class="btn btn-primary" id="appDialogConfirmBtn">Confirmer</button>
       </div>
     </div>
   </div>

@@ -27,6 +27,7 @@ let activeOrderForInstallment = null;
 
 // Initialize : vérifier la session authentifiée avant de charger l'application
 document.addEventListener('DOMContentLoaded', async () => {
+  initFormDrafts();
   await bootstrapSession();
 });
 
@@ -250,6 +251,755 @@ function showAppToast(title, message, type = 'success', duration = 4000) {
       setTimeout(() => toast.remove(), 350);
     }, duration);
   }
+}
+
+// ====================================================================
+// MODALES UNIVERSELLES IN-APP (THÈME LANGUAGEFLOW — 0 POPUP NAVIGATEUR)
+// ====================================================================
+function escapeDialogHtml(str) {
+  return String(str == null ? '' : str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function openAppConfirmDialog({
+  title = 'Confirmation',
+  message = '',
+  confirmText = 'Confirmer',
+  cancelText = 'Annuler',
+  variant = 'primary',
+  icon = null
+} = {}) {
+  return new Promise((resolve) => {
+    const modal = document.getElementById('modalAppUniversalDialog');
+    if (!modal) return resolve(false);
+
+    const headerEl = document.getElementById('appDialogHeader');
+    const titleEl = document.getElementById('appDialogTitle');
+    const msgEl = document.getElementById('appDialogMessage');
+    const fieldsEl = document.getElementById('appDialogFieldsContainer');
+    const errEl = document.getElementById('appDialogError');
+    const cancelBtn = document.getElementById('appDialogCancelBtn');
+    const confirmBtn = document.getElementById('appDialogConfirmBtn');
+    const closeBtn = document.getElementById('appDialogCloseBtn');
+
+    const variantMap = {
+      danger: {
+        btnClass: 'btn btn-danger',
+        icon: icon || 'fa-triangle-exclamation',
+        iconColor: '#dc2626',
+        headerBg: 'linear-gradient(90deg, #fef2f2 0%, #fff1f2 100%)',
+        headerBorder: '#fecaca'
+      },
+      warning: {
+        btnClass: 'btn btn-warning',
+        icon: icon || 'fa-circle-exclamation',
+        iconColor: '#d97706',
+        headerBg: 'linear-gradient(90deg, #fffbeb 0%, #fef3c7 100%)',
+        headerBorder: '#fde68a'
+      },
+      success: {
+        btnClass: 'btn btn-success',
+        icon: icon || 'fa-circle-check',
+        iconColor: '#16a34a',
+        headerBg: 'linear-gradient(90deg, #f0fdf4 0%, #dcfce7 100%)',
+        headerBorder: '#bbf7d0'
+      },
+      primary: {
+        btnClass: 'btn btn-primary',
+        icon: icon || 'fa-circle-question',
+        iconColor: '#2563eb',
+        headerBg: 'linear-gradient(90deg, #eff6ff 0%, #eef2ff 100%)',
+        headerBorder: '#dbeafe'
+      }
+    };
+    const cfg = variantMap[variant] || variantMap.primary;
+
+    if (headerEl) {
+      headerEl.style.background = cfg.headerBg;
+      headerEl.style.borderBottom = `1px solid ${cfg.headerBorder}`;
+    }
+    if (titleEl) {
+      titleEl.innerHTML = `<i class="fa-solid ${cfg.icon}" style="color:${cfg.iconColor};"></i> <span>${escapeDialogHtml(title)}</span>`;
+    }
+    if (msgEl) {
+      msgEl.style.display = message ? 'block' : 'none';
+      msgEl.textContent = message || '';
+    }
+    if (fieldsEl) {
+      fieldsEl.innerHTML = '';
+      fieldsEl.style.display = 'none';
+    }
+    if (errEl) {
+      errEl.style.display = 'none';
+      errEl.textContent = '';
+    }
+    if (cancelBtn) {
+      cancelBtn.textContent = cancelText;
+      cancelBtn.style.display = cancelText ? 'inline-flex' : 'none';
+    }
+    if (confirmBtn) {
+      confirmBtn.className = cfg.btnClass;
+      confirmBtn.innerHTML = `<i class="fa-solid fa-check"></i> ${escapeDialogHtml(confirmText)}`;
+    }
+
+    let settled = false;
+    const finish = (val) => {
+      if (settled) return;
+      settled = true;
+      modal.style.display = 'none';
+      document.removeEventListener('keydown', onKeyDown);
+      modal.onclick = null;
+      if (cancelBtn) cancelBtn.onclick = null;
+      if (closeBtn) closeBtn.onclick = null;
+      if (confirmBtn) confirmBtn.onclick = null;
+      resolve(val);
+    };
+
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        finish(false);
+      } else if (e.key === 'Enter' && document.activeElement !== cancelBtn) {
+        e.preventDefault();
+        finish(true);
+      }
+    };
+
+    if (cancelBtn) cancelBtn.onclick = () => finish(false);
+    if (closeBtn) closeBtn.onclick = () => finish(false);
+    if (confirmBtn) confirmBtn.onclick = () => finish(true);
+    modal.onclick = (e) => { if (e.target === modal) finish(false); };
+    document.addEventListener('keydown', onKeyDown);
+
+    modal.style.display = 'flex';
+    setTimeout(() => { if (confirmBtn) confirmBtn.focus(); }, 40);
+  });
+}
+
+function openAppFormDialog({
+  title = 'Saisie',
+  message = '',
+  fields = [],
+  confirmText = 'Enregistrer',
+  cancelText = 'Annuler',
+  variant = 'primary',
+  icon = 'fa-pen-to-square',
+  validate = null
+} = {}) {
+  return new Promise((resolve) => {
+    const modal = document.getElementById('modalAppUniversalDialog');
+    if (!modal) return resolve(null);
+
+    const headerEl = document.getElementById('appDialogHeader');
+    const titleEl = document.getElementById('appDialogTitle');
+    const msgEl = document.getElementById('appDialogMessage');
+    const fieldsEl = document.getElementById('appDialogFieldsContainer');
+    const errEl = document.getElementById('appDialogError');
+    const cancelBtn = document.getElementById('appDialogCancelBtn');
+    const confirmBtn = document.getElementById('appDialogConfirmBtn');
+    const closeBtn = document.getElementById('appDialogCloseBtn');
+
+    const variantBtnMap = {
+      danger: 'btn btn-danger',
+      warning: 'btn btn-warning',
+      success: 'btn btn-success',
+      primary: 'btn btn-primary'
+    };
+
+    if (headerEl) {
+      headerEl.style.background = 'linear-gradient(90deg, #eff6ff 0%, #eef2ff 100%)';
+      headerEl.style.borderBottom = '1px solid #dbeafe';
+    }
+    if (titleEl) {
+      titleEl.innerHTML = `<i class="fa-solid ${icon}" style="color:#2563eb;"></i> <span>${escapeDialogHtml(title)}</span>`;
+    }
+    if (msgEl) {
+      msgEl.style.display = message ? 'block' : 'none';
+      msgEl.textContent = message || '';
+    }
+    if (errEl) {
+      errEl.style.display = 'none';
+      errEl.textContent = '';
+    }
+
+    if (fieldsEl) {
+      fieldsEl.style.display = 'flex';
+      fieldsEl.innerHTML = fields.map((f, idx) => {
+        const inputId = `appDialogField_${idx}_${f.name}`;
+        const fType = f.type || 'text';
+        const val = escapeDialogHtml(f.value != null ? f.value : '');
+        const ph = escapeDialogHtml(f.placeholder || '');
+        const reqMark = f.required ? ' <span class="text-danger">*</span>' : '';
+        const minAttr = f.min !== undefined ? ` min="${f.min}"` : '';
+        const maxAttr = f.max !== undefined ? ` max="${f.max}"` : '';
+        const stepAttr = f.step !== undefined ? ` step="${f.step}"` : '';
+        const autoComplete = fType === 'password' ? ' autocomplete="new-password"' : '';
+        let controlHtml = '';
+        if (fType === 'password') {
+          controlHtml = `
+            <div class="app-dialog-password-wrap">
+              <input type="password" id="${inputId}" data-field-name="${escapeDialogHtml(f.name)}" class="form-control" value="${val}" placeholder="${ph}"${autoComplete}>
+              <button type="button" class="app-dialog-password-toggle" data-toggle-target="${inputId}" title="Afficher / Masquer">
+                <i class="fa-solid fa-eye"></i>
+              </button>
+            </div>
+          `;
+        } else {
+          controlHtml = `<input type="${escapeDialogHtml(fType)}" id="${inputId}" data-field-name="${escapeDialogHtml(f.name)}" class="form-control" value="${val}" placeholder="${ph}"${minAttr}${maxAttr}${stepAttr}>`;
+        }
+        const hintHtml = f.hint ? `<small style="color:#64748b; font-size:11px; display:block; margin-top:4px;">${escapeDialogHtml(f.hint)}</small>` : '';
+        return `
+          <div>
+            <label class="form-label" for="${inputId}" style="margin-bottom:5px;">${escapeDialogHtml(f.label || f.name)}${reqMark}</label>
+            ${controlHtml}
+            ${hintHtml}
+          </div>
+        `;
+      }).join('');
+
+      fieldsEl.querySelectorAll('.app-dialog-password-toggle').forEach((btn) => {
+        btn.onclick = () => {
+          const targetId = btn.getAttribute('data-toggle-target');
+          const inp = document.getElementById(targetId);
+          if (!inp) return;
+          const isPwd = inp.type === 'password';
+          inp.type = isPwd ? 'text' : 'password';
+          btn.innerHTML = isPwd ? '<i class="fa-solid fa-eye-slash"></i>' : '<i class="fa-solid fa-eye"></i>';
+        };
+      });
+    }
+
+    if (cancelBtn) {
+      cancelBtn.textContent = cancelText;
+      cancelBtn.style.display = 'inline-flex';
+    }
+    if (confirmBtn) {
+      confirmBtn.className = variantBtnMap[variant] || 'btn btn-primary';
+      confirmBtn.innerHTML = `<i class="fa-solid fa-floppy-disk"></i> ${escapeDialogHtml(confirmText)}`;
+    }
+
+    const showErr = (msg) => {
+      if (!errEl) return;
+      errEl.textContent = msg;
+      errEl.style.display = 'block';
+    };
+
+    const collectAndValidate = () => {
+      const values = {};
+      fields.forEach((f, idx) => {
+        const inp = document.getElementById(`appDialogField_${idx}_${f.name}`);
+        values[f.name] = inp ? inp.value : '';
+      });
+      for (let i = 0; i < fields.length; i++) {
+        const f = fields[i];
+        const raw = String(values[f.name] ?? '').trim();
+        if (f.required && !raw) {
+          showErr(`Veuillez renseigner le champ « ${f.label || f.name} ».`);
+          const inp = document.getElementById(`appDialogField_${i}_${f.name}`);
+          if (inp) inp.focus();
+          return null;
+        }
+      }
+      if (typeof validate === 'function') {
+        const customErr = validate(values);
+        if (customErr) {
+          showErr(customErr);
+          return null;
+        }
+      }
+      return values;
+    };
+
+    let settled = false;
+    const finish = (val) => {
+      if (settled) return;
+      settled = true;
+      modal.style.display = 'none';
+      document.removeEventListener('keydown', onKeyDown);
+      modal.onclick = null;
+      if (cancelBtn) cancelBtn.onclick = null;
+      if (closeBtn) closeBtn.onclick = null;
+      if (confirmBtn) confirmBtn.onclick = null;
+      resolve(val);
+    };
+
+    const trySubmit = () => {
+      const values = collectAndValidate();
+      if (values !== null) finish(values);
+    };
+
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        finish(null);
+      } else if (e.key === 'Enter' && document.activeElement !== cancelBtn) {
+        e.preventDefault();
+        trySubmit();
+      }
+    };
+
+    if (cancelBtn) cancelBtn.onclick = () => finish(null);
+    if (closeBtn) closeBtn.onclick = () => finish(null);
+    if (confirmBtn) confirmBtn.onclick = () => trySubmit();
+    modal.onclick = (e) => { if (e.target === modal) finish(null); };
+    document.addEventListener('keydown', onKeyDown);
+
+    modal.style.display = 'flex';
+    setTimeout(() => {
+      const firstInput = fieldsEl ? fieldsEl.querySelector('input') : null;
+      if (firstInput) {
+        firstInput.focus();
+        if (firstInput.type === 'text' || firstInput.type === 'number') {
+          try { firstInput.select(); } catch (_) {}
+        }
+      }
+    }, 50);
+  });
+}
+
+window.openAppConfirmDialog = openAppConfirmDialog;
+window.openAppFormDialog = openAppFormDialog;
+
+// ====================================================================
+// SYSTÈME DE BROUILLONS AUTOMATIQUES (AUTO-SAVE & REPRISE À ZÉRO)
+// Sauvegarde locale par utilisateur — sans jamais stocker de mot de passe
+// ====================================================================
+const FormDraftManager = (() => {
+  const configs = new Map();
+  const timers = new Map();
+  const listenersBound = new Set();
+
+  function getStorageKey(draftKey) {
+    const uid = (typeof currentUser !== 'undefined' && currentUser && currentUser.id) ? currentUser.id : 'anon';
+    return `gm_draft_${uid}_${draftKey}`;
+  }
+
+  function readFieldValues(cfg) {
+    const values = {};
+    cfg.fields.forEach((f) => {
+      if (f.type === 'checkboxGroup') {
+        const boxes = document.querySelectorAll(f.selector);
+        values[f.key] = Array.from(boxes).filter(b => b.checked).map(b => b.value);
+      } else if (f.type === 'radioGroup') {
+        const checked = document.querySelector(`${f.selector}:checked`);
+        values[f.key] = checked ? checked.value : '';
+      } else {
+        const el = document.getElementById(f.id);
+        if (el) values[f.key || f.id] = el.value;
+      }
+    });
+    return values;
+  }
+
+  function hasMeaningfulData(cfg, values) {
+    return cfg.fields.some((f) => {
+      if (!f.meaningful) return false;
+      const val = values[f.key || f.id];
+      if (Array.isArray(val)) return val.length > 0;
+      const str = String(val == null ? '' : val).trim();
+      const def = String(f.defaultVal == null ? '' : f.defaultVal).trim();
+      return str !== '' && str !== def;
+    });
+  }
+
+  function getPreviewLabel(cfg, values) {
+    for (let i = 0; i < cfg.fields.length; i++) {
+      const f = cfg.fields[i];
+      if (f.preview) {
+        const v = String(values[f.key || f.id] || '').trim();
+        if (v) return v.length > 42 ? v.slice(0, 42) + '…' : v;
+      }
+    }
+    return '';
+  }
+
+  function getDraft(draftKey) {
+    try {
+      const raw = localStorage.getItem(getStorageKey(draftKey));
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || !parsed.values) return null;
+      return parsed;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function saveNow(draftKey) {
+    const cfg = configs.get(draftKey);
+    if (!cfg) return;
+    if (typeof cfg.isCreateMode === 'function' && !cfg.isCreateMode()) return;
+
+    const values = readFieldValues(cfg);
+    if (!hasMeaningfulData(cfg, values)) {
+      clear(draftKey);
+      return;
+    }
+    const payload = {
+      savedAt: Date.now(),
+      preview: getPreviewLabel(cfg, values),
+      values
+    };
+    try {
+      localStorage.setItem(getStorageKey(draftKey), JSON.stringify(payload));
+    } catch (_) {}
+  }
+
+  function scheduleSave(draftKey) {
+    if (timers.has(draftKey)) clearTimeout(timers.get(draftKey));
+    timers.set(draftKey, setTimeout(() => {
+      timers.delete(draftKey);
+      saveNow(draftKey);
+    }, 250));
+  }
+
+  function clear(draftKey) {
+    if (timers.has(draftKey)) {
+      clearTimeout(timers.get(draftKey));
+      timers.delete(draftKey);
+    }
+    try {
+      localStorage.removeItem(getStorageKey(draftKey));
+    } catch (_) {}
+    hideBanner(draftKey);
+  }
+
+  function hideBanner(draftKey) {
+    const cfg = configs.get(draftKey);
+    if (!cfg) return;
+    const container = document.getElementById(cfg.containerId);
+    if (!container) return;
+    const existing = container.querySelector(`.draft-recovery-banner[data-draft-key="${draftKey}"]`);
+    if (existing) existing.remove();
+  }
+
+  function applyDraftValues(cfg, values) {
+    cfg.fields.forEach((f) => {
+      const key = f.key || f.id;
+      if (!(key in values)) return;
+      const val = values[key];
+      if (f.type === 'checkboxGroup') {
+        const set = new Set(Array.isArray(val) ? val : []);
+        document.querySelectorAll(f.selector).forEach((b) => {
+          b.checked = set.has(b.value);
+        });
+      } else if (f.type === 'radioGroup') {
+        document.querySelectorAll(f.selector).forEach((r) => {
+          r.checked = (r.value === val);
+        });
+      } else {
+        const el = document.getElementById(f.id);
+        if (el) el.value = val == null ? '' : val;
+      }
+    });
+    if (typeof cfg.onAfterRestore === 'function') {
+      cfg.onAfterRestore(values);
+    }
+  }
+
+  function formatDraftDate(ts) {
+    try {
+      const d = new Date(ts);
+      const dd = d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
+      const hh = d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+      return `le ${dd} à ${hh}`;
+    } catch (_) {
+      return 'récemment';
+    }
+  }
+
+  function check(draftKey) {
+    const cfg = configs.get(draftKey);
+    if (!cfg) return;
+    hideBanner(draftKey);
+
+    if (typeof cfg.isCreateMode === 'function' && !cfg.isCreateMode()) return;
+
+    const draft = getDraft(draftKey);
+    if (!draft || !hasMeaningfulData(cfg, draft.values)) return;
+
+    // Éviter d'afficher le bandeau si le formulaire contient déjà exactement ces valeurs (ex: re-rendu de la page utilisateurs)
+    const currentVals = readFieldValues(cfg);
+    if (hasMeaningfulData(cfg, currentVals)) return;
+
+    const container = document.getElementById(cfg.containerId);
+    if (!container) return;
+    const target = cfg.bannerTargetSelector
+      ? container.querySelector(cfg.bannerTargetSelector)
+      : (container.querySelector('.modal-body') || container);
+    if (!target) return;
+
+    const banner = document.createElement('div');
+    banner.className = 'draft-recovery-banner';
+    banner.setAttribute('data-draft-key', draftKey);
+    const previewTxt = draft.preview ? ` (« ${escapeDialogHtml(draft.preview)} »)` : '';
+    const dateTxt = formatDraftDate(draft.savedAt);
+
+    banner.innerHTML = `
+      <div style="display:flex; align-items:center; gap:9px; flex:1 1 220px;">
+        <i class="fa-solid fa-clock-rotate-left" style="color:#2563eb; font-size:16px; flex-shrink:0;"></i>
+        <div>
+          <div style="font-weight:800; color:#1e3a8a; font-size:12.5px;">Brouillon non enregistré trouvé${previewTxt}</div>
+          <div style="font-size:11.5px; color:#475569;">Sauvegardé automatiquement ${dateTxt}. Voulez-vous continuer ?</div>
+        </div>
+      </div>
+      <div class="draft-actions">
+        <button type="button" class="btn btn-sm btn-primary" data-draft-action="restore" style="padding:5px 11px; font-size:11.5px;">
+          <i class="fa-solid fa-play"></i> Continuer
+        </button>
+        <button type="button" class="btn btn-sm btn-warning" data-draft-action="discard" style="padding:5px 11px; font-size:11.5px;">
+          <i class="fa-solid fa-rotate-left"></i> Reprendre à zéro
+        </button>
+      </div>
+    `;
+
+    banner.querySelector('[data-draft-action="restore"]').onclick = () => {
+      applyDraftValues(cfg, draft.values);
+      banner.remove();
+      showAppToast("Brouillon restauré", "Vos informations en cours ont été récupérées.", "info", 3000);
+    };
+    banner.querySelector('[data-draft-action="discard"]').onclick = () => {
+      clear(draftKey);
+      if (typeof cfg.onResetFresh === 'function') cfg.onResetFresh();
+      showAppToast("Formulaire réinitialisé", "Le brouillon a été effacé. Vous repartez à zéro.", "info", 2800);
+    };
+
+    if (cfg.insertAfterSelector) {
+      const anchor = container.querySelector(cfg.insertAfterSelector);
+      if (anchor && anchor.parentNode) {
+        anchor.parentNode.insertBefore(banner, anchor.nextSibling);
+        return;
+      }
+    }
+    target.insertBefore(banner, target.firstChild);
+  }
+
+  function register(cfg) {
+    configs.set(cfg.key, cfg);
+    const container = document.getElementById(cfg.containerId);
+    if (!container || listenersBound.has(cfg.key)) return;
+    listenersBound.add(cfg.key);
+
+    const onUserEdit = (e) => {
+      if (e.target && e.target.closest('.draft-recovery-banner')) return;
+      if (typeof cfg.isCreateMode === 'function' && !cfg.isCreateMode()) return;
+      hideBanner(cfg.key);
+      scheduleSave(cfg.key);
+    };
+
+    container.addEventListener('input', onUserEdit);
+    container.addEventListener('change', onUserEdit);
+  }
+
+  return { register, check, clear, hideBanner, saveNow };
+})();
+
+function initFormDrafts() {
+  // 1. Ajouter un Actionnaire / Partenaire (aucun mot de passe stocké)
+  FormDraftManager.register({
+    key: 'add_partner',
+    containerId: 'modalAddPartner',
+    isCreateMode: () => !(document.getElementById('editPartnerId')?.value || '').trim(),
+    fields: [
+      { id: 'addPartnerNameInput', meaningful: true, preview: true },
+      { id: 'addPartnerRoleInput', defaultVal: 'Partenaire / Actionnaire' },
+      { id: 'addPartnerPhoneInput', meaningful: true },
+      { id: 'addPartnerEmailInput', meaningful: true },
+      { id: 'addPartnerShareInput', meaningful: true, defaultVal: '0' },
+      { id: 'addPartnerMotifInput', meaningful: true },
+      { id: 'addPartnerAccountMode', defaultVal: 'none' },
+      { id: 'addPartnerLinkedUserSelect' },
+      { id: 'addPartnerAccUsernameInput', meaningful: true },
+      { id: 'addPartnerInitAmountInput', meaningful: true },
+      { id: 'addPartnerInitCompteSelect', defaultVal: 'banque_afriland' },
+      { id: 'addPartnerInitRefInput', meaningful: true }
+    ],
+    onAfterRestore: () => {
+      onPartnerAccountModeChange();
+      updateAddPartnerInitEur();
+      checkMatchingUsersForPartner();
+    },
+    onResetFresh: () => {
+      openAddPartnerModal(null);
+    }
+  });
+
+  // 2. Contribution / Dépense Directe / Remboursement Partenaire
+  FormDraftManager.register({
+    key: 'partner_expense',
+    containerId: 'modalPartnerExpense',
+    isCreateMode: () => true,
+    fields: [
+      { id: 'pePartnerSelect' },
+      { id: 'peOperationTypeSelect', defaultVal: 'APPORT_CASH' },
+      { id: 'peCompteSelect' },
+      { id: 'peCategorySelect', defaultVal: 'LOYER_BOUTIQUE' },
+      { id: 'peLibelleInput', meaningful: true, preview: true },
+      { id: 'peMontantInput', meaningful: true },
+      { id: 'peTiersInput', meaningful: true },
+      { id: 'peRefPieceInput', meaningful: true },
+      { id: 'peDateInput' },
+      { id: 'peNotesInput', meaningful: true }
+    ],
+    onAfterRestore: () => {
+      onPartnerOpTypeChanged();
+      updatePartnerExpenseEurConversion();
+    },
+    onResetFresh: () => {
+      openPartnerExpenseModal();
+    }
+  });
+
+  // 3. Écriture Comptable (Dépense / Recette)
+  FormDraftManager.register({
+    key: 'accounting_entry',
+    containerId: 'modalAccountingEntry',
+    isCreateMode: () => true,
+    fields: [
+      { key: 'accType', type: 'radioGroup', selector: 'input[name="accTypeRadio"]' },
+      { id: 'accCompteSelect' },
+      { id: 'accCategorieSelect' },
+      { id: 'accLibelleInput', meaningful: true, preview: true },
+      { id: 'accMontantInput', meaningful: true },
+      { id: 'accTiersInput', meaningful: true },
+      { id: 'accRefPieceInput', meaningful: true },
+      { id: 'accDateInput' },
+      { id: 'accNotesInput', meaningful: true }
+    ],
+    onAfterRestore: (vals) => {
+      onAccTypeChanged();
+      if (vals.accCategorieSelect) {
+        const sel = document.getElementById('accCategorieSelect');
+        if (sel) sel.value = vals.accCategorieSelect;
+      }
+      updateAccEurConversion();
+    },
+    onResetFresh: () => {
+      openNewAccountingEntryModal('SORTIE');
+    }
+  });
+
+  // 4. Créer un compte Utilisateur (aucun mot de passe stocké)
+  FormDraftManager.register({
+    key: 'create_user',
+    containerId: 'cardUsersFormBox',
+    insertAfterSelector: '.card-header',
+    isCreateMode: () => !(document.getElementById('editUserId')?.value || '').trim(),
+    fields: [
+      { id: 'newUserNameInput', meaningful: true, preview: true },
+      { id: 'newUserUsernameInput', meaningful: true },
+      { id: 'newUserPhoneInput', meaningful: true },
+      { id: 'newUserPinInput', meaningful: true },
+      { id: 'newUserPartnerSelect' },
+      { key: 'roles', type: 'checkboxGroup', selector: '#newUserRolesCheckboxes input[name="userRoleCheckbox"]' }
+    ],
+    onResetFresh: () => {
+      cancelEditUser();
+    }
+  });
+
+  // 5. Créer un nouvel Article / Produit
+  FormDraftManager.register({
+    key: 'new_product',
+    containerId: 'modalNewProduct',
+    isCreateMode: () => !editingProductId,
+    fields: [
+      { id: 'prodNameInput', meaningful: true, preview: true },
+      { id: 'prodCodeInput' },
+      { id: 'prodBarcodeInput' },
+      { id: 'prodCategorySelect' },
+      { id: 'prodUniteSelect' },
+      { id: 'prodFormatInput', meaningful: true },
+      { id: 'prodSurfaceM2Input' },
+      { id: 'prodPiecesInput' },
+      { id: 'prodBuyPriceInput', meaningful: true },
+      { id: 'prodSellDetailTtcInput', meaningful: true },
+      { id: 'prodSellGrosTtcInput', meaningful: true },
+      { id: 'prodInitialStockInput', defaultVal: '0' },
+      { id: 'prodMinStockInput', defaultVal: '10' },
+      { id: 'prodNuanceInput', meaningful: true }
+    ],
+    onAfterRestore: () => {
+      toggleProdTypeFields();
+      calculateSellMargins();
+      if (typeof updateProductBarcodePreview === 'function') updateProductBarcodePreview();
+    },
+    onResetFresh: () => {
+      openNewProductModal(null);
+    }
+  });
+
+  // 6. Nouveau Client Rapide
+  FormDraftManager.register({
+    key: 'quick_client',
+    containerId: 'modalQuickClient',
+    isCreateMode: () => true,
+    fields: [
+      { id: 'quickClientName', meaningful: true, preview: true },
+      { id: 'quickClientPhone', meaningful: true },
+      { id: 'quickClientCity', defaultVal: 'Douala' },
+      { id: 'quickClientAddress', meaningful: true },
+      { id: 'quickClientNiu', meaningful: true }
+    ],
+    onResetFresh: () => {
+      openQuickClientModal(quickClientTargetSelectId);
+    }
+  });
+
+  // 7. Nouveau Fournisseur Rapide
+  FormDraftManager.register({
+    key: 'quick_supplier',
+    containerId: 'modalQuickSupplier',
+    isCreateMode: () => true,
+    fields: [
+      { id: 'quickSupplierName', meaningful: true, preview: true },
+      { id: 'quickSupplierPhone', meaningful: true },
+      { id: 'quickSupplierCity', defaultVal: 'Douala' },
+      { id: 'quickSupplierCategory', defaultVal: 'Tôles Bac Alu & Gouttières' },
+      { id: 'quickSupplierContribuable', meaningful: true }
+    ],
+    onResetFresh: () => {
+      openQuickSupplierModal(quickSupplierTargetSelectId);
+    }
+  });
+
+  // 8. Nouvel Apporteur d'Affaires / Commercial
+  FormDraftManager.register({
+    key: 'new_commercial',
+    containerId: 'modalCommercialEdit',
+    isCreateMode: () => !(document.getElementById('editCommId')?.value || '').trim(),
+    fields: [
+      { id: 'editCommName', meaningful: true, preview: true },
+      { id: 'editCommPhone', meaningful: true },
+      { id: 'editCommProfession', meaningful: true },
+      { id: 'editCommCode', meaningful: true },
+      { id: 'editCommTaux', defaultVal: '3' },
+      { id: 'editCommStatut', defaultVal: 'actif' },
+      { id: 'editCommNotes', meaningful: true }
+    ],
+    onResetFresh: () => {
+      openCommercialEditModal(null);
+    }
+  });
+
+  // 9. Nouvelle Catégorie de Matériaux
+  FormDraftManager.register({
+    key: 'new_category',
+    containerId: 'modalCategoryEdit',
+    isCreateMode: () => !(document.getElementById('editCatId')?.value || '').trim(),
+    fields: [
+      { id: 'editCatName', meaningful: true, preview: true },
+      { id: 'editCatType', defaultVal: 'tole' },
+      { id: 'editCatDesc', meaningful: true }
+    ],
+    onResetFresh: () => {
+      openCategoryEditModal(null);
+    }
+  });
 }
 
 // ====================================================================
@@ -1642,6 +2392,12 @@ function renderUsersManagementSection() {
   const countBadge = document.getElementById('usersActiveCountBadge');
   if (countBadge) countBadge.innerText = `${(usersList || []).length} compte(s)`;
 
+  if (!(document.getElementById('editUserId')?.value || '').trim()) {
+    FormDraftManager.check('create_user');
+  } else {
+    FormDraftManager.hideBanner('create_user');
+  }
+
   const tbody = document.getElementById('tbodyUsersManagement');
   if (!tbody) return;
 
@@ -1784,6 +2540,7 @@ function startEditUser(userId) {
 
   const formBox = document.getElementById('cardUsersFormBox');
   if (formBox) formBox.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  FormDraftManager.hideBanner('create_user');
 }
 
 function cancelEditUser() {
@@ -1809,13 +2566,37 @@ function cancelEditUser() {
 }
 
 async function resetUserPassword(userId, userName) {
-  const nextPass = prompt(`Définir un nouveau mot de passe pour "${userName}" (minimum 6 caractères) :`);
-  if (nextPass === null) return;
-  if (nextPass.trim().length < 6) {
-    showAppToast("Mot de passe trop court", "Le mot de passe doit contenir au moins 6 caractères.", "warning");
-    return;
-  }
-  const res = await api(`/api/users/${userId}/password`, 'PUT', { new_password: nextPass.trim() });
+  const form = await openAppFormDialog({
+    title: `Réinitialiser le mot de passe`,
+    message: `Définissez un nouveau mot de passe sécurisé pour le compte « ${userName} » (minimum 6 caractères).`,
+    confirmText: 'Mettre à jour le mot de passe',
+    icon: 'fa-key',
+    fields: [
+      {
+        name: 'new_password',
+        label: 'Nouveau mot de passe',
+        type: 'password',
+        required: true,
+        placeholder: 'Minimum 6 caractères'
+      },
+      {
+        name: 'confirm_password',
+        label: 'Confirmer le mot de passe',
+        type: 'password',
+        required: true,
+        placeholder: 'Ressaisir le nouveau mot de passe'
+      }
+    ],
+    validate: (vals) => {
+      const p1 = String(vals.new_password || '').trim();
+      const p2 = String(vals.confirm_password || '').trim();
+      if (p1.length < 6) return 'Le mot de passe doit contenir au moins 6 caractères.';
+      if (p1 !== p2) return 'Les deux mots de passe ne correspondent pas.';
+      return null;
+    }
+  });
+  if (!form) return;
+  const res = await api(`/api/users/${userId}/password`, 'PUT', { new_password: form.new_password.trim() });
   if (res.success) {
     showAppToast("Mot de passe mis à jour", res.message, "success", 4000);
   } else {
@@ -1872,6 +2653,7 @@ async function submitNewUserForm() {
   }
 
   if (res.success && res.user) {
+    if (!editId) FormDraftManager.clear('create_user');
     cancelEditUser();
     await Promise.all([loadUsers(), loadCompany()]);
     renderUsersManagementSection();
@@ -1888,9 +2670,14 @@ async function submitNewUserForm() {
 }
 
 async function deleteUserAccount(userId, userName) {
-  if (!confirm(`Voulez-vous vraiment SUPPRIMER DÉFINITIVEMENT le compte de "${userName}" ?\nCette action est irréversible (si vous souhaitez simplement bloquer l'accès temporairement, utilisez "Désactiver").`)) {
-    return;
-  }
+  const ok = await openAppConfirmDialog({
+    title: 'Supprimer définitivement le compte',
+    message: `Voulez-vous vraiment supprimer définitivement le compte de « ${userName} » ?\n\nCette action est irréversible. Si vous souhaitez simplement bloquer l'accès temporairement, utilisez le bouton « Désactiver ».`,
+    confirmText: 'Supprimer définitivement',
+    variant: 'danger',
+    icon: 'fa-user-xmark'
+  });
+  if (!ok) return;
   const res = await api(`/api/users/${userId}`, 'DELETE');
   if (res.success) {
     if (document.getElementById('editUserId')?.value === userId) {
@@ -2472,12 +3259,14 @@ function openQuickClientModal(targetSelectId = null) {
   
   const modal = document.getElementById('modalQuickClient');
   if (modal) modal.style.display = 'flex';
+  FormDraftManager.check('quick_client');
   setTimeout(() => {
     document.getElementById('quickClientName')?.focus();
   }, 100);
 }
 
 function closeQuickClientModal() {
+  FormDraftManager.saveNow('quick_client');
   const modal = document.getElementById('modalQuickClient');
   if (modal) modal.style.display = 'none';
   quickClientTargetSelectId = null;
@@ -2515,6 +3304,7 @@ async function submitQuickClient() {
     }
 
     closeQuickClientModal();
+    FormDraftManager.clear('quick_client');
     showAppToast("Client Enregistré", `Client "${newClient.name}" enregistré avec succès et sélectionné !`, "success", 4000);
   } else {
     showAppToast("Erreur", res.message || "Erreur lors de l'enregistrement du client.", "error");
@@ -2531,12 +3321,14 @@ function openQuickSupplierModal(targetSelectId = null) {
 
   const modal = document.getElementById('modalQuickSupplier');
   if (modal) modal.style.display = 'flex';
+  FormDraftManager.check('quick_supplier');
   setTimeout(() => {
     document.getElementById('quickSupplierName')?.focus();
   }, 100);
 }
 
 function closeQuickSupplierModal() {
+  FormDraftManager.saveNow('quick_supplier');
   const modal = document.getElementById('modalQuickSupplier');
   if (modal) modal.style.display = 'none';
   quickSupplierTargetSelectId = null;
@@ -2568,6 +3360,7 @@ async function submitQuickSupplier() {
     }
 
     closeQuickSupplierModal();
+    FormDraftManager.clear('quick_supplier');
     showAppToast("Fournisseur Enregistré", `Fournisseur "${newSup.name}" enregistré avec succès !`, "success", 4000);
   } else {
     showAppToast("Erreur", res.message || "Erreur lors de l'enregistrement du fournisseur.", "error");
@@ -3071,13 +3864,13 @@ async function confirmCreditSaleExecution() {
   const clientId = document.getElementById('creditClientSelect').value;
   const clientObj = clientsList.find(c => c.id === clientId);
   if (!clientObj || clientObj.name === 'Client Comptoir Particulier') {
-    alert("Pour une vente à crédit, veuillez sélectionner ou créer une fiche client nominative avec son numéro de téléphone.");
+    showAppToast("Client nominatif requis", "Pour une vente à crédit, veuillez sélectionner ou créer une fiche client nominative avec son numéro de téléphone.", "warning", 4500);
     return;
   }
 
   const dueDate = document.getElementById('creditDueDateInput').value;
   if (!dueDate) {
-    alert("Veuillez sélectionner la date limite de paiement (échéance).");
+    showAppToast("Échéance requise", "Veuillez sélectionner la date limite de paiement (échéance).", "warning");
     return;
   }
 
@@ -3135,7 +3928,7 @@ async function confirmCreditSaleExecution() {
       }
     });
   } else {
-    alert("Erreur : " + (res.message || "Impossible d'enregistrer la vente à crédit."));
+    showAppToast("Erreur vente à crédit", res.message || "Impossible d'enregistrer la vente à crédit.", "error", 4500);
   }
 }
 
@@ -3158,10 +3951,18 @@ async function executeDirectSale() {
   currentPosCart.forEach(it => { totalGross += (it.prix_unitaire_ttc * it.quantite); });
   const totalNet = Math.max(0, totalGross - discount);
 
-  // Si le montant payé en espèces est inférieur au total à payer : PROMPT à l'utilisateur
+  // Si le montant payé en espèces est inférieur au total à payer : confirmation in-app
   if (mode === 'especes' && received < totalNet) {
     const manque = totalNet - received;
-    if (confirm(`Attention : Le montant reçu (${received.toLocaleString()} FCFA) est inférieur au total net à payer (${totalNet.toLocaleString()} FCFA).\n\nReste non payé : ${manque.toLocaleString()} FCFA.\n\nEst-ce normal ? Cliquez sur [OK] pour enregistrer comme Vente à Crédit avec échéance.`)) {
+    const convertToCredit = await openAppConfirmDialog({
+      title: 'Paiement partiel — Vente à crédit ?',
+      message: `Le montant reçu (${received.toLocaleString()} FCFA) est inférieur au total net à payer (${totalNet.toLocaleString()} FCFA).\n\nReste non payé : ${manque.toLocaleString()} FCFA.\n\nSouhaitez-vous enregistrer cette transaction comme une Vente à Crédit avec date d'échéance ?`,
+      confirmText: 'Basculer en Vente à Crédit',
+      cancelText: 'Corriger le montant',
+      variant: 'warning',
+      icon: 'fa-hand-holding-dollar'
+    });
+    if (convertToCredit) {
       openCreditConfirmModal(totalNet, received);
       return;
     } else {
@@ -3482,7 +4283,7 @@ function addServiceToCart() {
   const price = parseFloat(document.getElementById('servicePriceInput').value) || 0;
 
   if (!name || price <= 0) {
-    alert("Veuillez renseigner le nom de la prestation et son prix.");
+    showAppToast("Champs requis", "Veuillez renseigner le nom de la prestation et son prix.", "warning");
     return;
   }
 
@@ -4001,12 +4802,12 @@ async function submitSupplierReception() {
   });
 
   if (res.success) {
-    alert(`RÉCEPTION EFFECTUÉE AVEC SUCCÈS !\n\nLa marchandise a été ajoutée à notre inventaire boutique.\nLa commande est prête pour être livrée au client.`);
+    showAppToast("Réception effectuée", "La marchandise a été ajoutée à l'inventaire boutique. La commande est prête à être livrée au client.", "success", 5000);
     closeReceiveModal();
     loadCustomerOrders();
     loadStockInventory();
   } else {
-    alert("Erreur lors de la réception : " + res.message);
+    showAppToast("Erreur de réception", res.message || "Erreur lors de la réception fournisseur.", "error", 4500);
   }
 }
 
@@ -4301,9 +5102,15 @@ function openNewProductModal(prodId = null) {
   calculateSellMargins();
   if (typeof updateProductBarcodePreview === 'function') updateProductBarcodePreview();
   document.getElementById('modalNewProduct').style.display = 'flex';
+  if (!isEdit) {
+    FormDraftManager.check('new_product');
+  } else {
+    FormDraftManager.hideBanner('new_product');
+  }
 }
 
 function closeNewProductModal() {
+  if (!editingProductId) FormDraftManager.saveNow('new_product');
   document.getElementById('modalNewProduct').style.display = 'none';
   editingProductId = null;
 }
@@ -4397,11 +5204,13 @@ async function submitNewProductForm() {
   }
 
   if (res.success) {
+    const wasCreate = !editingProductId;
     closeNewProductModal();
+    if (wasCreate) FormDraftManager.clear('new_product');
     await loadStockInventory();
     await loadPosCatalog();
     showAppToast(
-      editingProductId ? "Article Mis à Jour" : "Article Créé avec Succès",
+      wasCreate ? "Article Créé avec Succès" : "Article Mis à Jour",
       `L'article ${name} a été enregistré dans le catalogue (Détail: ${sellDetailTtc.toLocaleString()} F, Gros: ${sellGrosTtc.toLocaleString()} F).`,
       "success"
     );
@@ -4426,7 +5235,7 @@ async function submitLossRecord() {
   const motif = document.getElementById('lossMotifInput').value.trim();
 
   if (qty <= 0 || !motif) {
-    alert("Veuillez renseigner une quantité positive et un motif explicite.");
+    showAppToast("Champs requis", "Veuillez renseigner une quantité positive et un motif explicite.", "warning");
     return;
   }
 
@@ -4438,12 +5247,12 @@ async function submitLossRecord() {
   });
 
   if (res.success) {
-    alert("Sortie pour casse/avarie enregistrée avec succès.");
+    showAppToast("Sortie enregistrée", "Sortie pour casse/avarie enregistrée avec succès.", "success", 4000);
     closeLossModal();
     loadStockInventory();
     loadStockMovements();
   } else {
-    alert("Erreur : " + res.message);
+    showAppToast("Erreur", res.message || "Impossible d'enregistrer la sortie.", "error", 4500);
   }
 }
 
@@ -4835,15 +5644,15 @@ function addQuoteItemLine() {
   const puHt = Number(document.getElementById('quoteProductPrice').value) || 0;
 
   if (!pId) {
-    alert("Veuillez sélectionner un article ou une prestation.");
+    showAppToast("Article requis", "Veuillez sélectionner un article ou une prestation.", "warning");
     return;
   }
   if (qty <= 0) {
-    alert("Veuillez indiquer une quantité valide supérieure à 0.");
+    showAppToast("Quantité invalide", "Veuillez indiquer une quantité valide supérieure à 0.", "warning");
     return;
   }
   if (puHt < 0) {
-    alert("Le prix unitaire ne peut pas être négatif.");
+    showAppToast("Prix invalide", "Le prix unitaire ne peut pas être négatif.", "warning");
     return;
   }
 
@@ -4950,7 +5759,7 @@ function recalcQuoteTotals() {
 
 async function submitNewQuote() {
   if (modalQuoteItems.length === 0) {
-    alert("Veuillez ajouter au moins un article ou une prestation au devis.");
+    showAppToast("Devis vide", "Veuillez ajouter au moins un article ou une prestation au devis.", "warning");
     return;
   }
 
@@ -4966,7 +5775,7 @@ async function submitNewQuote() {
   const notes = document.getElementById('quoteNotesInput').value.trim();
 
   if (remise > 0 && !motifRemise) {
-    alert("Veuillez indiquer le motif de la réduction accordée sur ce devis.");
+    showAppToast("Motif requis", "Veuillez indiquer le motif de la réduction accordée sur ce devis.", "warning");
     return;
   }
 
@@ -4989,7 +5798,7 @@ async function submitNewQuote() {
     await loadQuotes();
     viewPrintReceipt('quote', res.quote);
   } else {
-    alert(res.message || "Erreur lors de la création du devis");
+    showAppToast("Erreur devis", res.message || "Erreur lors de la création du devis.", "error", 4500);
   }
 }
 
@@ -4997,7 +5806,14 @@ async function convertQuoteToSale(quoteId) {
   const quote = quotesList.find(q => q.id === quoteId || q.quote_number === quoteId);
   if (!quote) return;
 
-  if (!confirm(`Voulez-vous charger les articles du devis ${quote.quote_number} dans la Vente Directe au comptoir ?`)) return;
+  const ok = await openAppConfirmDialog({
+    title: `Charger le devis ${quote.quote_number}`,
+    message: `Voulez-vous charger les articles du devis ${quote.quote_number} dans la Vente Directe au comptoir ?`,
+    confirmText: 'Charger dans la Caisse',
+    variant: 'primary',
+    icon: 'fa-cart-arrow-down'
+  });
+  if (!ok) return;
 
   // Clear current POS cart and load quote items
   currentPosCart = [];
@@ -5021,7 +5837,7 @@ async function convertQuoteToSale(quoteId) {
     document.getElementById('posDiscountMotif').value = quote.motif_remise || 'Remise transférée du devis ' + quote.quote_number;
     updateCartTotals();
   }
-  alert(`Articles du devis ${quote.quote_number} chargés avec succès dans la Vente Directe !`);
+  showAppToast("Devis transféré", `Articles du devis ${quote.quote_number} chargés avec succès dans la Vente Directe.`, "success", 4000);
 }
 
 async function convertQuoteToOrder(quoteId) {
@@ -5606,13 +6422,31 @@ async function editPartnerContributionAmount(entryId, currentAmount, currentLibe
     showAppToast("Accès Super Admin Requis", "Seul l'Administrateur de Plateforme peut modifier les montants.", "error");
     return;
   }
-  const input = prompt(`Modifier le montant (FCFA) pour :\n"${currentLibelle}"\n\nMontant actuel : ${Number(currentAmount).toLocaleString()} FCFA`, String(currentAmount));
-  if (input === null) return;
-  const nextAmount = Number(String(input).replace(/\s+/g, ''));
-  if (!nextAmount || nextAmount <= 0) {
-    showAppToast("Montant invalide", "Veuillez saisir un montant numérique supérieur à 0 FCFA.", "warning");
-    return;
-  }
+  const form = await openAppFormDialog({
+    title: 'Modifier le montant de la contribution',
+    message: `Écriture : « ${currentLibelle} »\nMontant actuel : ${Number(currentAmount).toLocaleString()} FCFA`,
+    confirmText: 'Mettre à jour',
+    icon: 'fa-coins',
+    fields: [
+      {
+        name: 'montant',
+        label: 'Nouveau montant (FCFA)',
+        type: 'number',
+        required: true,
+        min: 1,
+        step: 1,
+        value: String(currentAmount),
+        placeholder: 'Ex: 500000'
+      }
+    ],
+    validate: (vals) => {
+      const n = Number(String(vals.montant || '').replace(/\s+/g, ''));
+      if (!n || n <= 0) return 'Veuillez saisir un montant numérique supérieur à 0 FCFA.';
+      return null;
+    }
+  });
+  if (!form) return;
+  const nextAmount = Number(String(form.montant).replace(/\s+/g, ''));
 
   const res = await api(`/api/accounting/entries/${entryId}`, 'PUT', { montant: nextAmount });
   if (res.success) {
@@ -5711,9 +6545,14 @@ async function deletePartner(partnerId, partnerName) {
     showAppToast("Accès Super Admin Requis", "Seul l'Administrateur de Plateforme peut supprimer un actionnaire.", "error");
     return;
   }
-  if (!confirm(`Voulez-vous vraiment supprimer l'actionnaire "${partnerName}" ?\n(Le compte utilisateur éventuel ne sera PAS supprimé ; la suppression n'est autorisée que s'il n'y a aucune écriture comptable active rattachée.)`)) {
-    return;
-  }
+  const ok = await openAppConfirmDialog({
+    title: "Supprimer l'actionnaire",
+    message: `Voulez-vous vraiment supprimer l'actionnaire « ${partnerName} » ?\n\nLe compte utilisateur éventuel ne sera PAS supprimé. La suppression n'est autorisée que s'il n'existe aucune écriture comptable active rattachée.`,
+    confirmText: 'Supprimer',
+    variant: 'danger',
+    icon: 'fa-user-minus'
+  });
+  if (!ok) return;
   const res = await api(`/api/accounting/partners/${partnerId}`, 'DELETE');
   if (res.success) {
     if (activeHistoryPartnerId === partnerId) closePartnerHistoryPanel();
@@ -5791,9 +6630,17 @@ function openAddPartnerModal(partnerId = null) {
   }
 
   modal.style.display = 'flex';
+  if (!partnerId) {
+    FormDraftManager.check('add_partner');
+  } else {
+    FormDraftManager.hideBanner('add_partner');
+  }
 }
 
 function closeAddPartnerModal() {
+  if (!(document.getElementById('editPartnerId')?.value || '').trim()) {
+    FormDraftManager.saveNow('add_partner');
+  }
   const modal = document.getElementById('modalAddPartner');
   if (modal) modal.style.display = 'none';
 }
@@ -5864,6 +6711,7 @@ async function savePartnerForm() {
 
   if (res.success) {
     closeAddPartnerModal();
+    if (!editId) FormDraftManager.clear('add_partner');
     await Promise.all([refreshFinanceViews(), loadUsers()]);
     showAppToast("Actionnaire Enregistré", res.message, "success", 6000);
   } else {
@@ -5896,9 +6744,11 @@ function openPartnerExpenseModal(partnerId = '', opType = 'APPORT_CASH') {
   updatePartnerExpenseEurConversion();
 
   document.getElementById('modalPartnerExpense').style.display = 'flex';
+  FormDraftManager.check('partner_expense');
 }
 
 function closePartnerExpenseModal() {
+  FormDraftManager.saveNow('partner_expense');
   document.getElementById('modalPartnerExpense').style.display = 'none';
 }
 
@@ -6061,6 +6911,7 @@ async function submitPartnerExpense() {
       const res = await api('/api/accounting/entries', 'POST', payload);
       if (res.success && res.entry) {
         closePartnerExpenseModal();
+        FormDraftManager.clear('partner_expense');
         await refreshFinanceViews();
         showAppToast(
           "Opération Partenaire Validée",
@@ -6303,9 +7154,11 @@ function openNewAccountingEntryModal(defaultType = 'SORTIE') {
   updateAccEurConversion();
 
   document.getElementById('modalAccountingEntry').style.display = 'flex';
+  FormDraftManager.check('accounting_entry');
 }
 
 function closeAccountingModal() {
+  FormDraftManager.saveNow('accounting_entry');
   document.getElementById('modalAccountingEntry').style.display = 'none';
 }
 
@@ -6421,6 +7274,7 @@ async function submitAccountingEntry() {
       const res = await api('/api/accounting/entries', 'POST', payload);
       if (res.success && res.entry) {
         closeAccountingModal();
+        FormDraftManager.clear('accounting_entry');
         await refreshFinanceViews();
         showAppToast(
           "Écriture Comptable Validée",
@@ -6436,12 +7290,20 @@ async function submitAccountingEntry() {
 }
 
 async function deleteAccountingEntry(id) {
-  if (!confirm("Voulez-vous vraiment annuler cette écriture comptable ? Cette action sera tracée dans le journal d'audit.")) return;
+  const ok = await openAppConfirmDialog({
+    title: "Annuler l'écriture comptable",
+    message: "Voulez-vous vraiment annuler cette écriture comptable ?\nCette action sera tracée dans le journal d'audit.",
+    confirmText: "Annuler l'écriture",
+    variant: 'danger',
+    icon: 'fa-file-circle-xmark'
+  });
+  if (!ok) return;
   const res = await api(`/api/accounting/entries/${id}`, 'DELETE');
   if (res.success) {
     await refreshFinanceViews();
+    showAppToast("Écriture annulée", "L'écriture comptable a été annulée et journalisée.", "info", 3500);
   } else {
-    alert(res.message || "Erreur lors de l'annulation");
+    showAppToast("Erreur d'annulation", res.message || "Erreur lors de l'annulation.", "error", 4500);
   }
 }
 
@@ -6884,10 +7746,18 @@ function openCategoryEditModal(catId = null) {
   }
 
   modal.style.display = 'flex';
+  if (!catId) {
+    FormDraftManager.check('new_category');
+  } else {
+    FormDraftManager.hideBanner('new_category');
+  }
   setTimeout(() => nameInput.focus(), 100);
 }
 
 function closeCategoryEditModal() {
+  if (!(document.getElementById('editCatId')?.value || '').trim()) {
+    FormDraftManager.saveNow('new_category');
+  }
   const modal = document.getElementById('modalCategoryEdit');
   if (modal) modal.style.display = 'none';
 }
@@ -6899,7 +7769,7 @@ async function submitCategoryEdit() {
   const description = document.getElementById('editCatDesc').value.trim();
 
   if (!name) {
-    alert("Veuillez saisir le nom de la catégorie.");
+    showAppToast("Champ requis", "Veuillez saisir le nom de la catégorie.", "warning");
     return;
   }
 
@@ -6913,11 +7783,12 @@ async function submitCategoryEdit() {
 
   if (res.success) {
     closeCategoryEditModal();
+    if (!id) FormDraftManager.clear('new_category');
     await loadCategories();
     await loadCategoriesSettings();
     showAppToast("Catégorie Enregistrée", id ? "La catégorie a été mise à jour avec succès." : "Nouvelle catégorie créée avec succès !", "success");
   } else {
-    alert("Erreur : " + (res.message || "Impossible d'enregistrer la catégorie"));
+    showAppToast("Erreur", res.message || "Impossible d'enregistrer la catégorie.", "error", 4500);
   }
 }
 
@@ -6926,13 +7797,18 @@ async function deleteCategory(catId) {
   const name = cat ? cat.name : catId;
 
   if (cat && cat.product_count > 0) {
-    alert(`Impossible de supprimer la catégorie "${name}" car elle contient actuellement ${cat.product_count} article(s). Veuillez d'abord réaffecter ces articles.`);
+    showAppToast("Suppression impossible", `La catégorie « ${name} » contient actuellement ${cat.product_count} article(s). Veuillez d'abord réaffecter ces articles.`, "warning", 5000);
     return;
   }
 
-  if (!confirm(`Êtes-vous certain de vouloir supprimer définitivement la catégorie "${name}" ?`)) {
-    return;
-  }
+  const ok = await openAppConfirmDialog({
+    title: 'Supprimer la catégorie',
+    message: `Êtes-vous certain de vouloir supprimer définitivement la catégorie « ${name} » ?`,
+    confirmText: 'Supprimer',
+    variant: 'danger',
+    icon: 'fa-trash'
+  });
+  if (!ok) return;
 
   const res = await api(`/api/categories/${catId}`, 'DELETE');
   if (res.success) {
@@ -6940,7 +7816,7 @@ async function deleteCategory(catId) {
     await loadCategories();
     await loadCategoriesSettings();
   } else {
-    alert("Erreur : " + (res.message || "Suppression impossible"));
+    showAppToast("Suppression impossible", res.message || "Impossible de supprimer la catégorie.", "error", 4500);
   }
 }
 
@@ -7423,7 +8299,7 @@ function updateSupOrderTotalDisplay() {
 
 async function submitNewSupplierOrder() {
   if (newSupOrderItems.length === 0) {
-    alert("Veuillez ajouter au moins un article.");
+    showAppToast("Commande vide", "Veuillez ajouter au moins un article.", "warning");
     return;
   }
 
@@ -7447,7 +8323,7 @@ async function submitNewSupplierOrder() {
     showAppToast("Bon de Commande Créé", `Commande ${res.order.order_number} enregistrée auprès de ${res.order.supplier_name}.`, "success");
     await loadSupplierOrders();
   } else {
-    alert("Erreur : " + (res.message || "Impossible d'enregistrer la commande."));
+    showAppToast("Erreur", res.message || "Impossible d'enregistrer la commande.", "error", 4500);
   }
 }
 
@@ -7455,9 +8331,14 @@ async function receiveSupplierOrder(orderId) {
   const order = supplierOrdersList.find(o => o.id === orderId);
   if (!order) return;
 
-  if (!confirm(`Confirmez-vous la réception physique du stock pour le bon de commande ${order.order_number} (${order.supplier_name}) ?\n\nCette action va :\n1. Incrémenter les stocks en boutique\n2. Recalculer le PUMP de chaque lot\n3. Mettre à disposition les articles commandés par les clients.`)) {
-    return;
-  }
+  const ok = await openAppConfirmDialog({
+    title: `Réceptionner ${order.order_number}`,
+    message: `Confirmez-vous la réception physique du stock pour le bon de commande ${order.order_number} (${order.supplier_name}) ?\n\nCette action va :\n1. Incrémenter les stocks en boutique\n2. Recalculer le PUMP de chaque lot\n3. Mettre à disposition les articles commandés par les clients.`,
+    confirmText: 'Confirmer la réception',
+    variant: 'success',
+    icon: 'fa-truck-ramp-box'
+  });
+  if (!ok) return;
 
   const res = await api(`/api/supplier-orders/${orderId}/receive`, 'POST');
   if (res.success) {
@@ -7466,7 +8347,7 @@ async function receiveSupplierOrder(orderId) {
     await loadPosCatalog();
     await loadStockInventory();
   } else {
-    alert("Erreur : " + (res.message || "Erreur de réception."));
+    showAppToast("Erreur de réception", res.message || "Erreur de réception.", "error", 4500);
   }
 }
 
@@ -7699,9 +8580,17 @@ function openCommercialEditModal(commId = null) {
   }
 
   modal.style.display = 'flex';
+  if (!commId) {
+    FormDraftManager.check('new_commercial');
+  } else {
+    FormDraftManager.hideBanner('new_commercial');
+  }
 }
 
 function closeCommercialEditModal() {
+  if (!(document.getElementById('editCommId')?.value || '').trim()) {
+    FormDraftManager.saveNow('new_commercial');
+  }
   const modal = document.getElementById('modalCommercialEdit');
   if (modal) modal.style.display = 'none';
 }
@@ -7717,7 +8606,7 @@ async function submitCommercialEdit() {
   const notes = document.getElementById('editCommNotes').value.trim();
 
   if (!name || !code_promo) {
-    alert("Veuillez renseigner au moins le nom et le code promo.");
+    showAppToast("Champs requis", "Veuillez renseigner au moins le nom et le code promo.", "warning");
     return;
   }
 
@@ -7731,10 +8620,11 @@ async function submitCommercialEdit() {
 
   if (res.success) {
     closeCommercialEditModal();
+    if (!id) FormDraftManager.clear('new_commercial');
     showAppToast("Enregistré", id ? "Apporteur mis à jour." : "Nouvel apporteur créé avec succès !", "success");
     await loadCommerciaux();
   } else {
-    alert("Erreur : " + (res.message || "Impossible d'enregistrer l'apporteur."));
+    showAppToast("Erreur", res.message || "Impossible d'enregistrer l'apporteur.", "error", 4500);
   }
 }
 
@@ -8281,7 +9171,7 @@ async function submitPayCommission() {
   const notes = document.getElementById('payCommNotesInput').value.trim();
 
   if (montant <= 0) {
-    alert("Veuillez saisir un montant valide.");
+    showAppToast("Montant invalide", "Veuillez saisir un montant valide.", "warning");
     return;
   }
 
@@ -8301,7 +9191,7 @@ async function submitPayCommission() {
       openCommercialDetailPage(activeDetailCommercialId, false);
     }
   } else {
-    alert("Erreur : " + (res.message || "Paiement impossible."));
+    showAppToast("Paiement impossible", res.message || "Impossible de régler cette commission.", "error", 4500);
   }
 }
 
@@ -8525,7 +9415,7 @@ async function submitCreditPayment() {
   const motif = document.getElementById('payCreditMotifInput').value.trim();
 
   if (montant <= 0) {
-    alert("Veuillez saisir un montant supérieur à zéro.");
+    showAppToast("Montant invalide", "Veuillez saisir un montant supérieur à zéro.", "warning");
     return;
   }
 
@@ -8544,7 +9434,7 @@ async function submitCreditPayment() {
     await loadDailyCash();
     await loadClients();
   } else {
-    alert("Erreur : " + (res.message || "Paiement impossible."));
+    showAppToast("Paiement impossible", res.message || "Impossible d'enregistrer ce versement.", "error", 4500);
   }
 }
 
@@ -8623,7 +9513,7 @@ function openCurrentUserBusinessCard() {
 function openBusinessCardModal(commOrId) {
   let comm = typeof commOrId === 'string' ? (commerciauxList || []).find(c => c.id === commOrId) : commOrId;
   if (!comm) {
-    alert("Commercial introuvable");
+    showAppToast("Introuvable", "Commercial introuvable.", "warning");
     return;
   }
   currentCardCommercial = comm;
@@ -8857,7 +9747,7 @@ function downloadBusinessCardPNG() {
     link.click();
     showAppToast("Carte Téléchargée", "La carte de visite PNG haute résolution a été enregistrée.", "success", 4000);
   } catch (err) {
-    alert("Téléchargement de la carte prêt. Vous pouvez aussi faire un clic-droit sur l'aperçu pour enregistrer l'image.");
+    showAppToast("Aperçu prêt", "Vous pouvez faire un clic-droit sur l'aperçu de la carte pour enregistrer l'image.", "info", 4500);
   }
 }
 
@@ -8867,7 +9757,14 @@ function downloadBusinessCardPNG() {
    COMPLÉMENT CRUD COMPLET : PRODUITS, CLIENTS, FOURNISSEURS & DEVIS
    ========================================================================== */
 async function deleteProduct(productId, productName) {
-  if (!confirm(`Voulez-vous vraiment supprimer l'article "${productName}" du catalogue ?`)) return;
+  const ok = await openAppConfirmDialog({
+    title: "Supprimer l'article",
+    message: `Voulez-vous vraiment supprimer l'article « ${productName} » du catalogue ?`,
+    confirmText: 'Supprimer',
+    variant: 'danger',
+    icon: 'fa-trash'
+  });
+  if (!ok) return;
   const res = await api(`/api/products/${productId}`, 'DELETE');
   if (res.success) {
     await Promise.all([loadPosCatalog(), loadStockInventory()]);
@@ -8880,20 +9777,25 @@ async function deleteProduct(productId, productName) {
 async function editClientQuick(clientId) {
   const c = (clientsList || []).find(it => it.id === clientId);
   if (!c) return;
-  const nextName = prompt("Nom complet du client :", c.name || '');
-  if (nextName === null || !nextName.trim()) return;
-  const nextPhone = prompt("Téléphone / WhatsApp :", c.phone || '');
-  if (nextPhone === null) return;
-  const nextCity = prompt("Ville :", c.city || 'Douala');
-  if (nextCity === null) return;
-  const nextAddress = prompt("Adresse / Quartier :", c.address || '');
-  if (nextAddress === null) return;
+  const form = await openAppFormDialog({
+    title: 'Modifier la fiche client',
+    message: `Mettez à jour les coordonnées du client « ${c.name || ''} ».`,
+    confirmText: 'Enregistrer',
+    icon: 'fa-user-pen',
+    fields: [
+      { name: 'name', label: 'Nom complet du client', required: true, value: c.name || '', placeholder: 'Ex: M. Jean Dupont' },
+      { name: 'phone', label: 'Téléphone / WhatsApp', value: c.phone || '', placeholder: 'Ex: +237 6...' },
+      { name: 'city', label: 'Ville', value: c.city || 'Douala', placeholder: 'Ex: Douala' },
+      { name: 'address', label: 'Adresse / Quartier', value: c.address || '', placeholder: 'Ex: Akwa, Bonapriso...' }
+    ]
+  });
+  if (!form) return;
 
   const res = await api(`/api/clients/${clientId}`, 'PUT', {
-    name: nextName.trim(),
-    phone: nextPhone.trim(),
-    city: nextCity.trim(),
-    address: nextAddress.trim()
+    name: form.name.trim(),
+    phone: form.phone.trim(),
+    city: form.city.trim(),
+    address: form.address.trim()
   });
   if (res.success) {
     await loadClients();
@@ -8904,7 +9806,14 @@ async function editClientQuick(clientId) {
 }
 
 async function deleteClient(clientId, clientName) {
-  if (!confirm(`Voulez-vous vraiment supprimer le client "${clientName}" ?`)) return;
+  const ok = await openAppConfirmDialog({
+    title: 'Supprimer le client',
+    message: `Voulez-vous vraiment supprimer le client « ${clientName} » ?`,
+    confirmText: 'Supprimer',
+    variant: 'danger',
+    icon: 'fa-user-xmark'
+  });
+  if (!ok) return;
   const res = await api(`/api/clients/${clientId}`, 'DELETE');
   if (res.success) {
     await loadClients();
@@ -8917,20 +9826,25 @@ async function deleteClient(clientId, clientName) {
 async function editSupplierQuick(supplierId) {
   const s = (suppliersList || []).find(it => it.id === supplierId);
   if (!s) return;
-  const nextName = prompt("Nom du fournisseur / usine :", s.name || '');
-  if (nextName === null || !nextName.trim()) return;
-  const nextPhone = prompt("Téléphone :", s.phone || '');
-  if (nextPhone === null) return;
-  const nextCity = prompt("Ville :", s.city || 'Douala');
-  if (nextCity === null) return;
-  const nextCat = prompt("Spécialité / Catégorie :", s.category || 'Matériaux de construction');
-  if (nextCat === null) return;
+  const form = await openAppFormDialog({
+    title: 'Modifier le fournisseur',
+    message: `Mettez à jour les informations du fournisseur « ${s.name || ''} ».`,
+    confirmText: 'Enregistrer',
+    icon: 'fa-industry',
+    fields: [
+      { name: 'name', label: 'Nom du fournisseur / usine', required: true, value: s.name || '', placeholder: 'Ex: King Steel Cameroun' },
+      { name: 'phone', label: 'Téléphone', value: s.phone || '', placeholder: 'Ex: +237 6...' },
+      { name: 'city', label: 'Ville', value: s.city || 'Douala', placeholder: 'Ex: Douala' },
+      { name: 'category', label: 'Spécialité / Catégorie', value: s.category || 'Matériaux de construction', placeholder: 'Ex: Tôles, Carrelages...' }
+    ]
+  });
+  if (!form) return;
 
   const res = await api(`/api/suppliers/${supplierId}`, 'PUT', {
-    name: nextName.trim(),
-    phone: nextPhone.trim(),
-    city: nextCity.trim(),
-    category: nextCat.trim()
+    name: form.name.trim(),
+    phone: form.phone.trim(),
+    city: form.city.trim(),
+    category: form.category.trim()
   });
   if (res.success) {
     await loadSuppliers();
@@ -8941,7 +9855,14 @@ async function editSupplierQuick(supplierId) {
 }
 
 async function deleteSupplier(supplierId, supplierName) {
-  if (!confirm(`Voulez-vous vraiment supprimer le fournisseur "${supplierName}" ?`)) return;
+  const ok = await openAppConfirmDialog({
+    title: 'Supprimer le fournisseur',
+    message: `Voulez-vous vraiment supprimer le fournisseur « ${supplierName} » ?`,
+    confirmText: 'Supprimer',
+    variant: 'danger',
+    icon: 'fa-trash'
+  });
+  if (!ok) return;
   const res = await api(`/api/suppliers/${supplierId}`, 'DELETE');
   if (res.success) {
     await loadSuppliers();
@@ -8952,7 +9873,14 @@ async function deleteSupplier(supplierId, supplierName) {
 }
 
 async function deleteQuote(quoteId, quoteNumber) {
-  if (!confirm(`Voulez-vous vraiment supprimer le devis ${quoteNumber} ?`)) return;
+  const ok = await openAppConfirmDialog({
+    title: 'Supprimer le devis',
+    message: `Voulez-vous vraiment supprimer le devis ${quoteNumber} ?`,
+    confirmText: 'Supprimer',
+    variant: 'danger',
+    icon: 'fa-file-excel'
+  });
+  if (!ok) return;
   const res = await api(`/api/quotes/${quoteId}`, 'DELETE');
   if (res.success) {
     await loadQuotes();

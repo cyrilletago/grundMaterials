@@ -156,12 +156,18 @@ function regenerateProductBarcodeForNew() {
   updateProductBarcodePreview();
 }
 
-function unlockProductBarcodeAdmin() {
+async function unlockProductBarcodeAdmin() {
   if (!currentUser || !['super_admin', 'partenaire', 'admin'].includes(currentUser.role)) {
     showAppToast("Accès Direction Requis", "Seuls les Partenaires ou l'Administrateur de Plateforme peuvent déverrouiller un code-barres déjà attribué.", "warning", 3500);
     return;
   }
-  const ok = confirm("⚠️ ATTENTION : Ce code-barres est fixe pour ce produit.\nSi des étiquettes sont déjà imprimées en boutique/dépôt, elles ne fonctionneront plus après modification.\n\nVoulez-vous vraiment le déverrouiller ?");
+  const ok = await openAppConfirmDialog({
+    title: "Déverrouiller le code-barres",
+    message: "Ce code-barres est fixe pour ce produit.\nSi des étiquettes sont déjà imprimées en boutique ou au dépôt, elles ne fonctionneront plus après modification.\n\nVoulez-vous vraiment le déverrouiller ?",
+    confirmText: "Déverrouiller",
+    variant: "warning",
+    icon: "fa-unlock-keyhole"
+  });
   if (!ok) return;
   const bcInput = document.getElementById('prodBarcodeInput');
   const flag = document.getElementById('prodBarcodeUnlockedFlag');
