@@ -3197,15 +3197,18 @@ body {
   }
 
   .data-table:not(.pos-catalog-table) tbody tr {
-    display: block !important;
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 10px;
     width: 100% !important;
     background: #ffffff;
     border: 1px solid #dbeafe;
-    border-radius: 14px;
-    padding: 10px 12px;
-    margin-bottom: 10px;
-    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
+    border-radius: 12px;
+    padding: 9px 11px;
+    margin-bottom: 8px;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.05);
     box-sizing: border-box;
+    align-items: start;
   }
 
   .data-table:not(.pos-catalog-table) tbody tr:last-child {
@@ -3218,18 +3221,18 @@ body {
 
   .data-table:not(.pos-catalog-table) tbody tr:not(.mobile-full-row) td {
     display: block !important;
-    position: relative;
+    position: static !important;
     width: 100% !important;
     min-width: 0 !important;
-    min-height: 30px;
-    padding: 6px 0 6px 43% !important;
-    text-align: right !important;
-    border-bottom: 1px dashed #e2e8f0 !important;
+    min-height: 0 !important;
+    padding: 3px 0 !important;
+    text-align: left !important;
+    border-bottom: none !important;
     white-space: normal !important;
     word-break: break-word;
     overflow-wrap: anywhere;
-    font-size: 12.5px;
-    line-height: 1.35;
+    font-size: 12px;
+    line-height: 1.25;
     box-sizing: border-box;
   }
 
@@ -3238,62 +3241,40 @@ body {
     box-sizing: border-box;
   }
 
-  .data-table:not(.pos-catalog-table) tbody tr:not(.mobile-full-row) td:first-child {
-    padding-top: 2px !important;
-    font-weight: 700;
-    color: #0f172a;
-  }
-
-  .data-table:not(.pos-catalog-table) tbody tr:not(.mobile-full-row) td:last-child {
-    border-bottom: none !important;
-    padding-bottom: 2px !important;
-  }
-
   .data-table:not(.pos-catalog-table) tbody tr:not(.mobile-full-row) td::before {
     content: attr(data-label);
-    position: absolute;
-    left: 0;
-    top: 6px;
-    width: 40%;
+    display: block;
+    position: static;
+    width: auto;
     text-align: left;
-    font-size: 11px;
+    font-size: 9.5px;
     font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
     color: #64748b;
-    line-height: 1.3;
+    line-height: 1.2;
+    margin-bottom: 2px;
     word-break: normal;
-    overflow-wrap: break-word;
-  }
-
-  .data-table:not(.pos-catalog-table) tbody tr:not(.mobile-full-row) td:first-child::before {
-    top: 2px;
   }
 
   /* Cellules à contenu riche empilées sur toute la largeur */
   .data-table:not(.pos-catalog-table) tbody tr:not(.mobile-full-row) td.mobile-stack-cell {
-    padding: 6px 0 8px 0 !important;
-    text-align: left !important;
+    grid-column: 1 / -1;
+    padding: 2px 0 5px 0 !important;
+    border-bottom: 1px solid #f1f5f9 !important;
   }
 
-  .data-table:not(.pos-catalog-table) tbody tr:not(.mobile-full-row) td.mobile-stack-cell::before {
-    position: static;
-    display: block;
-    width: auto;
-    margin-bottom: 4px;
-    font-size: 10.5px;
-    text-transform: uppercase;
-    letter-spacing: 0.02em;
-    color: #64748b;
-  }
-
-  /* Barre de boutons d'action en pied de carte */
+  /* Barre de boutons d'action en pied de carte (1 ligne compacte) */
   .data-table:not(.pos-catalog-table) tbody tr:not(.mobile-full-row) td.mobile-actions-cell {
+    grid-column: 1 / -1;
     display: flex !important;
     flex-wrap: wrap !important;
-    gap: 6px !important;
+    gap: 5px !important;
     align-items: center;
     justify-content: flex-start !important;
-    padding: 9px 0 2px 0 !important;
-    text-align: left !important;
+    padding: 6px 0 0 0 !important;
+    margin-top: 2px;
+    border-top: 1px dashed #e2e8f0 !important;
     border-bottom: none !important;
   }
 
@@ -3305,7 +3286,7 @@ body {
   .data-table:not(.pos-catalog-table) tbody tr:not(.mobile-full-row) td.mobile-actions-cell > div {
     display: flex !important;
     flex-wrap: wrap !important;
-    gap: 6px !important;
+    gap: 5px !important;
     width: 100%;
     justify-content: flex-start !important;
   }
@@ -3313,10 +3294,64 @@ body {
   .data-table:not(.pos-catalog-table) tbody tr:not(.mobile-full-row) td.mobile-actions-cell .btn {
     flex: 0 1 auto;
     white-space: nowrap;
+    padding: 4px 8px !important;
+    font-size: 11.5px !important;
+  }
+
+  /* ========================================================================
+     STOCK / INVENTAIRE (#tableStockInventory) : CARTE ULTRA-COMPACTE (5 LIGNES MAX)
+     L1: Désignation | L2: Réf, Catégorie, Format | L3: Stock, Seuil, Valeur
+     L4: P.Achat, Détail, Gros | L5: Actions
+     ======================================================================== */
+  #tableStockInventory tbody tr:not(.mobile-full-row) {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: 5px 8px !important;
+    padding: 8px 10px !important;
+  }
+
+  /* Ligne 1 : Désignation en titre de carte pleine largeur */
+  #tableStockInventory tbody tr:not(.mobile-full-row) td:nth-child(2) {
+    order: 1;
+    grid-column: 1 / -1;
+    font-size: 13px !important;
+    color: #0f172a;
+    padding: 0 0 5px 0 !important;
+    border-bottom: 1px solid #e2e8f0 !important;
+  }
+
+  #tableStockInventory tbody tr:not(.mobile-full-row) td:nth-child(2)::before {
+    display: none !important;
+  }
+
+  /* Ligne 2 : Réf/Code (1) | Catégorie (3) | Format (4) */
+  #tableStockInventory tbody tr:not(.mobile-full-row) td:nth-child(1) { order: 2; }
+  #tableStockInventory tbody tr:not(.mobile-full-row) td:nth-child(3) { order: 3; }
+  #tableStockInventory tbody tr:not(.mobile-full-row) td:nth-child(4) { order: 4; }
+
+  /* Ligne 3 : Stock Réel (5) | Seuil Mini (6) | Valeur Stock (10) */
+  #tableStockInventory tbody tr:not(.mobile-full-row) td:nth-child(5) { order: 5; }
+  #tableStockInventory tbody tr:not(.mobile-full-row) td:nth-child(6) { order: 6; }
+  #tableStockInventory tbody tr:not(.mobile-full-row) td:nth-child(10) { order: 7; }
+
+  /* Ligne 4 : P.Achat PUMP (7) | Prix Détail (8) | Prix Gros (9) */
+  #tableStockInventory tbody tr:not(.mobile-full-row) td:nth-child(7) { order: 8; }
+  #tableStockInventory tbody tr:not(.mobile-full-row) td:nth-child(8) { order: 9; }
+  #tableStockInventory tbody tr:not(.mobile-full-row) td:nth-child(9) { order: 10; }
+
+  /* Ligne 5 : Actions (11) pleine largeur */
+  #tableStockInventory tbody tr:not(.mobile-full-row) td:nth-child(11) {
+    order: 11;
+    grid-column: 1 / -1;
+  }
+
+  #tableStockInventory tbody tr:not(.mobile-full-row) .status-pill {
+    font-size: 10px !important;
+    padding: 1px 6px !important;
   }
 
   /* Lignes pleines (état vide, séparateur de module de droits) */
   .data-table:not(.pos-catalog-table) tbody tr.mobile-full-row {
+    display: block !important;
     background: #eff6ff;
     border-color: #bfdbfe;
     padding: 10px 12px;
@@ -3335,6 +3370,10 @@ body {
     content: none !important;
   }
 
+  .permissions-matrix-table tbody tr:not(.mobile-full-row) {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  }
+
   .permissions-matrix-table tbody tr.mobile-full-row td {
     text-align: left !important;
     font-weight: 800;
@@ -3344,9 +3383,9 @@ body {
   /* Champs numériques dans le panier Vente sur mobile */
   .pos-cart-table td .form-control,
   .pos-cart-table td .pos-price-input {
-    display: inline-block !important;
-    margin-left: auto;
-    max-width: 135px !important;
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
   }
 
   /* Catalogue Vente en cartes 2x2 sans scroll horizontal */
