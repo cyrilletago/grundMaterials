@@ -3146,43 +3146,114 @@ app.get('/api/audit/logs', (req, res) => {
   res.json({ success: true, logs });
 });
 
-// CSV Export for Partner Abroad (Financial analysis in Excel)
+// Export Excel (CSV UTF-8 avec BOM et séparateur ';' compatible Excel FR)
 app.get('/api/export/csv/:type', (req, res) => {
-  const type = req.params.type;
+  const type = String(req.params.type || '').trim().toLowerCase();
+  const dateTag = new Date().toISOString().slice(0, 10);
+  const compSlug = String((DB.getCompany() && DB.getCompany().name) || 'GRUND_MATERIALS')
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  const csvCell = (v) => `"${String(v == null ? '' : v).replace(/"/g, '""').replace(/\r?\n/g, ' ')}"`;
+  const csvNum = (v) => Number(v || 0);
+
   let csv = "";
-  let filename = `export_${type}_${Date.now()}.csv`;
+  let filename = `${compSlug}_${type}_${dateTag}.csv`;
 
   if (type === 'sales') {
-    const sales = DB.getSales();
-    csv = "Numero_Facture;Date;Vendeur;Caissier;Client;Total_HT;TVA;Total_TTC;Total_EUR;Mode_Paiement;Bon_Sortie\r\n";
+    const sales = DB.getSales() || [];
+    csv = "Numero_Facture;Date;Vendeur;Caissier;Client;Total_HT_FCFA;TVA_FCFA;Total_TTC_FCFA;Mode_Paiement;Bon_Sortie\r\n";
     sales.forEach(s => {
-      csv += `"${s.invoice_number}";"${s.date}";"${s.vendeur_name}";"${s.caissier_name}";"${s.client.name}";${s.total_ht};${s.tva_montant};${s.total_ttc};${s.total_eur};"${s.reglement.mode}";"${s.bon_sortie_id}"\r\n`;
+      const clientName = (s && s.client && s.client.name) ? s.client.name : 'Client Comptoir';
+      const payMode = (s && s.reglement && s.reglement.mode) ? s.reglement.mode : 'especes';
+      csv += [
+        csvCell(s.invoice_number || s.id),
+        csvCell(s.date || ''),
+        csvCell(s.vendeur_name || ''),
+        csvCell(s.caissier_name || ''),
+        csvCell(clientName),
+        csvNum(s.total_ht),
+        csvNum(s.tva_montant),
+        csvNum(s.total_ttc),
+        csvCell(payMode),
+        csvCell(s.bon_sortie_id || '')
+      ].join(';') + "\r\n";
     });
   } else if (type === 'products') {
-    const prods = DB.getProducts();
-    csv = "Code;Designation;Categorie;Format_Epaisseur;Stock_Actuel;Unite;Prix_Achat_HT;Prix_Vente_TTC;Valeur_Stock_Achat\r\n";
+    const prods = DB.getProducts() || [];
+    csv = "Code;Code_Barres;Designation;Categorie;Format_Epaisseur;Stock_Actuel;Unite;Prix_Achat_HT_FCFA;Prix_Detail_TTC_FCFA;Prix_Gros_TTC_FCFA;Valeur_Stock_Achat_FCFA\r\n";
     prods.forEach(p => {
-      csv += `"${p.code}";"${p.name}";"${p.category_id}";"${p.format || p.epaisseur}";${p.stock_actuel};"${p.unite_stock}";${p.prix_achat_ht};${p.prix_vente_ttc};${p.stock_actuel * p.prix_achat_ht}\r\n`;
+      const stock = csvNum(p.stock_actuel);
+      const buy = csvNum(p.prix_achat_ht);
+      csv += [
+        csvCell(p.code),
+        csvCell(p.barcode || p.code),
+        csvCell(p.name),
+        csvCell(p.category_id),
+        csvCell(p.format || p.epaisseur || ''),
+        stock,
+        csvCell(p.unite_stock || ''),
+        buy,
+        csvNum(p.prix_vente_detail_ttc || p.prix_vente_ttc),
+        csvNum(p.prix_vente_gros_ttc),
+        Math.round(stock * buy)
+      ].join(';') + "\r\n";
     });
   } else if (type === 'exits') {
-    const exits = DB.getExitOrders();
+    const exits = DB.getExitOrders() || [];
     csv = "Numero_BS;Facture;Date_Creation;Client;Statut;Code_Securite;Passages_Count\r\n";
     exits.forEach(e => {
-      csv += `"${e.exit_number}";"${e.invoice_number}";"${e.date_creation}";"${e.client.name}";"${e.statut}";"${e.security_pickup_code}";${e.passages_sorties.length}\r\n`;
+      const clientName = (e && e.client && e.client.name) ? e.client.name : '';
+      const passages = Array.isArray(e.passages_sorties) ? e.passages_sorties.length : 0;
+      csv += [
+        csvCell(e.exit_number || e.id),
+        csvCell(e.invoice_number || ''),
+        csvCell(e.date_creation || ''),
+        csvCell(clientName),
+        csvCell(e.statut || ''),
+        csvCell(e.security_pickup_code || ''),
+        passages
+      ].join(';') + "\r\n";
     });
   } else if (type === 'accounting') {
-    const entries = DB.getAccountingEntries();
-    csv = "Numero_Ecriture;Date;Type;Libelle;Tiers;Categorie;Compte;Montant_FCFA;Montant_EUR;Reference_Piece;Enregistre_Par;Statut\r\n";
+    const entries = DB.getAccountingEntries() || [];
+    csv = "Numero_Ecriture;Date;Type;Libelle;Tiers;Categorie;Compte;Montant_FCFA;Reference_Piece;Enregistre_Par;Statut\r\n";
     entries.forEach(e => {
-      csv += `"${e.numero_ecriture}";"${e.date}";"${e.type}";"${(e.libelle || '').replace(/"/g, '""')}";"${(e.tiers || '').replace(/"/g, '""')}";"${e.categorie_label || e.categorie}";"${e.compte_label || e.compte}";${e.montant};${e.montant_eur};"${e.reference_piece || ''}";"${e.enregistre_par || ''}";"${e.statut}"\r\n`;
+      csv += [
+        csvCell(e.numero_ecriture || e.id),
+        csvCell(e.date || ''),
+        csvCell(e.type || ''),
+        csvCell(e.libelle || ''),
+        csvCell(e.tiers || ''),
+        csvCell(e.categorie_label || e.categorie || ''),
+        csvCell(e.compte_label || e.compte || ''),
+        csvNum(e.montant),
+        csvCell(e.reference_piece || ''),
+        csvCell(e.enregistre_par || ''),
+        csvCell(e.statut || 'VALIDE')
+      ].join(';') + "\r\n";
+    });
+  } else if (type === 'clients') {
+    const clients = DB.getClients() || [];
+    csv = "ID;Nom;Telephone;Ville;Adresse;NIU;Solde_FCFA\r\n";
+    clients.forEach(c => {
+      csv += [
+        csvCell(c.id),
+        csvCell(c.name),
+        csvCell(c.phone || ''),
+        csvCell(c.city || ''),
+        csvCell(c.address || ''),
+        csvCell(c.niu || ''),
+        csvNum(c.solde)
+      ].join(';') + "\r\n";
     });
   } else {
-    return res.status(400).send("Type d'export non reconnu");
+    return res.status(400).json({ success: false, message: "Type d'export non reconnu." });
   }
 
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-  res.send('\uFEFF' + csv); // Include BOM for Excel French UTF-8
+  res.setHeader('Cache-Control', 'no-store');
+  res.send('\uFEFF' + csv); // BOM UTF-8 pour ouverture directe dans Excel (accents FR)
 });
 
 // ==========================================

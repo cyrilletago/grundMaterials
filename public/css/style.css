@@ -361,21 +361,39 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: nowrap;
+  gap: 12px;
   position: sticky;
   top: 0;
   z-index: 40;
+}
+
+.top-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .top-bar-title {
   font-size: 18px;
   font-weight: 700;
   color: var(--gray-800);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .top-bar-actions {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+  flex-shrink: 0;
+  margin-left: auto;
+  flex-wrap: nowrap;
 }
 
 .rate-badge {
@@ -640,22 +658,49 @@ body {
 /* Split Form Layouts */
 .split-view {
   display: grid;
-  grid-template-columns: 1.4fr 1fr;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
   gap: 20px;
+}
+
+.split-view > *,
+.pipeline-grid > *,
+.two-col-grid > *,
+.kpi-grid > *,
+.form-row > *,
+.card,
+.table-card,
+.tab-pane {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 @media (max-width: 1024px) {
   .split-view, .pipeline-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
 /* Tables */
 .table-responsive {
+  display: block;
   width: 100%;
-  overflow-x: auto;
+  max-width: 100%;
+  overflow-x: auto !important;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
   border-radius: var(--radius-sm);
   border: 1px solid var(--gray-200);
+}
+
+.table-responsive::-webkit-scrollbar {
+  height: 7px;
+  width: 7px;
+}
+
+.table-responsive::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
 }
 
 .data-table {
@@ -680,6 +725,13 @@ body {
   vertical-align: middle;
 }
 
+.data-table td .btn,
+.data-table th .btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+  word-break: normal;
+}
+
 .data-table tbody tr:hover {
   background-color: #f8fafc;
 }
@@ -697,7 +749,8 @@ body {
   line-height: 1.3;
   text-align: center;
   white-space: normal;
-  word-break: break-word;
+  word-break: normal;
+  overflow-wrap: break-word;
   max-width: 100%;
   height: auto;
   cursor: pointer;
@@ -1400,20 +1453,52 @@ body {
     height: 100vh;
   }
 
+  .d-none-mobile {
+    display: none !important;
+  }
+
   .top-bar {
-    padding: 8px 12px;
-    gap: 8px;
-    flex-wrap: wrap;
+    padding: 8px 12px !important;
+    gap: 8px !important;
+    flex-wrap: nowrap !important;
+  }
+
+  .top-bar-left {
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
   }
 
   .top-bar-title {
-    font-size: 15px;
-    font-weight: 700;
+    font-size: 14.5px !important;
+    font-weight: 700 !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
   }
 
   .top-bar-actions {
-    gap: 6px;
-    flex-wrap: wrap;
+    gap: 6px !important;
+    flex-wrap: nowrap !important;
+    flex-shrink: 0 !important;
+    margin-left: auto !important;
+  }
+
+  .topbar-avatar-btn {
+    padding: 3px !important;
+    gap: 0 !important;
+    border-radius: 9999px !important;
+  }
+
+  .avatar-info-desktop,
+  .avatar-chevron {
+    display: none !important;
+  }
+
+  .profile-popover {
+    right: 0 !important;
+    left: auto !important;
+    width: min(320px, calc(100vw - 20px)) !important;
+    max-width: calc(100vw - 20px) !important;
   }
 
   .topbar-user-switcher select {
@@ -1431,12 +1516,21 @@ body {
     padding: 12px 10px;
   }
 
-  .split-view, 
-  .pipeline-grid, 
+  .split-view,
+  .pipeline-grid,
   .two-col-grid,
   .confirm-recap-grid {
-    grid-template-columns: 1fr !important;
+    grid-template-columns: minmax(0, 1fr) !important;
     gap: 12px;
+  }
+
+  .pos-cart-card {
+    position: static !important;
+    top: auto !important;
+  }
+
+  #posCatSelect {
+    width: 100% !important;
   }
 
   /* Micro-Cards KPI compactes sur mobile (gain d'espace vertical massif) */
@@ -2937,6 +3031,81 @@ body {
   accent-color: #16a34a;
   cursor: not-allowed;
   opacity: 0.85;
+}
+
+/* ==========================================================================
+   VENTE & COMPTOIR : AFFICHAGE CARTE MOBILE FLUIDE (ZÉRO SCROLL HORIZONTAL REQUIS)
+   ========================================================================== */
+@media (max-width: 768px) {
+  .pos-catalog-scroll {
+    max-height: 520px !important;
+    overflow-x: visible !important;
+    border: none !important;
+  }
+
+  .pos-catalog-table thead {
+    display: none !important;
+  }
+
+  .pos-catalog-table,
+  .pos-catalog-table tbody {
+    display: block !important;
+    width: 100% !important;
+  }
+
+  .pos-catalog-table tbody tr {
+    display: grid !important;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px 10px;
+    padding: 12px;
+    margin-bottom: 10px;
+    border: 1px solid #dbeafe;
+    border-radius: 14px;
+    background: #ffffff;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
+  }
+
+  .pos-catalog-table tbody tr:hover {
+    background: #f8fafc !important;
+  }
+
+  .pos-catalog-table td {
+    display: flex !important;
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 0 !important;
+    border: none !important;
+    text-align: left !important;
+    min-width: 0;
+  }
+
+  .pos-catalog-table td.pos-name-cell {
+    grid-column: 1 / -1;
+    padding-bottom: 6px !important;
+    border-bottom: 1px solid #f1f5f9 !important;
+    font-size: 13.5px;
+  }
+
+  .pos-catalog-table td[data-label]::before {
+    content: attr(data-label);
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    color: #64748b;
+    margin-bottom: 2px;
+  }
+
+  .pos-catalog-table td.pos-action-cell {
+    grid-column: 1 / -1;
+    margin-top: 4px;
+  }
+
+  .pos-catalog-table td.pos-action-cell .btn-pos-servir {
+    width: 100% !important;
+    padding: 9px 14px !important;
+    font-size: 13px !important;
+    justify-content: center !important;
+  }
 }
 
 .modal-title {

@@ -3975,13 +3975,13 @@ function renderPosCatalog(products) {
 
     const tr = document.createElement('tr');
     tr.innerHTML = `
-      <td><strong>${p.name}</strong><br><small style="color:#64748b;">${p.code}</small></td>
-      <td><small>${p.format || p.epaisseur || 'Standard'}</small></td>
-      <td>${stockBadge}</td>
-      <td style="text-align:right;"><strong>${Number(detailTtc).toLocaleString()} F</strong></td>
-      <td style="text-align:right;"><span class="status-pill green" style="font-size:11px;">${Number(grosTtc).toLocaleString()} F</span></td>
-      <td>
-        <button class="btn btn-sm btn-primary" onclick="addToPosCart('${p.id}')" ${isOut ? 'disabled title="Stock épuisé, passer commande"' : ''}>
+      <td class="pos-name-cell"><strong>${p.name}</strong><br><small style="color:#64748b;">${p.code}</small></td>
+      <td data-label="Spécifications"><small>${p.format || p.epaisseur || 'Standard'}</small></td>
+      <td data-label="Stock Boutique">${stockBadge}</td>
+      <td data-label="Prix Détail" style="text-align:right; white-space:nowrap;"><strong>${Number(detailTtc).toLocaleString()} F</strong></td>
+      <td data-label="Prix Gros (BTP)" style="text-align:right; white-space:nowrap;"><span class="status-pill green" style="font-size:11px;">${Number(grosTtc).toLocaleString()} F</span></td>
+      <td class="pos-action-cell" style="text-align:center; white-space:nowrap;">
+        <button class="btn btn-sm btn-primary btn-pos-servir" onclick="addToPosCart('${p.id}')" ${isOut ? 'disabled title="Stock épuisé, passer commande"' : ''}>
           <i class="fa-solid fa-plus"></i> Servir
         </button>
       </td>
@@ -8061,8 +8061,44 @@ function closePrintModal() {
   document.getElementById('modalPrint').style.display = 'none';
 }
 
-function exportData(type) {
-  window.open(`/api/export/csv/${type}`, '_blank');
+async function exportData(type) {
+  try {
+    const res = await fetch(`/api/export/csv/${encodeURIComponent(type)}`, {
+      method: 'GET',
+      credentials: 'same-origin'
+    });
+    if (!res.ok) {
+      let errMsg = `Impossible d'exporter les données (HTTP ${res.status}).`;
+      try {
+        const j = await res.json();
+        if (j && j.message) errMsg = j.message;
+      } catch (_) {}
+      showAppToast("Export Excel impossible", errMsg, "error", 4500);
+      return;
+    }
+
+    const blob = await res.blob();
+    const disp = res.headers.get('Content-Disposition') || '';
+    const match = disp.match(/filename="?([^"]+)"?/i);
+    const filename = match ? match[1] : `GRUND_MATERIALS_${type}_${new Date().toISOString().slice(0, 10)}.csv`;
+
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    setTimeout(() => {
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    }, 1000);
+
+    showAppToast("Export Excel téléchargé", `Fichier « ${filename} » prêt à être ouvert dans Excel.`, "success", 3500);
+  } catch (err) {
+    console.error('exportData error:', err);
+    showAppToast("Erreur export", "Erreur réseau lors du téléchargement du fichier Excel.", "error", 4000);
+  }
 }
 
 function populateSettingsForm() {

@@ -213,7 +213,7 @@
 
     <!-- Top Bar épurée avec Burger mobile -->
     <header class="top-bar">
-      <div style="display:flex; align-items:center;">
+      <div class="top-bar-left">
         <button id="btnBurger" class="btn-burger" onclick="toggleMobileSidebar()" aria-label="Menu latéral">
           <i class="fa-solid fa-bars"></i>
         </button>
@@ -434,8 +434,8 @@
 
           <!-- Table des Articles avec Stock Boutique et les 2 Prix (Détail & Gros) -->
           <div class="card">
-            <div class="table-responsive" style="max-height:420px; overflow-y:auto;">
-              <table class="data-table">
+            <div class="table-responsive pos-catalog-scroll" style="max-height:460px; overflow-y:auto;">
+              <table class="data-table pos-catalog-table" id="tablePosCatalog">
                 <thead>
                   <tr>
                     <th>Article</th>
@@ -443,7 +443,7 @@
                     <th>Stock Boutique</th>
                     <th style="text-align:right;">Prix Détail</th>
                     <th style="text-align:right;">Prix Gros (BTP)</th>
-                    <th>Action</th>
+                    <th style="text-align:center;">Action</th>
                   </tr>
                 </thead>
                 <tbody id="tbodyPosCatalog">
@@ -456,7 +456,7 @@
 
         <!-- Colonne Droite : Panier & Encaissement Direct avec Réductions Temporaires -->
         <div>
-          <div class="card" style="position:sticky; top:80px;">
+          <div class="card pos-cart-card" style="position:sticky; top:80px;">
             <div class="card-header">
               <div class="card-title">
                 <i class="fa-solid fa-cart-shopping text-primary"></i> Panier Client en Boutique

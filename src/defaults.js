@@ -1,6 +1,5 @@
-// GRUND MATERIALS — Valeurs par défaut de démarrage (base vide D1 ou local)
-// Catalogue initial générique (53 articles matériaux) chargé une seule fois si D1 est vide.
-const { DEFAULT_PRODUCTS } = require('./default-catalog');
+// GRUND MATERIALS — Valeurs par défaut minimales de démarrage (base vierge)
+// Toutes les données métier (articles, ventes, clients, comptabilité) vivent exclusivement en base de données.
 
 const DEFAULT_ROLE_PERMISSIONS = {
   partenaire: {
@@ -246,7 +245,7 @@ const DEFAULT_COLLECTIONS = {
   users: DEFAULT_USERS,
   categories: DEFAULT_CATEGORIES,
   depots: DEFAULT_DEPOTS,
-  products: DEFAULT_PRODUCTS,
+  products: [],
   clients: DEFAULT_CLIENTS,
   suppliers: [],
   pending_sales: [],

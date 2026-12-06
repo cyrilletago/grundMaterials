@@ -46,17 +46,6 @@ async function createD1Store(d1) {
     }
   }
 
-  // Préremplissage UNIQUE (une seule fois) du catalogue de 53 articles si la base D1 n'a encore aucun article
-  const compObj = cache.get('company');
-  const prodsObj = cache.get('products');
-  if (compObj && !compObj._catalog_seeded_v1 && (!Array.isArray(prodsObj) || prodsObj.length === 0)) {
-    cache.set('products', cloneDefault('products'));
-    compObj._catalog_seeded_v1 = true;
-    cache.set('company', compObj);
-    dirty.add('products');
-    dirty.add('company');
-  }
-
   function get(key) {
     if (!cache.has(key)) {
       cache.set(key, cloneDefault(key));
