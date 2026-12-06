@@ -3143,10 +3143,216 @@ body {
   display: inline-block;
 }
 
-@media (max-width: 768px) {
+@media (max-width: 900px) {
+  html,
+  body {
+    max-width: 100vw !important;
+    overflow-x: hidden !important;
+  }
+
+  .tab-pane,
+  .card,
+  .table-card,
+  .screen-header,
+  .table-toolbar,
+  .table-search-box {
+    max-width: 100% !important;
+    min-width: 0 !important;
+  }
+
+  .table-search-box {
+    width: 100% !important;
+  }
+
+  .table-search-box input {
+    min-width: 0 !important;
+    width: 100% !important;
+  }
+
+  /* ========================================================================
+     TABLES MOBILES UNIVERSELLES EN CARTES (STOCK, VENTES, DEVIS, COMPTA...)
+     Supprime totalement le scroll horizontal sur mobile et tablette <= 900px
+     ======================================================================== */
+  .table-responsive {
+    overflow-x: hidden !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+
+  .table-card .table-responsive {
+    max-height: none !important;
+    overflow-y: visible !important;
+    padding: 8px !important;
+    background: #f8fafc;
+  }
+
+  .data-table:not(.pos-catalog-table) thead {
+    display: none !important;
+  }
+
+  .data-table:not(.pos-catalog-table),
+  .data-table:not(.pos-catalog-table) tbody {
+    display: block !important;
+    width: 100% !important;
+  }
+
+  .data-table:not(.pos-catalog-table) tbody tr {
+    display: block !important;
+    width: 100% !important;
+    background: #ffffff;
+    border: 1px solid #dbeafe;
+    border-radius: 14px;
+    padding: 10px 12px;
+    margin-bottom: 10px;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
+    box-sizing: border-box;
+  }
+
+  .data-table:not(.pos-catalog-table) tbody tr:last-child {
+    margin-bottom: 0;
+  }
+
+  .data-table:not(.pos-catalog-table) tbody tr:hover {
+    background: #ffffff !important;
+  }
+
+  .data-table:not(.pos-catalog-table) tbody tr:not(.mobile-full-row) td {
+    display: block !important;
+    position: relative;
+    width: 100% !important;
+    min-width: 0 !important;
+    min-height: 30px;
+    padding: 6px 0 6px 43% !important;
+    text-align: right !important;
+    border-bottom: 1px dashed #e2e8f0 !important;
+    white-space: normal !important;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+    font-size: 12.5px;
+    line-height: 1.35;
+    box-sizing: border-box;
+  }
+
+  .data-table:not(.pos-catalog-table) tbody td * {
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  .data-table:not(.pos-catalog-table) tbody tr:not(.mobile-full-row) td:first-child {
+    padding-top: 2px !important;
+    font-weight: 700;
+    color: #0f172a;
+  }
+
+  .data-table:not(.pos-catalog-table) tbody tr:not(.mobile-full-row) td:last-child {
+    border-bottom: none !important;
+    padding-bottom: 2px !important;
+  }
+
+  .data-table:not(.pos-catalog-table) tbody tr:not(.mobile-full-row) td::before {
+    content: attr(data-label);
+    position: absolute;
+    left: 0;
+    top: 6px;
+    width: 40%;
+    text-align: left;
+    font-size: 11px;
+    font-weight: 700;
+    color: #64748b;
+    line-height: 1.3;
+    word-break: normal;
+    overflow-wrap: break-word;
+  }
+
+  .data-table:not(.pos-catalog-table) tbody tr:not(.mobile-full-row) td:first-child::before {
+    top: 2px;
+  }
+
+  /* Cellules à contenu riche empilées sur toute la largeur */
+  .data-table:not(.pos-catalog-table) tbody tr:not(.mobile-full-row) td.mobile-stack-cell {
+    padding: 6px 0 8px 0 !important;
+    text-align: left !important;
+  }
+
+  .data-table:not(.pos-catalog-table) tbody tr:not(.mobile-full-row) td.mobile-stack-cell::before {
+    position: static;
+    display: block;
+    width: auto;
+    margin-bottom: 4px;
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+    color: #64748b;
+  }
+
+  /* Barre de boutons d'action en pied de carte */
+  .data-table:not(.pos-catalog-table) tbody tr:not(.mobile-full-row) td.mobile-actions-cell {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    gap: 6px !important;
+    align-items: center;
+    justify-content: flex-start !important;
+    padding: 9px 0 2px 0 !important;
+    text-align: left !important;
+    border-bottom: none !important;
+  }
+
+  .data-table:not(.pos-catalog-table) tbody tr:not(.mobile-full-row) td.mobile-actions-cell::before {
+    display: none !important;
+    content: none !important;
+  }
+
+  .data-table:not(.pos-catalog-table) tbody tr:not(.mobile-full-row) td.mobile-actions-cell > div {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    gap: 6px !important;
+    width: 100%;
+    justify-content: flex-start !important;
+  }
+
+  .data-table:not(.pos-catalog-table) tbody tr:not(.mobile-full-row) td.mobile-actions-cell .btn {
+    flex: 0 1 auto;
+    white-space: nowrap;
+  }
+
+  /* Lignes pleines (état vide, séparateur de module de droits) */
+  .data-table:not(.pos-catalog-table) tbody tr.mobile-full-row {
+    background: #eff6ff;
+    border-color: #bfdbfe;
+    padding: 10px 12px;
+  }
+
+  .data-table:not(.pos-catalog-table) tbody tr.mobile-full-row td {
+    display: block !important;
+    width: 100% !important;
+    padding: 2px 0 !important;
+    border: none !important;
+    text-align: center !important;
+  }
+
+  .data-table:not(.pos-catalog-table) tbody tr.mobile-full-row td::before {
+    display: none !important;
+    content: none !important;
+  }
+
+  .permissions-matrix-table tbody tr.mobile-full-row td {
+    text-align: left !important;
+    font-weight: 800;
+    color: #1e3a8a;
+  }
+
+  /* Champs numériques dans le panier Vente sur mobile */
+  .pos-cart-table td .form-control,
+  .pos-cart-table td .pos-price-input {
+    display: inline-block !important;
+    margin-left: auto;
+    max-width: 135px !important;
+  }
+
+  /* Catalogue Vente en cartes 2x2 sans scroll horizontal */
   .pos-catalog-scroll {
     max-height: 520px !important;
-    overflow-x: visible !important;
+    overflow-x: hidden !important;
     border: none !important;
   }
 

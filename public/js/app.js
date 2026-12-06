@@ -29,8 +29,117 @@ let activeOrderForInstallment = null;
 // Initialize : vérifier la session authentifiée avant de charger l'application
 document.addEventListener('DOMContentLoaded', async () => {
   initFormDrafts();
+  initMobileResponsiveTables();
   await bootstrapSession();
 });
+
+/* ==========================================================================
+   TABLES RESPONSIVES MOBILES UNIVERSELLES (ZÉRO SCROLL HORIZONTAL <= 900px)
+   Injecte automatiquement les libellés d'en-tête (data-label) dans chaque cellule
+   de toutes les .data-table de l'application (Stock, Ventes, Devis, Comptabilité...)
+   ========================================================================== */
+function syncResponsiveTableLabels(table) {
+  if (!table || table.classList.contains('pos-catalog-table')) return;
+  const theadRow = table.querySelector('thead tr');
+  const tbody = table.querySelector('tbody');
+  if (!theadRow || !tbody) return;
+
+  const headers = Array.from(theadRow.children)
+    .filter(el => el.tagName === 'TH')
+    .map(th => (th.textContent || '')
+      .replace(/\d+\s*\/\s*\d+/g, '')
+      .replace(/\s+/g, ' ')
+      .trim());
+
+  const isPosCart = table.id === 'tablePosCart';
+  const isPermMatrix = table.classList.contains('permissions-matrix-table');
+
+  Array.from(tbody.children).forEach(tr => {
+    if (tr.tagName !== 'TR') return;
+    const cells = Array.from(tr.children).filter(el => el.tagName === 'TD');
+    if (cells.length === 0) return;
+
+    // Ligne pleine largeur (message vide ou en-tête de section avec colspan)
+    if (cells.length === 1 && Number(cells[0].getAttribute('colspan') || 1) > 1) {
+      if (!tr.classList.contains('mobile-full-row')) tr.classList.add('mobile-full-row');
+      if (cells[0].hasAttribute('data-label')) cells[0].removeAttribute('data-label');
+      return;
+    }
+
+    if (tr.classList.contains('mobile-full-row')) tr.classList.remove('mobile-full-row');
+
+    cells.forEach((td, idx) => {
+      const label = headers[idx] || '';
+      const isLast = idx === cells.length - 1;
+      const hasBtn = Boolean(td.querySelector('button, .btn'));
+      const isActionCol = /^actions?\b/i.test(label) || (label === '' && hasBtn) || (isLast && hasBtn && !isPermMatrix);
+      const isStackCol = (isPosCart && idx === 0)
+        || (isPermMatrix && idx === 0)
+        || /^(articles?\s*[\/&]|détails?\s*&|motif\s*&)/i.test(label);
+
+      if (isActionCol) {
+        if (!td.classList.contains('mobile-actions-cell')) td.classList.add('mobile-actions-cell');
+        if (td.getAttribute('data-label') !== '') td.setAttribute('data-label', '');
+      } else {
+        if (td.classList.contains('mobile-actions-cell')) td.classList.remove('mobile-actions-cell');
+        if (td.getAttribute('data-label') !== label) td.setAttribute('data-label', label);
+      }
+
+      if (isStackCol) {
+        if (!td.classList.contains('mobile-stack-cell')) td.classList.add('mobile-stack-cell');
+      } else if (td.classList.contains('mobile-stack-cell')) {
+        td.classList.remove('mobile-stack-cell');
+      }
+    });
+  });
+}
+
+function initMobileResponsiveTables() {
+  const pendingTables = new Set();
+  let scheduled = false;
+
+  const flush = () => {
+    scheduled = false;
+    pendingTables.forEach(tbl => syncResponsiveTableLabels(tbl));
+    pendingTables.clear();
+  };
+
+  const enqueueTable = (tbl) => {
+    if (!tbl || tbl.classList.contains('pos-catalog-table')) return;
+    pendingTables.add(tbl);
+    if (!scheduled) {
+      scheduled = true;
+      requestAnimationFrame(flush);
+    }
+  };
+
+  // Synchronisation initiale de toutes les tables présentes dans le DOM
+  document.querySelectorAll('table.data-table').forEach(syncResponsiveTableLabels);
+
+  if (typeof MutationObserver === 'undefined') return;
+  const observer = new MutationObserver((mutations) => {
+    for (const m of mutations) {
+      if (m.type !== 'childList') continue;
+      const target = m.target;
+      if (!target || target.nodeType !== 1) continue;
+      if (target.tagName === 'TBODY' || target.tagName === 'TABLE' || target.tagName === 'TR') {
+        const tbl = target.closest('table.data-table');
+        if (tbl) enqueueTable(tbl);
+      } else if (m.addedNodes && m.addedNodes.length) {
+        for (const node of m.addedNodes) {
+          if (node.nodeType !== 1) continue;
+          if (node.matches && node.matches('table.data-table')) {
+            enqueueTable(node);
+          } else if (node.querySelectorAll) {
+            node.querySelectorAll('table.data-table').forEach(enqueueTable);
+          }
+        }
+      }
+    }
+  });
+
+  observer.observe(document.body, { childList: true, subtree: true });
+}
 
 async function bootstrapSession() {
   try {
