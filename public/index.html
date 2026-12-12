@@ -82,14 +82,14 @@
       <button class="nav-item active" data-tab="tab-caisse" onclick="switchTab('tab-caisse')">
         <div class="nav-item-content">
           <i class="fa-solid fa-wallet"></i>
-          <span>Caisse & Règlements du Jour</span>
+          <span>Caisse du Jour</span>
         </div>
       </button>
 
       <button class="nav-item" data-tab="tab-pos" onclick="switchTab('tab-pos')">
         <div class="nav-item-content">
           <i class="fa-solid fa-cash-register"></i>
-          <span>Vente</span>
+          <span>Vendre</span>
         </div>
       </button>
 
@@ -103,15 +103,22 @@
 
       <button class="nav-item" data-tab="tab-partners" onclick="switchTab('tab-partners')">
         <div class="nav-item-content">
-          <i class="fa-solid fa-address-book"></i>
-          <span>Clients, Crédits & Fournisseurs</span>
+          <i class="fa-solid fa-users"></i>
+          <span>Clients & Crédits</span>
+        </div>
+      </button>
+
+      <button class="nav-item" data-tab="tab-suppliers" onclick="switchTab('tab-suppliers')">
+        <div class="nav-item-content">
+          <i class="fa-solid fa-industry"></i>
+          <span>Fournisseurs & Usines</span>
         </div>
       </button>
 
       <button class="nav-item" data-tab="tab-stock" onclick="switchTab('tab-stock')">
         <div class="nav-item-content">
           <i class="fa-solid fa-boxes-stacked"></i>
-          <span>Stock & Réceptions</span>
+          <span>Gestion des stocks</span>
         </div>
         <span class="badge-count red" id="badgeLowStock" style="display:none;">0</span>
       </button>
@@ -217,7 +224,7 @@
         <button id="btnBurger" class="btn-burger" onclick="toggleMobileSidebar()" aria-label="Menu latéral">
           <i class="fa-solid fa-bars"></i>
         </button>
-        <div class="top-bar-title" id="topBarTitle">Vente</div>
+        <div class="top-bar-title" id="topBarTitle">Vendre</div>
       </div>
       <div class="top-bar-actions">
         <button class="btn btn-sm btn-secondary" onclick="exportData('sales')" title="Exporter les ventes en Excel">
@@ -348,8 +355,8 @@
     <section id="tab-pos" class="tab-pane active">
       <div class="screen-header">
         <div>
-          <h2>⚡ Vente Directe en Boutique</h2>
-          <p>Pour servir immédiatement le client quand la quantité demandée est disponible en magasin.</p>
+          <h2>⚡ Vendre</h2>
+          <p>Pour servir immédiatement le client ou établir un devis avec prix finaux négociés.</p>
         </div>
         <div style="display:flex; gap:8px; align-items:center;">
           <button class="btn btn-sm btn-outline-primary" onclick="openFeatureGuideModal('pos')" title="Comprendre le fonctionnement de cet écran">
@@ -1027,7 +1034,7 @@
     <section id="tab-stock" class="tab-pane">
       <div class="screen-header">
         <div>
-          <h2>📦 Inventaire & Stock en Boutique</h2>
+          <h2>📦 Gestion des stocks</h2>
           <p>Consultez les quantités réelles en magasin, seuils d'alerte, gestion du PUMP et effectuez les réceptions.</p>
         </div>
         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
@@ -1444,13 +1451,13 @@
     </section>
 
     <!-- ====================================================================
-         ÉCRAN 5 : CLIENTS, CRÉDITS, MENSUALITÉS & FOURNISSEURS
+         ÉCRAN 5 : CLIENTS, CRÉDITS & MENSUALITÉS
          ==================================================================== -->
     <section id="tab-partners" class="tab-pane">
       <div class="screen-header">
         <div>
-          <h2>👥 Clients, Crédits, Mensualités & Fournisseurs</h2>
-          <p>Répertoire complet, suivi des ventes à crédit, plans d'épargne mensualités et usines partenaires.</p>
+          <h2>👥 Clients, Crédits & Mensualités</h2>
+          <p>Répertoire complet des clients, historique des achats, suivi des crédits et plans d'épargne mensualités.</p>
         </div>
         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
           <button class="btn btn-sm btn-outline-primary" onclick="openFeatureGuideModal('partners')" title="Comprendre la gestion des clients et crédits">
@@ -1459,13 +1466,10 @@
           <button class="btn btn-primary" onclick="openQuickClientModal()">
             <i class="fa-solid fa-user-plus"></i> + Nouveau Client
           </button>
-          <button class="btn btn-secondary" onclick="openQuickSupplierModal()">
-            <i class="fa-solid fa-industry"></i> + Nouveau Fournisseur
-          </button>
         </div>
       </div>
 
-      <!-- Sous-onglets de navigation interne Partenaires -->
+      <!-- Sous-onglets de navigation interne Clients -->
       <div style="display:flex; gap:8px; margin-bottom:14px; border-bottom:2px solid #e2e8f0; padding-bottom:8px; flex-wrap:wrap;">
         <button type="button" class="btn btn-sm btn-primary" id="btnSubtabClients" onclick="switchPartnersSubtab('clients')">
           <i class="fa-solid fa-users"></i> Répertoire Clients
@@ -1475,9 +1479,6 @@
         </button>
         <button type="button" class="btn btn-sm btn-outline-primary" id="btnSubtabLayaways" onclick="switchPartnersSubtab('layaways')">
           <i class="fa-solid fa-piggy-bank"></i> Plans Épargne & Mensualités <span class="badge" id="badgePartnersLayawaysCount" style="background:#f59e0b; color:#fff; font-size:10px; padding:2px 6px; border-radius:10px; margin-left:4px;">0</span>
-        </button>
-        <button type="button" class="btn btn-sm btn-outline-primary" id="btnSubtabSuppliers" onclick="switchPartnersSubtab('suppliers')">
-          <i class="fa-solid fa-industry"></i> Usines & Fournisseurs
         </button>
       </div>
 
@@ -1566,32 +1567,6 @@
               <tbody id="tbodyLayawaysList">
                 <!-- Rempli dynamiquement -->
               </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-
-      <!-- Vue 4 : Usines & Fournisseurs -->
-      <div id="viewPartnersSuppliers" style="display:none;">
-        <div class="card">
-          <div class="card-header" style="display:flex; justify-content:space-between; align-items:center;">
-            <div class="card-title"><i class="fa-solid fa-industry text-secondary"></i> Usines & Fournisseurs Partenaires</div>
-            <div style="display:flex; gap:6px;">
-              <input type="text" id="searchSuppliersInput" class="form-control" style="width:220px; padding:4px 8px; font-size:12px;" placeholder="🔍 Filtrer une usine..." oninput="filterSuppliersTable()">
-            </div>
-          </div>
-          <div class="table-responsive" style="max-height:480px; overflow-y:auto;">
-            <table class="data-table" id="tableSuppliers">
-              <thead>
-                <tr>
-                  <th>Fournisseur / Usine</th>
-                  <th>Spécialité Matériaux</th>
-                  <th>Contact & Ville</th>
-                  <th>N° Contribuable</th>
-                  <th style="text-align:center;">Action</th>
-                </tr>
-              </thead>
-              <tbody id="tbodySuppliersList"></tbody>
             </table>
           </div>
         </div>
@@ -1731,12 +1706,58 @@
           </div>
         </div>
       </div>
+    </section>
+
+    <!-- ====================================================================
+         ÉCRAN 5B : FOURNISSEURS & USINES PARTENAIRES (PAGE DÉDIÉE)
+         ==================================================================== -->
+    <section id="tab-suppliers" class="tab-pane">
+      <div class="screen-header">
+        <div>
+          <h2>🏭 Fournisseurs & Usines Partenaires</h2>
+          <p>Répertoire dédié des usines, grossistes, contacts, catalogues fournis et historique des approvisionnements.</p>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <button class="btn btn-sm btn-outline-primary" onclick="switchTab('tab-orders')">
+            <i class="fa-solid fa-truck-ramp-box"></i> Commandes Fournisseurs
+          </button>
+          <button class="btn btn-primary" onclick="openQuickSupplierModal()">
+            <i class="fa-solid fa-industry"></i> + Nouveau Fournisseur
+          </button>
+        </div>
+      </div>
+
+      <!-- Liste des Fournisseurs & Usines -->
+      <div id="viewPartnersSuppliers">
+        <div class="card">
+          <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <div class="card-title"><i class="fa-solid fa-industry text-primary"></i> Liste des Fournisseurs & Usines</div>
+            <div style="display:flex; gap:6px;">
+              <input type="text" id="searchSuppliersInput" class="form-control" style="width:240px; padding:5px 10px; font-size:12.5px;" placeholder="🔍 Filtrer par nom, tél, ville..." oninput="filterSuppliersTable()">
+            </div>
+          </div>
+          <div class="table-responsive" style="max-height:540px; overflow-y:auto;">
+            <table class="data-table" id="tableSuppliers">
+              <thead>
+                <tr>
+                  <th>Fournisseur / Usine</th>
+                  <th>Spécialité Matériaux</th>
+                  <th>Contact & Ville</th>
+                  <th>N° Contribuable</th>
+                  <th style="text-align:center;">Action</th>
+                </tr>
+              </thead>
+              <tbody id="tbodySuppliersList"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
 
       <!-- VUE DÉDIÉE : PAGE FICHE FOURNISSEUR DÉTAILLÉE (SANS MODALE) -->
       <div id="viewPartnersSupplierDetail" class="detail-view-container" style="display:none;">
         <div class="detail-view-header">
           <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
-            <button type="button" class="btn btn-secondary btn-sm" onclick="navigateTo('suppliers')">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="navigateTo('fournisseurs')">
               <i class="fa-solid fa-arrow-left"></i> Retour aux Fournisseurs
             </button>
             <div>
@@ -2925,25 +2946,25 @@
         <!-- Tarification Double Grille (Détail & Gros) & PUMP -->
         <div style="background:#f8fafc; border:1px solid #e2e8f0; padding:12px; border-radius:6px; margin-top:10px;">
           <div style="font-weight:700; font-size:12px; color:#1e293b; margin-bottom:8px;">
-            <i class="fa-solid fa-tags text-primary"></i> Tarification (2 Prix : Détail & Gros) & Marge Brute
+            <i class="fa-solid fa-tags text-primary"></i> Tarification (Détail & Gros) & Marge Commerciale <small style="font-weight:500; color:#64748b;">(Prix de vente − Prix d'achat)</small>
           </div>
           <div class="form-row">
             <div>
-              <label class="form-label">Prix d'Achat HT (PUMP de référence) :</label>
+              <label class="form-label">Prix d'Achat unitaire (FCFA) :</label>
               <input type="number" id="prodBuyPriceInput" class="form-control" placeholder="Ex: 5000" oninput="calculateSellMargins()">
             </div>
             <div>
-              <label class="form-label">Prix Vente Détail TTC (Particulier) <span class="text-danger">*</span> :</label>
+              <label class="form-label">Prix Vente Détail Réf. (FCFA) <span class="text-danger">*</span> :</label>
               <input type="number" id="prodSellDetailTtcInput" class="form-control" placeholder="Ex: 8500" required oninput="calculateSellMargins()">
             </div>
             <div>
-              <label class="form-label">Prix Vente Gros TTC (BTP / Revendeur) <span class="text-danger">*</span> :</label>
+              <label class="form-label">Prix Vente Gros Réf. (FCFA) <span class="text-danger">*</span> :</label>
               <input type="number" id="prodSellGrosTtcInput" class="form-control" placeholder="Ex: 7200" required oninput="calculateSellMargins()">
             </div>
           </div>
-          <div id="boxMarginPreview" style="display:flex; justify-content:space-between; align-items:center; margin-top:8px; padding:6px 10px; background:#eff6ff; border-radius:4px; font-size:11px; color:#1e40af;">
-            <div>Marge Détail : <strong id="marginDetailDisplay">0 FCFA (0%)</strong></div>
-            <div>Marge Gros : <strong id="marginGrosDisplay">0 FCFA (0%)</strong></div>
+          <div id="boxMarginPreview" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-top:8px; padding:6px 10px; background:#eff6ff; border-radius:4px; font-size:11.5px; color:#1e40af;">
+            <div>Marge Détail (Vente − Achat) : <strong id="marginDetailDisplay">0 FCFA (0%)</strong></div>
+            <div>Marge Gros (Vente − Achat) : <strong id="marginGrosDisplay">0 FCFA (0%)</strong></div>
           </div>
         </div>
 

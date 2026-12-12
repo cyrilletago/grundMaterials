@@ -3779,3 +3779,392 @@ body.auth-locked .auth-login-screen {
   border-color: #2563eb;
   color: #1e40af;
 }
+
+/* ==========================================================================
+   STOCK / INVENTAIRE SUR PC (> 900px) : DÉSIGNATION ÉLARGIE & TABLE RESPONSIVE
+   ========================================================================== */
+@media (min-width: 901px) {
+  #tableStockInventory {
+    width: 100%;
+    table-layout: auto;
+  }
+
+  #tableStockInventory thead th {
+    padding: 10px 8px;
+    font-size: 11.5px;
+    line-height: 1.25;
+    white-space: normal;
+    vertical-align: bottom;
+  }
+
+  #tableStockInventory tbody td {
+    padding: 9px 8px;
+    font-size: 12.5px;
+    vertical-align: middle;
+  }
+
+  /* Colonne 1 : Réf / Code compacte */
+  #tableStockInventory th:nth-child(1),
+  #tableStockInventory td:nth-child(1) {
+    width: 10%;
+    min-width: 92px;
+    white-space: nowrap;
+  }
+
+  /* Colonne 2 : Désignation large & prioritaire */
+  #tableStockInventory th:nth-child(2),
+  #tableStockInventory td:nth-child(2) {
+    width: 28%;
+    min-width: 250px;
+    white-space: normal;
+    line-height: 1.35;
+    word-break: normal;
+    overflow-wrap: break-word;
+  }
+
+  /* Colonnes Catégorie & Format compactes */
+  #tableStockInventory th:nth-child(3),
+  #tableStockInventory td:nth-child(3) {
+    width: 9%;
+    max-width: 130px;
+    white-space: normal;
+  }
+
+  #tableStockInventory td:nth-child(3) .status-pill {
+    font-size: 10.5px;
+    padding: 2px 7px;
+    white-space: nowrap;
+    max-width: 125px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    display: inline-block;
+  }
+
+  #tableStockInventory th:nth-child(4),
+  #tableStockInventory td:nth-child(4) {
+    width: 7%;
+    min-width: 68px;
+  }
+
+  /* Colonnes chiffrées compactes (Stock, Seuil, PUMP, Détail, Gros, Valeur) */
+  #tableStockInventory th:nth-child(5),
+  #tableStockInventory td:nth-child(5),
+  #tableStockInventory th:nth-child(6),
+  #tableStockInventory td:nth-child(6),
+  #tableStockInventory th:nth-child(7),
+  #tableStockInventory td:nth-child(7),
+  #tableStockInventory th:nth-child(8),
+  #tableStockInventory td:nth-child(8),
+  #tableStockInventory th:nth-child(9),
+  #tableStockInventory td:nth-child(9),
+  #tableStockInventory th:nth-child(10),
+  #tableStockInventory td:nth-child(10) {
+    white-space: nowrap;
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+
+  /* Colonne Actions compacte */
+  #tableStockInventory th:nth-child(11),
+  #tableStockInventory td:nth-child(11) {
+    width: 1%;
+    white-space: nowrap;
+  }
+
+  #tableStockInventory td:nth-child(11) .btn {
+    padding: 4px 7px;
+    font-size: 11px;
+  }
+}
+
+@media (min-width: 901px) and (max-width: 1380px) {
+  #tableStockInventory thead th {
+    padding: 8px 5px;
+    font-size: 11px;
+  }
+  #tableStockInventory tbody td {
+    padding: 8px 5px;
+    font-size: 12px;
+  }
+  #tableStockInventory th:nth-child(2),
+  #tableStockInventory td:nth-child(2) {
+    min-width: 220px;
+    width: 26%;
+  }
+}
+
+/* ==========================================================================
+   UNIVERSAL SEARCHABLE DROPDOWNS (STYLE LANGUAGEFLOW)
+   ========================================================================== */
+.ss-wrapper {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-width: 0;
+}
+
+.ss-wrapper.ss-inline {
+  display: inline-block;
+  width: auto;
+  min-width: 150px;
+}
+
+.ss-native-select {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.ss-trigger {
+  width: 100%;
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: #ffffff;
+  border: 1px solid #d1d5db;
+  border-radius: 10px;
+  color: #0f172a;
+  font-size: 13px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+  box-sizing: border-box;
+}
+
+.ss-trigger:hover:not(:disabled) {
+  border-color: #93c5fd;
+  background: #f8fafc;
+}
+
+.ss-trigger:focus,
+.ss-trigger.is-open {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18);
+  outline: none;
+  background: #ffffff;
+}
+
+.ss-trigger:disabled {
+  background: #f1f5f9;
+  color: #64748b;
+  cursor: not-allowed;
+}
+
+.ss-trigger-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ss-trigger-label.is-placeholder {
+  color: #64748b;
+}
+
+.ss-trigger-chevron {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: #64748b;
+  transition: transform 0.15s ease;
+}
+
+.ss-trigger.is-open .ss-trigger-chevron {
+  transform: rotate(180deg);
+  color: #2563eb;
+}
+
+.ss-panel {
+  position: fixed;
+  z-index: 99999;
+  background: #ffffff;
+  border: 1px solid #bfdbfe;
+  border-radius: 12px;
+  box-shadow: 0 18px 36px -8px rgba(15, 23, 42, 0.24), 0 6px 12px -4px rgba(37, 99, 235, 0.1);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.ss-search-box {
+  padding: 8px;
+  border-bottom: 1px solid #e2e8f0;
+  background: #f8fafc;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ss-search-box i {
+  color: #64748b;
+  font-size: 12px;
+  margin-left: 4px;
+  flex-shrink: 0;
+}
+
+.ss-search-input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 13px;
+  font-family: inherit;
+  color: #0f172a;
+  background: #ffffff;
+  outline: none;
+}
+
+.ss-search-input:focus {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15);
+}
+
+.ss-options-list {
+  max-height: 250px;
+  overflow-y: auto;
+  padding: 4px;
+}
+
+.ss-group-label {
+  padding: 6px 10px 4px;
+  font-size: 10.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: #1e40af;
+  background: #eff6ff;
+  border-radius: 6px;
+  margin: 4px 2px 2px;
+}
+
+.ss-option {
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  color: #1e293b;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  line-height: 1.3;
+  transition: background 0.1s ease;
+}
+
+.ss-option:hover,
+.ss-option.is-highlighted {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.ss-option.is-selected {
+  background: #dbeafe;
+  color: #1e3a8a;
+  font-weight: 700;
+}
+
+.ss-option.is-disabled {
+  color: #94a3b8;
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.ss-empty {
+  padding: 14px 12px;
+  text-align: center;
+  font-size: 12px;
+  color: #64748b;
+}
+
+@media (max-width: 900px) {
+  .ss-search-input {
+    font-size: 14px;
+    padding: 8px 10px;
+  }
+  .ss-option {
+    padding: 10px 10px;
+    font-size: 13px;
+  }
+  .ss-wrapper.ss-inline {
+    width: 100% !important;
+  }
+
+  /* ========================================================================
+     MODALES MOBILES COMPATIBLES CLAVIER VIRTUEL (visualViewport --vvh / --vvt)
+     Permet de scroller librement jusqu'en bas du formulaire sans fermer le clavier
+     ======================================================================== */
+  .modal-backdrop {
+    position: fixed !important;
+    top: var(--vvt, 0px) !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: auto !important;
+    height: var(--vvh, 100dvh) !important;
+    max-height: var(--vvh, 100dvh) !important;
+    align-items: flex-start !important;
+    justify-content: center !important;
+    padding: 8px !important;
+    overflow: hidden !important;
+    box-sizing: border-box !important;
+  }
+
+  .modal-content {
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: calc(var(--vvh, 100dvh) - 16px) !important;
+    margin: 0 auto !important;
+    border-radius: 16px !important;
+    display: flex !important;
+    flex-direction: column !important;
+    overflow: hidden !important;
+  }
+
+  .modal-header {
+    flex-shrink: 0 !important;
+    padding: 12px 14px !important;
+  }
+
+  .modal-body {
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    -webkit-overflow-scrolling: touch !important;
+    overscroll-behavior: contain !important;
+    touch-action: pan-y !important;
+    padding: 12px 14px 120px !important;
+  }
+
+  .modal-footer {
+    flex-shrink: 0 !important;
+    padding: 10px 14px !important;
+    flex-wrap: wrap !important;
+    gap: 8px !important;
+  }
+
+  body.mobile-keyboard-open .modal-header {
+    padding: 8px 12px !important;
+  }
+
+  body.mobile-keyboard-open .modal-title {
+    font-size: 14px !important;
+  }
+
+  body.mobile-keyboard-open .modal-footer {
+    padding: 8px 12px !important;
+  }
+}

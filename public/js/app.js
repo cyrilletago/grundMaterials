@@ -30,8 +30,424 @@ let activeOrderForInstallment = null;
 document.addEventListener('DOMContentLoaded', async () => {
   initFormDrafts();
   initMobileResponsiveTables();
+  initUniversalSearchableSelects();
+  initMobileModalViewportHelper();
   await bootstrapSession();
 });
+
+/* ==========================================================================
+   SUPPORT CLAVIER VIRTUEL MOBILE DANS LES MODALES (visualViewport)
+   Ajuste dynamiquement la hauteur utile au-dessus du clavier + auto-scroll champ actif
+   ========================================================================== */
+function initMobileModalViewportHelper() {
+  const root = document.documentElement;
+  let baseHeight = window.innerHeight || 0;
+
+  const updateViewportVars = () => {
+    const vv = window.visualViewport;
+    const h = vv ? Math.round(vv.height) : window.innerHeight;
+    const top = vv ? Math.max(0, Math.round(vv.offsetTop)) : 0;
+    if (h > baseHeight) baseHeight = h;
+    root.style.setProperty('--vvh', `${h}px`);
+    root.style.setProperty('--vvt', `${top}px`);
+
+    const isMobile = window.innerWidth <= 900;
+    const keyboardOpen = isMobile && baseHeight > 0 && h < baseHeight * 0.82;
+    document.body.classList.toggle('mobile-keyboard-open', keyboardOpen);
+  };
+
+  updateViewportVars();
+  window.addEventListener('resize', updateViewportVars);
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', updateViewportVars);
+    window.visualViewport.addEventListener('scroll', updateViewportVars);
+  }
+
+  // Lorsqu'un champ d'une modale reçoit le focus sur mobile, le ramener visible au-dessus du clavier
+  document.addEventListener('focusin', (e) => {
+    if (window.innerWidth > 900) return;
+    const target = e.target;
+    if (!target || !target.matches('input, textarea, select')) return;
+    const modalBody = target.closest('.modal-body');
+    if (!modalBody) return;
+    setTimeout(() => {
+      updateViewportVars();
+      try {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      } catch (_) {}
+    }, 260);
+  });
+}
+
+/* ==========================================================================
+   UNIVERSAL SEARCHABLE DROPDOWNS (TOUS LES <select class="form-control">)
+   Recherche instantanée par nom, téléphone (chiffres), ville, code, etc.
+   Transparent pour tout le code existant (.value, .innerHTML, onchange...)
+   ========================================================================== */
+const SearchableSelectManager = (() => {
+  const enhanced = new WeakMap();
+  let activeInstance = null;
+
+  const normText = (str) => String(str || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().trim();
+
+  const normDigits = (str) => String(str || '').replace(/\D/g, '');
+
+  const closeActive = () => {
+    if (activeInstance) activeInstance.close();
+  };
+
+  function shouldEnhance(sel) {
+    if (!sel || sel.tagName !== 'SELECT') return false;
+    if (sel.multiple) return false;
+    if (sel.dataset.noSearch === 'true') return false;
+    if (sel.classList.contains('table-page-size-select')) return false;
+    if (enhanced.has(sel)) return false;
+    return sel.classList.contains('form-control') || sel.dataset.searchable === 'true';
+  }
+
+  function enhanceSelect(selectEl) {
+    if (!shouldEnhance(selectEl)) return;
+
+    const wrapper = document.createElement('div');
+    wrapper.className = 'ss-wrapper';
+    // Préserver les styles de largeur/flex du <select> sur son wrapper
+    if (selectEl.style.width) {
+      wrapper.style.width = selectEl.style.width;
+      if (selectEl.style.width !== '100%') wrapper.classList.add('ss-inline');
+    }
+    if (selectEl.style.flex) wrapper.style.flex = selectEl.style.flex;
+    if (selectEl.style.minWidth) wrapper.style.minWidth = selectEl.style.minWidth;
+    if (selectEl.style.maxWidth) wrapper.style.maxWidth = selectEl.style.maxWidth;
+
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.className = 'ss-trigger';
+    trigger.setAttribute('aria-haspopup', 'listbox');
+    trigger.setAttribute('aria-expanded', 'false');
+    trigger.innerHTML = `<span class="ss-trigger-label"></span><i class="fa-solid fa-chevron-down ss-trigger-chevron"></i>`;
+    const labelSpan = trigger.querySelector('.ss-trigger-label');
+
+    selectEl.parentNode.insertBefore(wrapper, selectEl);
+    wrapper.appendChild(selectEl);
+    wrapper.appendChild(trigger);
+    selectEl.classList.add('ss-native-select');
+
+    let panel = null;
+    let searchInput = null;
+    let listEl = null;
+    let highlightedIdx = -1;
+    let visibleOptions = [];
+
+    const nativeValueDesc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+
+    function syncTriggerLabel() {
+      trigger.disabled = Boolean(selectEl.disabled);
+      const selectedOpt = selectEl.options[selectEl.selectedIndex];
+      const txt = selectedOpt ? (selectedOpt.textContent || '').trim() : '';
+      labelSpan.textContent = txt || '-- Sélectionner --';
+      labelSpan.classList.toggle('is-placeholder', !selectedOpt || selectedOpt.value === '');
+    }
+
+    // Intercepter selectEl.value = '...' pour synchroniser instantanément le label affiché
+    Object.defineProperty(selectEl, 'value', {
+      configurable: true,
+      get() {
+        return nativeValueDesc.get.call(this);
+      },
+      set(val) {
+        nativeValueDesc.set.call(this, val);
+        syncTriggerLabel();
+      }
+    });
+
+    function collectEntries() {
+      const entries = [];
+      Array.from(selectEl.children).forEach(child => {
+        if (child.tagName === 'OPTGROUP') {
+          const groupOpts = Array.from(child.children).filter(c => c.tagName === 'OPTION');
+          entries.push({
+            type: 'group',
+            label: child.label || '',
+            options: groupOpts
+          });
+        } else if (child.tagName === 'OPTION') {
+          entries.push({ type: 'option', option: child });
+        }
+      });
+      return entries;
+    }
+
+    function matchesQuery(opt, rawQuery) {
+      if (!rawQuery) return true;
+      const qNorm = normText(rawQuery);
+      const qDigits = normDigits(rawQuery);
+      const hay = normText((opt.textContent || '') + ' ' + (opt.dataset.search || '') + ' ' + (opt.value || ''));
+      if (qNorm && hay.includes(qNorm)) return true;
+      if (qDigits.length >= 2) {
+        const hayDigits = normDigits((opt.textContent || '') + ' ' + (opt.dataset.search || ''));
+        if (hayDigits.includes(qDigits)) return true;
+      }
+      return false;
+    }
+
+    function renderOptions(query = '') {
+      if (!listEl) return;
+      listEl.innerHTML = '';
+      visibleOptions = [];
+      highlightedIdx = -1;
+
+      const entries = collectEntries();
+      const currentVal = selectEl.value;
+
+      const appendOptionEl = (opt) => {
+        const item = document.createElement('div');
+        item.className = 'ss-option';
+        if (opt.value === currentVal) item.classList.add('is-selected');
+        if (opt.disabled) item.classList.add('is-disabled');
+        item.textContent = (opt.textContent || '').trim();
+        const idx = visibleOptions.length;
+        visibleOptions.push({ opt, el: item });
+        if (opt.value === currentVal) highlightedIdx = idx;
+
+        item.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+          if (opt.disabled) return;
+          selectOption(opt);
+        });
+        listEl.appendChild(item);
+      };
+
+      entries.forEach(entry => {
+        if (entry.type === 'group') {
+          const matched = entry.options.filter(o => matchesQuery(o, query));
+          if (matched.length > 0) {
+            const gEl = document.createElement('div');
+            gEl.className = 'ss-group-label';
+            gEl.textContent = entry.label;
+            listEl.appendChild(gEl);
+            matched.forEach(appendOptionEl);
+          }
+        } else if (matchesQuery(entry.option, query)) {
+          appendOptionEl(entry.option);
+        }
+      });
+
+      if (visibleOptions.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'ss-empty';
+        empty.innerHTML = '<i class="fa-solid fa-magnifying-glass"></i> Aucun résultat trouvé';
+        listEl.appendChild(empty);
+      } else if (highlightedIdx < 0) {
+        highlightedIdx = 0;
+        visibleOptions[0].el.classList.add('is-highlighted');
+      } else {
+        visibleOptions[highlightedIdx].el.classList.add('is-highlighted');
+      }
+    }
+
+    function selectOption(opt) {
+      const prevVal = selectEl.value;
+      nativeValueDesc.set.call(selectEl, opt.value);
+      syncTriggerLabel();
+      instance.close();
+      if (prevVal !== opt.value) {
+        selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      trigger.focus();
+    }
+
+    function positionPanel() {
+      if (!panel) return;
+      const rect = trigger.getBoundingClientRect();
+      const panelWidth = Math.max(rect.width, 240);
+      const maxW = Math.min(panelWidth, window.innerWidth - 16);
+      const left = Math.min(Math.max(8, rect.left), window.innerWidth - maxW - 8);
+      const spaceBelow = window.innerHeight - rect.bottom - 12;
+      const spaceAbove = rect.top - 12;
+      const openUp = spaceBelow < 220 && spaceAbove > spaceBelow;
+
+      panel.style.width = `${maxW}px`;
+      panel.style.left = `${left}px`;
+      if (openUp) {
+        panel.style.top = 'auto';
+        panel.style.bottom = `${window.innerHeight - rect.top + 4}px`;
+      } else {
+        panel.style.bottom = 'auto';
+        panel.style.top = `${rect.bottom + 4}px`;
+      }
+    }
+
+    const instance = {
+      open() {
+        if (trigger.disabled) return;
+        if (activeInstance && activeInstance !== instance) activeInstance.close();
+        if (panel) return;
+
+        panel = document.createElement('div');
+        panel.className = 'ss-panel';
+        panel.innerHTML = `
+          <div class="ss-search-box">
+            <i class="fa-solid fa-magnifying-glass"></i>
+            <input type="text" class="ss-search-input" placeholder="Rechercher (nom, tél, code)..." autocomplete="off">
+          </div>
+          <div class="ss-options-list" role="listbox"></div>
+        `;
+        searchInput = panel.querySelector('.ss-search-input');
+        listEl = panel.querySelector('.ss-options-list');
+
+        document.body.appendChild(panel);
+        renderOptions('');
+        positionPanel();
+
+        trigger.classList.add('is-open');
+        trigger.setAttribute('aria-expanded', 'true');
+        activeInstance = instance;
+
+        // Défiler vers l'option sélectionnée
+        if (highlightedIdx >= 0 && visibleOptions[highlightedIdx]) {
+          visibleOptions[highlightedIdx].el.scrollIntoView({ block: 'nearest' });
+        }
+
+        searchInput.addEventListener('input', () => {
+          renderOptions(searchInput.value);
+          positionPanel();
+        });
+
+        searchInput.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            instance.close();
+            trigger.focus();
+          } else if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            if (!visibleOptions.length) return;
+            if (highlightedIdx >= 0 && visibleOptions[highlightedIdx]) {
+              visibleOptions[highlightedIdx].el.classList.remove('is-highlighted');
+            }
+            highlightedIdx = (highlightedIdx + 1) % visibleOptions.length;
+            visibleOptions[highlightedIdx].el.classList.add('is-highlighted');
+            visibleOptions[highlightedIdx].el.scrollIntoView({ block: 'nearest' });
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            if (!visibleOptions.length) return;
+            if (highlightedIdx >= 0 && visibleOptions[highlightedIdx]) {
+              visibleOptions[highlightedIdx].el.classList.remove('is-highlighted');
+            }
+            highlightedIdx = (highlightedIdx - 1 + visibleOptions.length) % visibleOptions.length;
+            visibleOptions[highlightedIdx].el.classList.add('is-highlighted');
+            visibleOptions[highlightedIdx].el.scrollIntoView({ block: 'nearest' });
+          } else if (e.key === 'Enter') {
+            e.preventDefault();
+            const pick = visibleOptions[highlightedIdx] || visibleOptions[0];
+            if (pick && !pick.opt.disabled) selectOption(pick.opt);
+          }
+        });
+
+        setTimeout(() => searchInput && searchInput.focus(), 10);
+      },
+      close() {
+        if (panel && panel.parentNode) panel.parentNode.removeChild(panel);
+        panel = null;
+        searchInput = null;
+        listEl = null;
+        trigger.classList.remove('is-open');
+        trigger.setAttribute('aria-expanded', 'false');
+        if (activeInstance === instance) activeInstance = null;
+      },
+      sync: syncTriggerLabel,
+      reposition: positionPanel
+    };
+
+    trigger.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (panel) instance.close();
+      else instance.open();
+    });
+
+    selectEl.addEventListener('change', syncTriggerLabel);
+
+    // Observer les ajouts/suppressions d'options (innerHTML, appendChild...)
+    if (typeof MutationObserver !== 'undefined') {
+      const optObserver = new MutationObserver(() => {
+        syncTriggerLabel();
+        if (panel && searchInput) renderOptions(searchInput.value);
+      });
+      optObserver.observe(selectEl, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'label'] });
+    }
+
+    syncTriggerLabel();
+    enhanced.set(selectEl, instance);
+  }
+
+  function init() {
+    document.querySelectorAll('select').forEach(enhanceSelect);
+
+    document.addEventListener('mousedown', (e) => {
+      if (!activeInstance) return;
+      if (e.target.closest('.ss-panel') || e.target.closest('.ss-wrapper')) return;
+      closeActive();
+    });
+
+    window.addEventListener('resize', () => {
+      if (activeInstance) activeInstance.reposition();
+    });
+
+    window.addEventListener('scroll', (e) => {
+      if (!activeInstance) return;
+      if (e.target && e.target.closest && e.target.closest('.ss-panel')) return;
+      activeInstance.reposition();
+    }, true);
+
+    if (typeof MutationObserver !== 'undefined') {
+      const bodyObs = new MutationObserver((mutations) => {
+        for (const m of mutations) {
+          if (m.type !== 'childList' || !m.addedNodes.length) continue;
+          for (const node of m.addedNodes) {
+            if (node.nodeType !== 1) continue;
+            if (node.tagName === 'SELECT') enhanceSelect(node);
+            else if (node.querySelectorAll) node.querySelectorAll('select').forEach(enhanceSelect);
+          }
+        }
+      });
+      bodyObs.observe(document.body, { childList: true, subtree: true });
+    }
+  }
+
+  return { init, enhanceSelect, closeActive };
+})();
+
+function initUniversalSearchableSelects() {
+  SearchableSelectManager.init();
+}
+
+/* Helper réutilisable : appel API avec confirmation in-app en cas de doublon détecté */
+async function apiWithDuplicateConfirm(endpoint, method, payload, entityLabel = 'cet enregistrement') {
+  let res = await api(endpoint, method, payload);
+  if (!res.success && res.duplicate_warning && Array.isArray(res.duplicates) && res.duplicates.length > 0) {
+    const lines = res.duplicates.map(d => {
+      const meta = [d.phone, d.city].filter(Boolean).join(' • ');
+      const why = (d.reasons || []).join(', ');
+      return `• [${d.type}] ${d.name}${meta ? ' (' + meta + ')' : ''} — ${why}`;
+    }).join('\n');
+
+    const proceed = await openAppConfirmDialog({
+      title: 'Doublon potentiel détecté',
+      message: `Un contact similaire existe déjà dans la plateforme :\n\n${lines}\n\nVoulez-vous tout de même enregistrer ${entityLabel} ?\n(Un nouvel identifiant séparé sera attribué.)`,
+      confirmText: 'Continuer et enregistrer',
+      cancelText: 'Annuler',
+      variant: 'warning',
+      icon: 'fa-triangle-exclamation'
+    });
+    if (!proceed) {
+      return { success: false, cancelled: true };
+    }
+    res = await api(endpoint, method, { ...payload, force_duplicate: true });
+  }
+  return res;
+}
 
 /* ==========================================================================
    TABLES RESPONSIVES MOBILES UNIVERSELLES (ZÉRO SCROLL HORIZONTAL <= 900px)
@@ -394,7 +810,8 @@ async function setRolePreview(targetRole) {
     if (activeTabId === 'tab-settings-users') renderUsersManagementSection();
     if (activeTabId === 'tab-settings-permissions') renderPermissionsMatrixPage();
     if (activeTabId === 'tab-commerciaux') loadCommerciaux();
-    if (activeTabId === 'tab-partners') { renderClientsTable(clientsList); renderSuppliersTable(suppliersList); }
+    if (activeTabId === 'tab-partners') { renderClientsTable(clientsList); }
+    if (activeTabId === 'tab-suppliers') { renderSuppliersTable(suppliersList); }
   }
 }
 
@@ -2048,6 +2465,7 @@ function canAccessTab(tabId) {
       'tab-pos': hasPermission('pos.sell'),
       'tab-orders': hasPermission('orders.manage'),
       'tab-partners': hasPermission('clients.manage') || hasPermission('credits.collect'),
+      'tab-suppliers': hasPermission('clients.manage') || hasPermission('orders.manage') || hasPermission('stock.entry'),
       'tab-stock': hasPermission('stock.entry') || hasPermission('products.create_edit'),
       'tab-quotes': hasPermission('quotes.manage'),
       'tab-sales-history': hasPermission('pos.sell'),
@@ -2070,6 +2488,7 @@ function canAccessTab(tabId) {
     case 'tab-pos': return hasPermission('pos.sell');
     case 'tab-orders': return hasPermission('orders.manage');
     case 'tab-partners': return hasPermission('clients.manage') || hasPermission('credits.collect');
+    case 'tab-suppliers': return hasPermission('clients.manage') || hasPermission('orders.manage') || hasPermission('stock.entry');
     case 'tab-stock': return true;
     case 'tab-quotes': return hasPermission('quotes.manage');
     case 'tab-sales-history': return hasPermission('pos.sell') || hasPermission('caisse.manage') || hasPermission('dashboard.view');
@@ -2139,15 +2558,16 @@ function switchTab(tabId) {
 
   const isComm = currentUser && effectiveRole === 'commercial';
   const titles = {
-    'tab-pos': '⚡ Vente (Stock & Commandes)',
+    'tab-pos': '⚡ Vendre',
     'tab-orders': '🚚 Commandes Fournisseurs & Approvisionnements',
     'tab-commerciaux': isComm ? '🤝 Mon Espace Commercial & Commissions' : '🤝 Commerciaux & Apporteurs d\'Affaires',
     'tab-quotes': '📜 Devis & Factures Proformas',
-    'tab-stock': '📦 Stock & Réceptions Fournisseurs',
+    'tab-stock': '📦 Gestion des stocks',
     'tab-sales-history': '🧾 Historique des Ventes & Encaissements',
     'tab-stock-history': '📦 Mouvements & Historique de Stock',
     'tab-caisse': '💵 Caisse & Règlements Journaliers',
-    'tab-partners': '👥 Clients, Crédits & Fournisseurs',
+    'tab-partners': '👥 Clients, Crédits & Mensualités',
+    'tab-suppliers': '🏭 Fournisseurs & Usines Partenaires',
     'tab-actionnariat': '🤝 Actionnariat & Contributions des Partenaires',
     'tab-depenses': '💸 Dépenses & Charges d\'Exploitation',
     'tab-comptabilite': '📒 Comptabilité Générale & Trésorerie',
@@ -2169,7 +2589,14 @@ function switchTab(tabId) {
   if (tabId === 'tab-sales-history') loadSalesHistory();
   if (tabId === 'tab-stock-history') loadStockMovements();
   if (tabId === 'tab-caisse') loadDailyCash();
-  if (tabId === 'tab-partners') { loadClients(); loadSuppliers(); loadClientCredits(); }
+  if (tabId === 'tab-partners') { loadClients(); loadClientCredits(); }
+  if (tabId === 'tab-suppliers') {
+    const listView = document.getElementById('viewPartnersSuppliers');
+    const detailView = document.getElementById('viewPartnersSupplierDetail');
+    if (listView) listView.style.display = 'block';
+    if (detailView) detailView.style.display = 'none';
+    loadSuppliers();
+  }
   if (tabId === 'tab-actionnariat') loadActionnariatTab();
   if (tabId === 'tab-depenses') loadExpensesTab();
   if (tabId === 'tab-comptabilite') loadAccounting();
@@ -2192,6 +2619,7 @@ function switchTab(tabId) {
     'tab-sales-history': 'historique-ventes',
     'tab-stock-history': 'historique-stock',
     'tab-partners': 'clients',
+    'tab-suppliers': 'fournisseurs',
     'tab-actionnariat': 'actionnariat',
     'tab-depenses': 'depenses',
     'tab-comptabilite': 'comptabilite',
@@ -3554,8 +3982,8 @@ function handleAppRouting() {
 
     case 'fournisseurs':
     case 'suppliers':
-      switchTab('tab-partners');
-      switchPartnersSubtab('suppliers');
+    case 'tab-suppliers':
+      switchTab('tab-suppliers');
       break;
 
     case 'fournisseur-detail':
@@ -3688,8 +4116,47 @@ async function loadClients() {
   }
 }
 
+function resolveSelectedBuyerObject(rawVal) {
+  const val = String(rawVal || '').trim();
+  if (val.startsWith('SUP:')) {
+    const supId = val.slice(4);
+    const sup = (suppliersList || []).find(s => s.id === supId);
+    if (sup) {
+      return {
+        id: 'SUP:' + sup.id,
+        name: sup.name,
+        phone: sup.phone || '',
+        city: sup.city || 'Douala',
+        niu: sup.contribuable || '',
+        buyer_source_type: 'supplier',
+        source_entity_id: sup.id
+      };
+    }
+  }
+  if (val.startsWith('COM:')) {
+    const commId = val.slice(4);
+    const comm = (commerciauxList || []).find(c => c.id === commId);
+    if (comm) {
+      return {
+        id: 'COM:' + comm.id,
+        name: comm.name,
+        phone: comm.phone || '',
+        city: 'Douala',
+        niu: '',
+        buyer_source_type: 'commercial',
+        source_entity_id: comm.id
+      };
+    }
+  }
+  return (clientsList || []).find(c => c.id === val) || null;
+}
+
 function populateClientSelects() {
   const selects = ['posClientSelect', 'orderClientSelect', 'creditClientSelect', 'quoteClientSelect'];
+  const linkedClientIds = new Set((clientsList || []).map(c => c.id));
+  const linkedSupplierIds = new Set((clientsList || []).map(c => c.linked_supplier_id).filter(Boolean));
+  const linkedCommIds = new Set((clientsList || []).map(c => c.linked_commercial_id).filter(Boolean));
+
   selects.forEach(id => {
     const el = document.getElementById(id);
     if (!el) return;
@@ -3703,15 +4170,66 @@ function populateClientSelects() {
       el.appendChild(defaultOpt);
     }
 
-    clientsList.forEach(c => {
+    const includeAllContacts = (id === 'posClientSelect' || id === 'creditClientSelect' || id === 'quoteClientSelect');
+
+    // Groupe 1 : Clients enregistrés
+    const grpClients = document.createElement('optgroup');
+    grpClients.label = '👥 Clients enregistrés';
+    (clientsList || []).forEach(c => {
       const opt = document.createElement('option');
       opt.value = c.id;
-      opt.innerText = `${c.name} (${c.phone || c.city || 'Douala'})`;
-      el.appendChild(opt);
+      const phonePart = c.phone ? ` — ${c.phone}` : '';
+      const cityPart = c.city ? ` (${c.city})` : '';
+      opt.innerText = `${c.name}${phonePart}${cityPart}`;
+      const digits = String(c.phone || '').replace(/\D/g, '');
+      opt.dataset.search = `${c.name || ''} ${c.phone || ''} ${digits} ${c.city || ''} ${c.address || ''} ${c.niu || ''} client`;
+      grpClients.appendChild(opt);
     });
+    el.appendChild(grpClients);
 
-    if (currentVal && clientsList.some(c => c.id === currentVal)) {
+    if (includeAllContacts) {
+      // Groupe 2 : Fournisseurs & Usines (vente possible -> ajout auto en client)
+      const availSuppliers = (suppliersList || []).filter(s => !linkedSupplierIds.has(s.id));
+      if (availSuppliers.length > 0) {
+        const grpSup = document.createElement('optgroup');
+        grpSup.label = '🏭 Fournisseurs & Usines (ajout auto en client à la vente)';
+        availSuppliers.forEach(s => {
+          const opt = document.createElement('option');
+          opt.value = 'SUP:' + s.id;
+          const phonePart = s.phone ? ` — ${s.phone}` : '';
+          opt.innerText = `🏭 ${s.name}${phonePart} (${s.city || 'Fournisseur'}) [Fournisseur]`;
+          const digits = String(s.phone || '').replace(/\D/g, '');
+          opt.dataset.search = `${s.name || ''} ${s.phone || ''} ${digits} ${s.city || ''} ${s.category || ''} ${s.contribuable || ''} fournisseur usine`;
+          grpSup.appendChild(opt);
+        });
+        el.appendChild(grpSup);
+      }
+
+      // Groupe 3 : Commerciaux & Apporteurs (vente possible -> ajout auto en client)
+      const availComms = (commerciauxList || []).filter(cm =>
+        !linkedCommIds.has(cm.id) && !(cm.client_id && linkedClientIds.has(cm.client_id))
+      );
+      if (availComms.length > 0) {
+        const grpComm = document.createElement('optgroup');
+        grpComm.label = '🤝 Commerciaux & Apporteurs (ajout auto en client à la vente)';
+        availComms.forEach(cm => {
+          const opt = document.createElement('option');
+          opt.value = 'COM:' + cm.id;
+          const phonePart = cm.phone ? ` — ${cm.phone}` : '';
+          const codePart = cm.code_promo ? ` (${cm.code_promo})` : '';
+          opt.innerText = `🤝 ${cm.name}${phonePart}${codePart} [Commercial]`;
+          const digits = String(cm.phone || '').replace(/\D/g, '');
+          opt.dataset.search = `${cm.name || ''} ${cm.phone || ''} ${digits} ${cm.code_promo || ''} ${cm.profession || ''} commercial apporteur`;
+          grpComm.appendChild(opt);
+        });
+        el.appendChild(grpComm);
+      }
+    }
+
+    if (currentVal && Array.from(el.options).some(o => o.value === currentVal)) {
       el.value = currentVal;
+    } else if (el.options.length > 0) {
+      el.value = el.options[0].value;
     }
   });
 }
@@ -3805,6 +4323,7 @@ async function loadSuppliers() {
   if (res.success && res.suppliers) {
     suppliersList = res.suppliers;
     populateSupplierSelects();
+    populateClientSelects();
     renderSuppliersTable(suppliersList);
   }
 }
@@ -3920,7 +4439,8 @@ async function submitQuickClient() {
   }
 
   const payload = { name, phone, city, address, niu };
-  const res = await api('/api/clients', 'POST', payload);
+  const res = await apiWithDuplicateConfirm('/api/clients', 'POST', payload, `le client « ${name} »`);
+  if (res.cancelled) return;
 
   if (res.success && res.client) {
     const newClient = res.client;
@@ -3982,7 +4502,8 @@ async function submitQuickSupplier() {
   }
 
   const payload = { name, phone, city, category, contribuable };
-  const res = await api('/api/suppliers', 'POST', payload);
+  const res = await apiWithDuplicateConfirm('/api/suppliers', 'POST', payload, `le fournisseur « ${name} »`);
+  if (res.cancelled) return;
 
   if (res.success && res.supplier) {
     const newSup = res.supplier;
@@ -4008,6 +4529,7 @@ async function loadPosCatalog() {
   const res = await api('/api/products');
   if (res.success && res.products) {
     productsList = res.products;
+    populateCategorySelects();
     renderPosCatalog(productsList);
     populateProductSelects();
     checkStockAlerts();
@@ -4379,12 +4901,13 @@ async function verifyPosCommercialCode() {
   try {
     const res = await api(`/api/commerciaux/check-code/${encodeURIComponent(code)}`);
     if (res.success && res.commercial) {
-      // Vérifier l'anti-auto-parrainage par rapport au client acheteur sélectionné
+      // Vérifier l'anti-auto-parrainage par rapport à l'acheteur sélectionné (Client, Fournisseur ou Commercial)
       const buyerId = document.getElementById('posClientSelect')?.value || '';
-      const buyerObj = (clientsList || []).find(cl => cl.id === buyerId);
+      const buyerObj = resolveSelectedBuyerObject(buyerId);
       const buyerPhone = buyerObj && buyerObj.phone ? String(buyerObj.phone).replace(/\D/g, '') : '';
       const commPhone = res.commercial.phone ? String(res.commercial.phone).replace(/\D/g, '') : '';
       const isSelfReferral = Boolean(
+        (buyerId === ('COM:' + res.commercial.id)) ||
         (res.commercial.client_id && buyerId && res.commercial.client_id === buyerId) ||
         (res.commercial.client_id && buyerPhone && buyerPhone.length >= 8 && buyerPhone === commPhone)
       );
@@ -4682,9 +5205,9 @@ async function confirmCreditSaleExecution() {
   if (!pendingCreditSaleData) return;
 
   const clientId = document.getElementById('creditClientSelect').value;
-  const clientObj = clientsList.find(c => c.id === clientId);
-  if (!clientObj || clientObj.name === 'Client Comptoir Particulier') {
-    showAppToast("Client nominatif requis", "Pour une vente à crédit, veuillez sélectionner ou créer une fiche client nominative avec son numéro de téléphone.", "warning", 4500);
+  const clientObj = resolveSelectedBuyerObject(clientId);
+  if (!clientObj || clientObj.name === 'Client Comptoir Particulier' || clientObj.is_default || clientObj.id === 'CLI-001') {
+    showAppToast("Client nominatif requis", "Pour une vente à crédit, veuillez sélectionner un client, fournisseur ou commercial nominatif (ou créer une fiche client).", "warning", 4500);
     return;
   }
 
@@ -4725,6 +5248,9 @@ async function confirmCreditSaleExecution() {
     await loadPosCatalog();
     await loadDailyCash();
     await loadClients();
+    if (res.auto_created_client) {
+      showAppToast("Ajouté aux Clients", `« ${res.auto_created_client.name} » a été automatiquement ajouté à la liste des clients.`, "info", 4500);
+    }
 
     showAppToast(
       "Vente à Crédit Enregistrée",
@@ -4760,7 +5286,7 @@ async function executeDirectSale() {
   if (!validatePosCartManualPrices()) return;
 
   const clientId = document.getElementById('posClientSelect').value;
-  const clientObj = clientsList.find(c => c.id === clientId) || { name: "Client Comptoir Particulier" };
+  const clientObj = resolveSelectedBuyerObject(clientId) || { name: "Client Comptoir Particulier" };
   const mode = document.querySelector('input[name="directPayMode"]:checked')?.value || 'especes';
   const discount = parseFloat(document.getElementById('posDiscountInput').value) || 0;
   const motifRemise = document.getElementById('posDiscountMotifInput').value.trim();
@@ -4836,6 +5362,10 @@ async function executeDirectSale() {
         await loadPosCatalog();
         await loadDailyCash();
         await loadCommerciaux();
+        if (res.auto_created_client) {
+          await loadClients();
+          showAppToast("Ajouté aux Clients", `« ${res.auto_created_client.name} » a été automatiquement ajouté à la liste des clients.`, "info", 4500);
+        }
 
         showAppToast(
           "Vente Enregistrée",
@@ -4871,10 +5401,10 @@ async function saveCartAsQuote() {
   }
   if (!validatePosCartManualPrices()) return;
 
-  // Client actif sélectionné au comptoir
+  // Client actif sélectionné (Client, Fournisseur ou Commercial)
   const clientSel = document.getElementById('posClientSelect');
   const clientId = clientSel ? clientSel.value : '';
-  const client = clientsList.find(c => c.id === clientId) || {
+  const client = resolveSelectedBuyerObject(clientId) || {
     id: "CLI-COMPTOIR",
     name: "Client Comptoir Particulier",
     phone: "",
@@ -4956,6 +5486,10 @@ async function saveCartAsQuote() {
   const res = await api('/api/quotes', 'POST', payload);
   if (res.success && res.quote) {
     exitPosQuoteMode();
+    if (res.auto_created_client) {
+      await loadClients();
+      showAppToast("Ajouté aux Clients", `« ${res.auto_created_client.name} » a été automatiquement ajouté à la liste des clients.`, "info", 4500);
+    }
     if (typeof loadQuotes === 'function') {
       await loadQuotes();
     }
@@ -5847,29 +6381,28 @@ function toggleProdTypeFields() {
 }
 
 function calculateSellMargins() {
-  const buyHt = Number(document.getElementById('prodBuyPriceInput')?.value) || 0;
-  const sellDetailTtc = Number(document.getElementById('prodSellDetailTtcInput')?.value) || 0;
-  const sellGrosTtc = Number(document.getElementById('prodSellGrosTtcInput')?.value) || 0;
+  const buyPrice = Number(document.getElementById('prodBuyPriceInput')?.value) || 0;
+  const sellDetail = Number(document.getElementById('prodSellDetailTtcInput')?.value) || 0;
+  const sellGros = Number(document.getElementById('prodSellGrosTtcInput')?.value) || 0;
 
-  const tvaRate = companySettings ? ((companySettings.tva_rate || 19.25) / 100) : 0.1925;
-  const detailHt = Math.round(sellDetailTtc / (1 + tvaRate));
-  const grosHt = Math.round(sellGrosTtc / (1 + tvaRate));
+  // Marge commerciale directe = Prix de vente − Prix d'achat (clair, sans déduction TVA cachée)
+  const marginDetail = sellDetail > 0 ? Math.round(sellDetail - buyPrice) : 0;
+  const marginGros = sellGros > 0 ? Math.round(sellGros - buyPrice) : 0;
 
-  const marginDetail = detailHt - buyHt;
-  const marginGros = grosHt - buyHt;
-
-  const pctDetail = buyHt > 0 ? Math.round((marginDetail / buyHt) * 100) : 0;
-  const pctGros = buyHt > 0 ? Math.round((marginGros / buyHt) * 100) : 0;
+  const pctDetail = (buyPrice > 0 && sellDetail > 0) ? Math.round((marginDetail / buyPrice) * 100) : 0;
+  const pctGros = (buyPrice > 0 && sellGros > 0) ? Math.round((marginGros / buyPrice) * 100) : 0;
 
   const elDetail = document.getElementById('marginDetailDisplay');
   const elGros = document.getElementById('marginGrosDisplay');
 
   if (elDetail) {
-    elDetail.innerText = `${marginDetail.toLocaleString()} FCFA (${pctDetail}%)`;
+    const signD = marginDetail > 0 ? '+' : '';
+    elDetail.innerText = sellDetail > 0 ? `${signD}${marginDetail.toLocaleString()} FCFA (${signD}${pctDetail}%)` : '—';
     elDetail.style.color = marginDetail >= 0 ? '#15803d' : '#dc2626';
   }
   if (elGros) {
-    elGros.innerText = `${marginGros.toLocaleString()} FCFA (${pctGros}%)`;
+    const signG = marginGros > 0 ? '+' : '';
+    elGros.innerText = sellGros > 0 ? `${signG}${marginGros.toLocaleString()} FCFA (${signG}${pctGros}%)` : '—';
     elGros.style.color = marginGros >= 0 ? '#0f766e' : '#dc2626';
   }
 }
@@ -8498,14 +9031,42 @@ async function deleteCategory(catId) {
 }
 
 function populateCategorySelects() {
+  // 1. Sélecteur de catégorie sur la fiche article (modalNewProduct)
   const prodCat = document.getElementById('prodCategorySelect');
   if (prodCat && categoriesList.length > 0) {
     const curVal = prodCat.value;
     prodCat.innerHTML = categoriesList.map(c => `
-      <option value="${c.id}">${c.name}</option>
+      <option value="${c.id}" data-search="${escapeDialogHtml((c.name || '') + ' ' + (c.type || ''))}">${escapeDialogHtml(c.name)}</option>
     `).join('');
     if (curVal && categoriesList.some(c => c.id === curVal)) {
       prodCat.value = curVal;
+    }
+  }
+
+  // 2. Sélecteur "Toutes catégories" sur la page Vendre (#posCatSelect)
+  const posCat = document.getElementById('posCatSelect');
+  if (posCat) {
+    const curVal = posCat.value || 'all';
+    const catMap = new Map();
+    (categoriesList || []).forEach(c => {
+      if (c && c.id) catMap.set(c.id, { id: c.id, name: c.name || c.id, type: c.type || '' });
+    });
+    // Inclure aussi toute catégorie présente sur les articles en stock même si absente de categoriesList
+    (productsList || []).forEach(p => {
+      if (p && p.category_id && !catMap.has(p.category_id)) {
+        catMap.set(p.category_id, { id: p.category_id, name: p.category_id, type: p.type || '' });
+      }
+    });
+
+    const opts = ['<option value="all" data-search="toutes categories all">Toutes catégories</option>'];
+    catMap.forEach(c => {
+      opts.push(`<option value="${escapeDialogHtml(c.id)}" data-search="${escapeDialogHtml(c.name + ' ' + c.type + ' ' + c.id)}">${escapeDialogHtml(c.name)}</option>`);
+    });
+    posCat.innerHTML = opts.join('');
+    if (curVal && Array.from(posCat.options).some(o => o.value === curVal)) {
+      posCat.value = curVal;
+    } else {
+      posCat.value = 'all';
     }
   }
 }
@@ -9038,6 +9599,7 @@ async function loadCommerciaux() {
     const res = await api('/api/commerciaux');
     if (res.success) {
       commerciauxList = res.commerciaux || [];
+      populateClientSelects();
       if (currentUser && getEffectiveViewRole() === 'commercial') {
         renderCommercialPersonalDashboard();
       } else {
@@ -9294,12 +9856,10 @@ async function submitCommercialEdit() {
   }
 
   const payload = { name, phone, profession, code_promo, taux_commission: taux, statut, notes };
-  let res;
-  if (id) {
-    res = await api(`/api/commerciaux/${id}`, 'PUT', payload);
-  } else {
-    res = await api('/api/commerciaux', 'POST', payload);
-  }
+  const res = id
+    ? await apiWithDuplicateConfirm(`/api/commerciaux/${id}`, 'PUT', payload, `le commercial « ${name} »`)
+    : await apiWithDuplicateConfirm('/api/commerciaux', 'POST', payload, `le commercial « ${name} »`);
+  if (res.cancelled) return;
 
   if (res.success) {
     closeCommercialEditModal();
@@ -9706,15 +10266,11 @@ function openSupplierDetailPage(supplierId, pushHash = true) {
 
   activeDetailSupplierId = supplier.id;
 
-  // Basculer sur tab-partners
-  switchTab('tab-partners');
+  // Basculer sur la page dédiée Fournisseurs
+  switchTab('tab-suppliers');
 
-  // Masquer les autres sous-vues
-  const subViews = ['viewPartnersClients', 'viewPartnersCredits', 'viewPartnersLayaways', 'viewPartnersSuppliers', 'viewPartnersClientDetail'];
-  subViews.forEach(v => {
-    const el = document.getElementById(v);
-    if (el) el.style.display = 'none';
-  });
+  const supListView = document.getElementById('viewPartnersSuppliers');
+  if (supListView) supListView.style.display = 'none';
 
   const detailView = document.getElementById('viewPartnersSupplierDetail');
   if (detailView) detailView.style.display = 'flex';
@@ -9908,15 +10464,18 @@ async function loadClientCredits() {
 }
 
 function switchPartnersSubtab(subtab) {
+  if (subtab === 'suppliers') {
+    switchTab('tab-suppliers');
+    return;
+  }
+
   const views = [
     'viewPartnersClients',
     'viewPartnersCredits',
     'viewPartnersLayaways',
-    'viewPartnersSuppliers',
-    'viewPartnersClientDetail',
-    'viewPartnersSupplierDetail'
+    'viewPartnersClientDetail'
   ];
-  const btns = ['btnSubtabClients', 'btnSubtabCredits', 'btnSubtabLayaways', 'btnSubtabSuppliers'];
+  const btns = ['btnSubtabClients', 'btnSubtabCredits', 'btnSubtabLayaways'];
 
   views.forEach(v => {
     const el = document.getElementById(v);
@@ -10474,12 +11033,13 @@ async function editClientQuick(clientId) {
   });
   if (!form) return;
 
-  const res = await api(`/api/clients/${clientId}`, 'PUT', {
+  const res = await apiWithDuplicateConfirm(`/api/clients/${clientId}`, 'PUT', {
     name: form.name.trim(),
     phone: form.phone.trim(),
     city: form.city.trim(),
     address: form.address.trim()
-  });
+  }, `la fiche client « ${form.name.trim()} »`);
+  if (res.cancelled) return;
   if (res.success) {
     await loadClients();
     showAppToast("Client Mis à Jour", res.message, "success", 3500);
@@ -10523,12 +11083,13 @@ async function editSupplierQuick(supplierId) {
   });
   if (!form) return;
 
-  const res = await api(`/api/suppliers/${supplierId}`, 'PUT', {
+  const res = await apiWithDuplicateConfirm(`/api/suppliers/${supplierId}`, 'PUT', {
     name: form.name.trim(),
     phone: form.phone.trim(),
     city: form.city.trim(),
     category: form.category.trim()
-  });
+  }, `la fiche fournisseur « ${form.name.trim()} »`);
+  if (res.cancelled) return;
   if (res.success) {
     await loadSuppliers();
     showAppToast("Fournisseur Mis à Jour", res.message, "success", 3500);

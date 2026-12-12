@@ -1173,6 +1173,145 @@ app.get('/api/clients', (req, res) => {
   res.json({ success: true, clients: DB.getClients() });
 });
 
+// ==========================================
+// HELPERS : DÉTECTION DE DOUBLONS & PROMOTION AUTO CLIENT
+// ==========================================
+function normalizeContactName(val) {
+  return String(val || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function normalizeContactPhone(val) {
+  const digits = String(val || '').replace(/\D/g, '');
+  return digits.length >= 9 ? digits.slice(-9) : digits;
+}
+
+function generateUniqueRecordId(prefix, existingList) {
+  const ids = new Set((existingList || []).map(x => String(x.id || '')));
+  let candidate = `${prefix}${Date.now()}`;
+  let salt = 1;
+  while (ids.has(candidate)) {
+    candidate = `${prefix}${Date.now()}-${salt++}`;
+  }
+  return candidate;
+}
+
+function findContactDuplicates({ entityType, excludeId = null, name = '', phone = '', niu = '', contribuable = '' }) {
+  const targetName = normalizeContactName(name);
+  const targetPhone = normalizeContactPhone(phone);
+  const targetTax = normalizeContactName(niu || contribuable);
+  const matches = [];
+
+  const scan = (list, typeLabel, typeKey) => {
+    (list || []).forEach(item => {
+      if (typeKey === entityType && excludeId && item.id === excludeId) return;
+      if (typeKey === 'client' && (item.is_default || item.id === 'CLI-001')) return;
+      const reasons = [];
+      if (targetName && targetName.length >= 2 && normalizeContactName(item.name) === targetName) {
+        reasons.push('même nom');
+      }
+      const itemPhone = normalizeContactPhone(item.phone);
+      if (targetPhone && targetPhone.length >= 6 && itemPhone && itemPhone === targetPhone) {
+        reasons.push('même numéro de téléphone');
+      }
+      const itemTax = normalizeContactName(item.niu || item.contribuable);
+      if (targetTax && targetTax.length >= 4 && itemTax && itemTax === targetTax) {
+        reasons.push('même NIU / Contribuable');
+      }
+      if (reasons.length > 0) {
+        matches.push({
+          type: typeLabel,
+          id: item.id,
+          name: item.name,
+          phone: item.phone || '',
+          city: item.city || '',
+          reasons
+        });
+      }
+    });
+  };
+
+  scan(DB.getClients(), 'Client', 'client');
+  scan(DB.getSuppliers(), 'Fournisseur', 'supplier');
+  scan(DB.getCommerciaux(), 'Commercial', 'commercial');
+  return matches;
+}
+
+function resolveOrAutoPromoteBuyerClient(rawClient, authUser) {
+  if (!rawClient) {
+    return { client: { id: 'CLI-001', name: 'Client Comptoir Particulier' }, autoCreated: null };
+  }
+  const rawId = String(rawClient.id || '');
+  const isSupplierBuyer = rawClient.buyer_source_type === 'supplier' || rawId.startsWith('SUP:');
+  const isCommercialBuyer = rawClient.buyer_source_type === 'commercial' || rawId.startsWith('COM:');
+  if (!isSupplierBuyer && !isCommercialBuyer) {
+    return { client: rawClient, autoCreated: null };
+  }
+
+  const clients = DB.getClients();
+  let sourceRecord = null;
+  let originLabel = '';
+  let linkField = '';
+
+  if (isSupplierBuyer) {
+    const supId = rawClient.source_entity_id || rawId.replace(/^SUP:/, '');
+    sourceRecord = DB.getSuppliers().find(s => s.id === supId) || rawClient;
+    originLabel = 'Fournisseur';
+    linkField = 'linked_supplier_id';
+  } else {
+    const commId = rawClient.source_entity_id || rawId.replace(/^COM:/, '');
+    sourceRecord = DB.getCommerciaux().find(c => c.id === commId) || rawClient;
+    originLabel = 'Commercial';
+    linkField = 'linked_commercial_id';
+  }
+
+  const srcId = sourceRecord.id || (rawClient.source_entity_id || '');
+  const srcNameKey = normalizeContactName(sourceRecord.name || rawClient.name);
+  const srcPhoneKey = normalizeContactPhone(sourceRecord.phone || rawClient.phone);
+
+  // Vérifier si cette personne existe déjà dans la liste des clients
+  const existing = clients.find(c => {
+    if (c.is_default || c.id === 'CLI-001') return false;
+    if (srcId && c[linkField] === srcId) return true;
+    if (isCommercialBuyer && sourceRecord.client_id && c.id === sourceRecord.client_id) return true;
+    const sameName = srcNameKey && normalizeContactName(c.name) === srcNameKey;
+    const samePhone = srcPhoneKey && srcPhoneKey.length >= 6 && normalizeContactPhone(c.phone) === srcPhoneKey;
+    return sameName && (!srcPhoneKey || samePhone);
+  });
+
+  if (existing) {
+    return { client: existing, autoCreated: null };
+  }
+
+  const newClient = {
+    id: generateUniqueRecordId("CLI-", clients),
+    name: (sourceRecord.name || rawClient.name || 'Client').trim(),
+    phone: (sourceRecord.phone || rawClient.phone || '').trim(),
+    niu: (sourceRecord.contribuable || sourceRecord.niu || rawClient.niu || '').trim(),
+    city: (sourceRecord.city || rawClient.city || 'Douala').trim(),
+    address: (sourceRecord.address || rawClient.address || '').trim(),
+    credit_limit: 0,
+    solde: 0,
+    source_origin: isSupplierBuyer ? 'FOURNISSEUR' : 'COMMERCIAL',
+    [linkField]: srcId,
+    created_at: new Date().toISOString()
+  };
+
+  clients.push(newClient);
+  DB.saveClients(clients);
+  DB.logAudit(
+    authUser,
+    "CREATION_CLIENT",
+    `Ajout automatique en client lors d'une vente : ${newClient.name} (issu du répertoire ${originLabel}${newClient.phone ? ' — ' + newClient.phone : ''})`,
+    "CLIENTS"
+  );
+
+  return { client: newClient, autoCreated: newClient };
+}
+
 app.post('/api/clients', (req, res) => {
   const authUser = getAuthUser(req);
   if (!userHasPermission(authUser, 'clients.manage')) {
@@ -1183,15 +1322,31 @@ app.post('/api/clients', (req, res) => {
   if (!name) {
     return res.status(400).json({ success: false, message: "Le nom du client est obligatoire." });
   }
+  const phone = (req.body.phone || '').trim();
+  const niu = (req.body.niu || '').trim();
+
+  if (!req.body.force_duplicate) {
+    const duplicates = findContactDuplicates({ entityType: 'client', name, phone, niu });
+    if (duplicates.length > 0) {
+      return res.status(409).json({
+        success: false,
+        duplicate_warning: true,
+        duplicates,
+        message: "Un contact similaire existe déjà dans la plateforme."
+      });
+    }
+  }
+
   const newClient = {
-    id: "CLI-" + Date.now(),
+    id: generateUniqueRecordId("CLI-", clients),
     name: name,
-    phone: (req.body.phone || '').trim(),
-    niu: (req.body.niu || '').trim(),
+    phone: phone,
+    niu: niu,
     city: (req.body.city || 'Douala').trim(),
     address: (req.body.address || '').trim(),
     credit_limit: Number(req.body.credit_limit) || 0,
-    solde: 0
+    solde: 0,
+    created_at: new Date().toISOString()
   };
   clients.push(newClient);
   DB.saveClients(clients);
@@ -1208,13 +1363,36 @@ app.put('/api/clients/:id', (req, res) => {
   const idx = clients.findIndex(c => c.id === req.params.id);
   if (idx === -1) return res.status(404).json({ success: false, message: "Client introuvable." });
 
-  const { name, phone, niu, city, address, credit_limit } = req.body || {};
+  const { name, phone, niu, city, address, credit_limit, force_duplicate } = req.body || {};
   if (name !== undefined && !String(name).trim()) {
     return res.status(400).json({ success: false, message: "Le nom du client est obligatoire." });
   }
-  if (name !== undefined) clients[idx].name = String(name).trim();
-  if (phone !== undefined) clients[idx].phone = String(phone).trim();
-  if (niu !== undefined) clients[idx].niu = String(niu).trim();
+
+  const nextName = name !== undefined ? String(name).trim() : clients[idx].name;
+  const nextPhone = phone !== undefined ? String(phone).trim() : (clients[idx].phone || '');
+  const nextNiu = niu !== undefined ? String(niu).trim() : (clients[idx].niu || '');
+
+  if (!force_duplicate) {
+    const duplicates = findContactDuplicates({
+      entityType: 'client',
+      excludeId: clients[idx].id,
+      name: nextName,
+      phone: nextPhone,
+      niu: nextNiu
+    });
+    if (duplicates.length > 0) {
+      return res.status(409).json({
+        success: false,
+        duplicate_warning: true,
+        duplicates,
+        message: "Un contact similaire existe déjà dans la plateforme."
+      });
+    }
+  }
+
+  clients[idx].name = nextName;
+  clients[idx].phone = nextPhone;
+  clients[idx].niu = nextNiu;
   if (city !== undefined) clients[idx].city = String(city).trim();
   if (address !== undefined) clients[idx].address = String(address).trim();
   if (credit_limit !== undefined) clients[idx].credit_limit = Number(credit_limit) || 0;
@@ -1383,13 +1561,28 @@ app.post('/api/suppliers', (req, res) => {
   if (!name) {
     return res.status(400).json({ success: false, message: "Le nom du fournisseur est obligatoire." });
   }
+  const phone = (req.body.phone || '').trim();
+  const contribuable = (req.body.contribuable || '').trim();
+
+  if (!req.body.force_duplicate) {
+    const duplicates = findContactDuplicates({ entityType: 'supplier', name, phone, contribuable });
+    if (duplicates.length > 0) {
+      return res.status(409).json({
+        success: false,
+        duplicate_warning: true,
+        duplicates,
+        message: "Un contact similaire existe déjà dans la plateforme."
+      });
+    }
+  }
+
   const newSupplier = {
-    id: "FOURN-" + Date.now(),
+    id: generateUniqueRecordId("FOURN-", suppliers),
     name: name,
-    phone: (req.body.phone || '').trim(),
+    phone: phone,
     city: (req.body.city || 'Douala').trim(),
     category: (req.body.category || 'Matériaux de construction').trim(),
-    contribuable: (req.body.contribuable || '').trim(),
+    contribuable: contribuable,
     created_at: new Date().toISOString(),
     created_by: authUser ? authUser.name : "Système"
   };
@@ -1408,15 +1601,38 @@ app.put('/api/suppliers/:id', (req, res) => {
   const idx = suppliers.findIndex(s => s.id === req.params.id);
   if (idx === -1) return res.status(404).json({ success: false, message: "Fournisseur introuvable." });
 
-  const { name, phone, city, category, contribuable } = req.body || {};
+  const { name, phone, city, category, contribuable, force_duplicate } = req.body || {};
   if (name !== undefined && !String(name).trim()) {
     return res.status(400).json({ success: false, message: "Le nom du fournisseur est obligatoire." });
   }
-  if (name !== undefined) suppliers[idx].name = String(name).trim();
-  if (phone !== undefined) suppliers[idx].phone = String(phone).trim();
+
+  const nextName = name !== undefined ? String(name).trim() : suppliers[idx].name;
+  const nextPhone = phone !== undefined ? String(phone).trim() : (suppliers[idx].phone || '');
+  const nextTax = contribuable !== undefined ? String(contribuable).trim() : (suppliers[idx].contribuable || '');
+
+  if (!force_duplicate) {
+    const duplicates = findContactDuplicates({
+      entityType: 'supplier',
+      excludeId: suppliers[idx].id,
+      name: nextName,
+      phone: nextPhone,
+      contribuable: nextTax
+    });
+    if (duplicates.length > 0) {
+      return res.status(409).json({
+        success: false,
+        duplicate_warning: true,
+        duplicates,
+        message: "Un contact similaire existe déjà dans la plateforme."
+      });
+    }
+  }
+
+  suppliers[idx].name = nextName;
+  suppliers[idx].phone = nextPhone;
+  suppliers[idx].contribuable = nextTax;
   if (city !== undefined) suppliers[idx].city = String(city).trim();
   if (category !== undefined) suppliers[idx].category = String(category).trim();
-  if (contribuable !== undefined) suppliers[idx].contribuable = String(contribuable).trim();
 
   DB.saveSuppliers(suppliers);
   DB.logAudit(authUser, "MODIFICATION_FOURNISSEUR", `Mise à jour du fournisseur ${suppliers[idx].name}`, "FOURNISSEURS");
@@ -1649,7 +1865,7 @@ app.post('/api/sales/checkout', (req, res) => {
 app.post('/api/sales/direct', (req, res) => {
   const authUser = getAuthUser(req);
   const {
-    client,
+    client: rawClient,
     items,
     remise_globale_fcfa,
     mode_reglement,
@@ -1666,6 +1882,9 @@ app.post('/api/sales/direct', (req, res) => {
   if (!items || !items.length) {
     return res.status(400).json({ success: false, message: "Le panier est vide" });
   }
+
+  // Si l'acheteur est un Fournisseur ou un Commercial, l'ajouter automatiquement dans la liste des clients
+  const { client, autoCreated: autoCreatedClient } = resolveOrAutoPromoteBuyerClient(rawClient, authUser);
 
   const products = DB.getProducts();
   const stockMovements = DB.getStockMovements();
@@ -1991,7 +2210,8 @@ app.post('/api/sales/direct', (req, res) => {
     exitNumber: exitNumber,
     is_credit: isCredit,
     has_backorder: total_a_commander > 0,
-    commercial: commercialData
+    commercial: commercialData,
+    auto_created_client: autoCreatedClient || null
   });
 });
 
@@ -2834,7 +3054,8 @@ app.post('/api/quotes', (req, res) => {
   const quotes = DB.getQuotes();
   const company = DB.getCompany();
   const clients = DB.getClients();
-  const resolvedClient = client || clients.find(c => c.id === client_id) || { name: "Client Comptoir Particulier" };
+  const rawQuoteClient = client || clients.find(c => c.id === client_id) || { name: "Client Comptoir Particulier" };
+  const { client: resolvedClient, autoCreated: autoCreatedClient } = resolveOrAutoPromoteBuyerClient(rawQuoteClient, authUser);
 
   const tvaRatePct = company.tva_active ? (Number(company.tva_rate) || 19.25) : 0;
   const tvaFactor = 1 + (tvaRatePct / 100);
@@ -2895,7 +3116,7 @@ app.post('/api/quotes', (req, res) => {
   DB.saveQuotes(quotes);
 
   DB.logAudit(authUser, "CREATION_DEVIS", `Création Devis ${quoteNumber} pour ${quote.client.name} : ${total_ttc.toLocaleString()} FCFA (Validité ${quote.validite_jours}j)`, "VENTE");
-  res.json({ success: true, quote });
+  res.json({ success: true, quote, auto_created_client: autoCreatedClient || null });
 });
 
 // Conversion d'un devis en Vente Directe
@@ -4326,7 +4547,7 @@ app.post('/api/commerciaux', (req, res) => {
   if (authUser && authUser.role === 'commercial') {
     return res.status(403).json({ success: false, message: "Action réservée à la direction et aux employés" });
   }
-  const { name, phone, profession, code_promo, taux_commission, notes } = req.body;
+  const { name, phone, profession, code_promo, taux_commission, notes, force_duplicate } = req.body;
   if (!name || !code_promo) {
     return res.status(400).json({ success: false, message: "Le nom et le code promo sont obligatoires" });
   }
@@ -4337,8 +4558,20 @@ app.post('/api/commerciaux', (req, res) => {
     return res.status(400).json({ success: false, message: `Le code promo "${cleanCode}" est déjà attribué à un autre commercial.` });
   }
 
+  if (!force_duplicate) {
+    const duplicates = findContactDuplicates({ entityType: 'commercial', name: name.trim(), phone: phone ? phone.trim() : '' });
+    if (duplicates.length > 0) {
+      return res.status(409).json({
+        success: false,
+        duplicate_warning: true,
+        duplicates,
+        message: "Un contact similaire existe déjà dans la plateforme."
+      });
+    }
+  }
+
   const newComm = {
-    id: "com_" + Date.now(),
+    id: generateUniqueRecordId("com_", commerciaux),
     name: name.trim(),
     phone: phone ? phone.trim() : "",
     profession: profession ? profession.trim() : "Apporteur Indépendant",
@@ -4365,9 +4598,29 @@ app.put('/api/commerciaux/:id', (req, res) => {
   const comm = commerciaux.find(c => c.id === req.params.id);
   if (!comm) return res.status(404).json({ success: false, message: "Commercial introuvable" });
 
-  const { name, phone, profession, code_promo, taux_commission, statut, notes } = req.body;
-  if (name) comm.name = name.trim();
-  if (phone !== undefined) comm.phone = phone.trim();
+  const { name, phone, profession, code_promo, taux_commission, statut, notes, force_duplicate } = req.body;
+  const nextName = name ? name.trim() : comm.name;
+  const nextPhone = phone !== undefined ? phone.trim() : (comm.phone || '');
+
+  if (!force_duplicate) {
+    const duplicates = findContactDuplicates({
+      entityType: 'commercial',
+      excludeId: comm.id,
+      name: nextName,
+      phone: nextPhone
+    });
+    if (duplicates.length > 0) {
+      return res.status(409).json({
+        success: false,
+        duplicate_warning: true,
+        duplicates,
+        message: "Un contact similaire existe déjà dans la plateforme."
+      });
+    }
+  }
+
+  comm.name = nextName;
+  comm.phone = nextPhone;
   if (profession !== undefined) comm.profession = profession.trim();
   if (taux_commission !== undefined) comm.taux_commission = Number(taux_commission) || comm.taux_commission;
   if (statut) comm.statut = statut;
