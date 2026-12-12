@@ -1067,7 +1067,10 @@ app.post('/api/products', (req, res) => {
     prix_vente_gros_ttc: Number(req.body.prix_vente_gros_ttc) || Math.round((Number(req.body.prix_vente_detail_ttc || req.body.prix_vente_ttc || 0) * 0.88) / 25) * 25,
     stock_actuel: Number(req.body.stock_actuel) || 0,
     stock_mini: Number(req.body.stock_mini) || 10,
-    depot_id: req.body.depot_id || "DEP-BONABERI"
+    depot_id: req.body.depot_id || "DEP-BONABERI",
+    source: "MANUEL",
+    created_at: new Date().toISOString(),
+    created_by: authUser ? authUser.name : "Système"
   };
 
   products.push(newProduct);
@@ -1192,6 +1195,7 @@ app.post('/api/clients', (req, res) => {
   };
   clients.push(newClient);
   DB.saveClients(clients);
+  DB.logAudit(authUser, "CREATION_CLIENT", `Ajout du client ${newClient.name}${newClient.phone ? ' (' + newClient.phone + ')' : ''} — ${newClient.city}`, "CLIENTS");
   res.json({ success: true, client: newClient, message: "Client enregistré avec succès." });
 });
 
@@ -1380,15 +1384,18 @@ app.post('/api/suppliers', (req, res) => {
     return res.status(400).json({ success: false, message: "Le nom du fournisseur est obligatoire." });
   }
   const newSupplier = {
-    id: "FOURN-" + String(suppliers.length + 1).padStart(3, '0'),
+    id: "FOURN-" + Date.now(),
     name: name,
     phone: (req.body.phone || '').trim(),
     city: (req.body.city || 'Douala').trim(),
     category: (req.body.category || 'Matériaux de construction').trim(),
-    contribuable: (req.body.contribuable || '').trim()
+    contribuable: (req.body.contribuable || '').trim(),
+    created_at: new Date().toISOString(),
+    created_by: authUser ? authUser.name : "Système"
   };
   suppliers.push(newSupplier);
   DB.saveSuppliers(suppliers);
+  DB.logAudit(authUser, "CREATION_FOURNISSEUR", `Ajout du fournisseur ${newSupplier.name} (${newSupplier.category} — ${newSupplier.city})`, "FOURNISSEURS");
   res.json({ success: true, supplier: newSupplier, message: "Fournisseur enregistré avec succès." });
 });
 

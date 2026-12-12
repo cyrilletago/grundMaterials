@@ -1063,6 +1063,13 @@
             </button>
           </div>
           <div class="table-toolbar-right">
+            <div class="table-page-size-wrap" title="Filtrer par origine de l'article (ajouté manuellement ou initial)">
+              <select id="stockOriginFilterSelect" class="table-page-size-select" onchange="onStockOriginFilterChange()" style="font-size:12px;">
+                <option value="all" selected>Origine : Tous</option>
+                <option value="manual">Manuels</option>
+                <option value="initial">Initiaux</option>
+              </select>
+            </div>
             <div class="table-page-size-wrap">
               <span>Lignes par page :</span>
               <select id="pageSizeStockSelect" class="table-page-size-select" onchange="onStockPageSizeChange()">
@@ -3764,7 +3771,7 @@
         <div class="form-row">
           <div>
             <label class="form-label">Nom complet de l'actionnaire <span class="text-danger">*</span> :</label>
-            <input type="text" id="addPartnerNameInput" class="form-control" placeholder="Ex: M. Samuel ETO'O, Mme Claire M..." oninput="checkMatchingUsersForPartner()" required>
+            <input type="text" id="addPartnerNameInput" class="form-control" placeholder="Ex: M. Kamdem, Mme Claire M..." oninput="checkMatchingUsersForPartner()" required>
           </div>
           <div>
             <label class="form-label">Rôle / Fonction :</label>

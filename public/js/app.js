@@ -1532,6 +1532,43 @@ function createTableController(config) {
 }
 
 // Initialisation des Table Controllers
+function isManualProduct(p) {
+  if (!p) return false;
+  if (p.source === 'MANUEL') return true;
+  if (p.source === 'INITIAL') return false;
+  return !/^ART-[A-Z]+-\d+$/.test(String(p.id || ''));
+}
+
+let stockOriginFilter = 'all';
+
+function applyStockOriginFilter() {
+  const list = Array.isArray(productsList) ? productsList : [];
+  const manualCount = list.filter(isManualProduct).length;
+  const initialCount = list.length - manualCount;
+
+  const sel = document.getElementById('stockOriginFilterSelect');
+  if (sel && sel.options && sel.options.length >= 3) {
+    sel.options[0].text = `Origine : Tous (${list.length})`;
+    sel.options[1].text = `Manuels (${manualCount})`;
+    sel.options[2].text = `Initiaux (${initialCount})`;
+  }
+
+  let filtered = list;
+  if (stockOriginFilter === 'manual') {
+    filtered = list.filter(isManualProduct);
+  } else if (stockOriginFilter === 'initial') {
+    filtered = list.filter(p => !isManualProduct(p));
+  }
+
+  stockTableCtrl.setData(filtered);
+}
+
+function onStockOriginFilterChange() {
+  const sel = document.getElementById('stockOriginFilterSelect');
+  stockOriginFilter = sel ? sel.value : 'all';
+  applyStockOriginFilter();
+}
+
 const stockTableCtrl = createTableController({
   tableId: 'tableStockInventory',
   tbodyId: 'tbodyStockInventory',
@@ -1542,29 +1579,39 @@ const stockTableCtrl = createTableController({
   defaultSortField: 'name',
   emptyMessage: 'Aucun article trouvé dans l\'inventaire.',
   renderRow: (p) => {
-    const stockVal = p.stock_actuel * (p.prix_achat_ht || 0);
-    const isLow = p.stock_actuel <= p.stock_mini;
-    const detailTtc = p.prix_vente_detail_ttc || p.prix_vente_ttc || 0;
-    const grosTtc = p.prix_vente_gros_ttc || Math.round((detailTtc * 0.88) / 25) * 25;
+    const buyPrice = Number(p.prix_achat_ht) || 0;
+    const stockQty = Number(p.stock_actuel) || 0;
+    const stockMin = Number(p.stock_mini) || 0;
+    const stockVal = stockQty * buyPrice;
+    const isLow = stockMin > 0 && stockQty <= stockMin;
+    const detailTtc = Number(p.prix_vente_detail_ttc || p.prix_vente_ttc) || 0;
+    const grosTtc = Number(p.prix_vente_gros_ttc) || (detailTtc > 0 ? Math.round((detailTtc * 0.88) / 25) * 25 : 0);
+    const isManual = isManualProduct(p);
+    const emptyDash = '<span style="color:#94a3b8;">—</span>';
     return `
       <tr>
         <td>
           <strong>${p.code}</strong>
           <div style="font-size:10px; color:#0284c7; font-family:monospace;" title="Code-barres fixe Code 128"><i class="fa-solid fa-barcode"></i> ${p.barcode || p.code}</div>
         </td>
-        <td><strong>${p.name}</strong></td>
+        <td>
+          <strong>${p.name}</strong>
+          <span style="display:inline-block; margin-left:6px; font-size:9.5px; font-weight:600; padding:1px 6px; border-radius:999px; vertical-align:middle; ${isManual ? 'background:#ecfdf5; color:#047857; border:1px solid #a7f3d0;' : 'background:#f1f5f9; color:#64748b; border:1px solid #e2e8f0;'}" title="${isManual ? 'Article ajouté manuellement' : 'Article issu du catalogue initial'}">${isManual ? 'Manuel' : 'Initial'}</span>
+        </td>
         <td><span class="status-pill blue">${p.category_id}</span></td>
         <td><small>${p.format || p.epaisseur || '-'}</small></td>
         <td style="text-align:center;">
-          <strong style="color:${isLow ? '#dc2626' : '#059669'}; font-size:13px;">
-            ${p.stock_actuel} ${p.unite_stock || ''}
-          </strong>
+          ${(stockQty > 0 || stockMin > 0) ? `
+            <strong style="color:${isLow ? '#dc2626' : '#059669'}; font-size:13px;">
+              ${stockQty} ${p.unite_stock || ''}
+            </strong>
+          ` : emptyDash}
         </td>
-        <td style="text-align:center;">${p.stock_mini} ${p.unite_stock || ''}</td>
-        <td style="text-align:right; font-weight:600; color:#475569;" title="PUMP (Coût Unitaire Moyen Pondéré)">${Number(p.prix_achat_ht || 0).toLocaleString()} F</td>
-        <td style="text-align:right; font-weight:700; color:#1e3a8a;">${Number(detailTtc).toLocaleString()} F</td>
-        <td style="text-align:right; font-weight:700; color:#0f766e;"><span class="status-pill green" style="font-size:11px;">${Number(grosTtc).toLocaleString()} F</span></td>
-        <td style="text-align:right;">${Number(stockVal).toLocaleString()} F</td>
+        <td style="text-align:center;">${stockMin > 0 ? `${stockMin} ${p.unite_stock || ''}` : emptyDash}</td>
+        <td style="text-align:right; font-weight:600; color:#475569;" title="PUMP (Coût Unitaire Moyen Pondéré)">${buyPrice > 0 ? `${buyPrice.toLocaleString()} F` : emptyDash}</td>
+        <td style="text-align:right; font-weight:700; color:#1e3a8a;">${detailTtc > 0 ? `${detailTtc.toLocaleString()} F` : emptyDash}</td>
+        <td style="text-align:right; font-weight:700; color:#0f766e;">${grosTtc > 0 ? `<span class="status-pill green" style="font-size:11px;">${grosTtc.toLocaleString()} F</span>` : emptyDash}</td>
+        <td style="text-align:right;">${stockVal > 0 ? `${stockVal.toLocaleString()} F` : emptyDash}</td>
         <td style="text-align:center;">
           <div style="display:flex; gap:4px; justify-content:center;">
             <button class="btn btn-sm btn-primary" onclick="openBarcodePrintModal('${p.id}')" title="Imprimer étiquettes Code-Barres Code 128 pour cet article">
@@ -3302,11 +3349,11 @@ function checkStockAlerts() {
     return;
   }
 
-  // Filtrer tous les produits dont le stock actuel est <= stock_mini
+  // Filtrer les produits configurés dont le stock actuel est <= seuil mini (seuil > 0)
   const lowStockItems = productsList.filter(p => {
     const act = Number(p.stock_actuel) || 0;
     const min = Number(p.stock_mini) || 0;
-    return act <= min;
+    return min > 0 && act <= min;
   });
 
   // 1. Badge d'alerte sur la sidebar (Stock & Réceptions)
@@ -4096,21 +4143,31 @@ function renderPosCatalog(products) {
   tbody.innerHTML = '';
 
   products.forEach(p => {
-    const isLow = p.stock_actuel <= p.stock_mini;
-    const isOut = p.stock_actuel <= 0;
+    const stockQty = Number(p.stock_actuel) || 0;
+    const stockMin = Number(p.stock_mini) || 0;
+    const isUnset = stockQty <= 0 && stockMin <= 0;
+    const isLow = stockMin > 0 && stockQty <= stockMin;
+    const isOut = stockQty <= 0;
 
     let stockBadge = '';
-    if (isOut) {
+    if (isUnset) {
+      stockBadge = '<span class="status-pill gray" style="font-size:10.5px;">À renseigner</span>';
+    } else if (isOut) {
       stockBadge = '<span class="status-pill red" style="font-size:10.5px;">Épuisé</span>';
     } else if (isLow) {
-      stockBadge = `<span class="status-pill amber" style="font-size:10.5px;">${p.stock_actuel} ${p.unite_stock || ''}</span>`;
+      stockBadge = `<span class="status-pill amber" style="font-size:10.5px;">${stockQty} ${p.unite_stock || ''}</span>`;
     } else {
-      stockBadge = `<span class="status-pill green" style="font-size:10.5px;">${p.stock_actuel} ${p.unite_stock || ''}</span>`;
+      stockBadge = `<span class="status-pill green" style="font-size:10.5px;">${stockQty} ${p.unite_stock || ''}</span>`;
     }
 
     const detailTtc = Number(p.prix_vente_detail_ttc || p.prix_vente_ttc) || 0;
-    const grosTtc = Number(p.prix_vente_gros_ttc) || Math.round((detailTtc * 0.88) / 25) * 25;
+    const grosTtc = Number(p.prix_vente_gros_ttc) || (detailTtc > 0 ? Math.round((detailTtc * 0.88) / 25) * 25 : 0);
     const specTxt = p.format || p.epaisseur || '';
+
+    const priceHtml = (detailTtc > 0 || grosTtc > 0)
+      ? `<div style="font-weight:800; color:#1e3a8a; white-space:nowrap;">${detailTtc > 0 ? detailTtc.toLocaleString() + ' F' : '—'}</div>
+         <div style="font-size:10.5px; color:#15803d; font-weight:700; white-space:nowrap;">Gros: ${grosTtc > 0 ? grosTtc.toLocaleString() + ' F' : '—'}</div>`
+      : `<div style="font-size:11px; color:#94a3b8; font-style:italic;">À définir</div>`;
 
     const tr = document.createElement('tr');
     tr.innerHTML = `
@@ -4119,12 +4176,9 @@ function renderPosCatalog(products) {
         <small style="color:#64748b; font-size:11px;">${escapeDialogHtml(p.code)}${specTxt ? ' • ' + escapeDialogHtml(specTxt) : ''}</small>
       </td>
       <td data-label="Stock">${stockBadge}</td>
-      <td data-label="Prix Réf. (FCFA)" style="text-align:right; line-height:1.35;">
-        <div style="font-weight:800; color:#1e3a8a; white-space:nowrap;">${detailTtc.toLocaleString()} F</div>
-        <div style="font-size:10.5px; color:#15803d; font-weight:700; white-space:nowrap;">Gros: ${grosTtc.toLocaleString()} F</div>
-      </td>
+      <td data-label="Prix Réf. (FCFA)" style="text-align:right; line-height:1.35;">${priceHtml}</td>
       <td class="pos-action-cell" style="text-align:center;">
-        <button class="btn btn-sm ${isOut ? 'btn-outline-primary' : 'btn-primary'} btn-pos-servir" onclick="addToPosCart('${p.id}')" title="${isOut ? 'Stock épuisé — ajoutable au devis ou en commande usine' : 'Ajouter au panier'}">
+        <button class="btn btn-sm ${isOut ? 'btn-outline-primary' : 'btn-primary'} btn-pos-servir" onclick="addToPosCart('${p.id}')" title="${isOut ? 'Stock non disponible — ajoutable au devis ou en commande usine' : 'Ajouter au panier'}">
           <i class="fa-solid fa-plus"></i> ${isOut ? 'Ajouter' : 'Servir'}
         </button>
       </td>
@@ -5568,7 +5622,7 @@ async function loadStockInventory() {
     const badge = document.getElementById('stockCountBadge');
     if (badge) badge.innerText = `${productsList.length} articles référencés`;
 
-    stockTableCtrl.setData(productsList);
+    applyStockOriginFilter();
     populateProductSelects();
     checkStockAlerts();
   }
@@ -5734,15 +5788,15 @@ function openNewProductModal(prodId = null) {
     document.getElementById('prodSurfaceM2Input').value = p.surface_par_carton_m2 || 1.44;
     document.getElementById('prodPiecesInput').value = p.pieces_par_carton || 4;
 
-    const buyPrice = p.prix_achat_ht || 0;
-    const detailTtc = p.prix_vente_detail_ttc || p.prix_vente_ttc || 0;
-    const grosTtc = p.prix_vente_gros_ttc || Math.round((detailTtc * 0.88) / 25) * 25;
+    const buyPrice = Number(p.prix_achat_ht) || 0;
+    const detailTtc = Number(p.prix_vente_detail_ttc || p.prix_vente_ttc) || 0;
+    const grosTtc = Number(p.prix_vente_gros_ttc) || (detailTtc > 0 ? Math.round((detailTtc * 0.88) / 25) * 25 : 0);
 
-    document.getElementById('prodBuyPriceInput').value = buyPrice;
-    document.getElementById('prodSellDetailTtcInput').value = detailTtc;
-    document.getElementById('prodSellGrosTtcInput').value = grosTtc;
-    document.getElementById('prodInitialStockInput').value = p.stock_actuel || 0;
-    document.getElementById('prodMinStockInput').value = p.stock_mini || 10;
+    document.getElementById('prodBuyPriceInput').value = buyPrice > 0 ? buyPrice : '';
+    document.getElementById('prodSellDetailTtcInput').value = detailTtc > 0 ? detailTtc : '';
+    document.getElementById('prodSellGrosTtcInput').value = grosTtc > 0 ? grosTtc : '';
+    document.getElementById('prodInitialStockInput').value = Number(p.stock_actuel) > 0 ? p.stock_actuel : '';
+    document.getElementById('prodMinStockInput').value = Number(p.stock_mini) > 0 ? p.stock_mini : '';
     document.getElementById('prodNuanceInput').value = p.nuance || '';
   } else {
     document.getElementById('prodNameInput').value = '';
