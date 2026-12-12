@@ -191,6 +191,63 @@ const DEFAULT_REFERENTIELS = {
   ]
 };
 
+const DEFAULT_WHATSAPP_CONFIG = {
+  catalog_intro: "Bonjour {CLIENT} 👋,\nVoici notre sélection disponible chez *{ENTREPRISE}* ({SITE}) :",
+  catalog_footer: "💬 Répondez-nous directement ici pour négocier votre commande ou recevoir un devis !\n— *{ENTREPRISE}* • {TELEPHONE}",
+  campaign_subject: "🔥 Offre Spéciale Matériaux de Construction — {ENTREPRISE}",
+  campaign_body: "Bonjour {CLIENT} 👋,\n\n🔥 NOUVEL ARRIVAGE & PROMOTION chez *{ENTREPRISE}* ({SITE}) !\nProfitez de nos meilleurs tarifs sur nos Carreaux (Camerounais, Italiens, Chinois), Tôles Bac Alu et Accessoires de toiture.\n\n📍 Passez en boutique ou répondez directement à ce message pour votre devis personnalisé.\nÀ très vite !",
+  templates: [
+    {
+      id: "welcome",
+      icon: "👋",
+      title: "Bienvenue & Présentation",
+      desc: "Présenter la boutique et nos gammes de matériaux.",
+      subject: "Bienvenue chez {ENTREPRISE}",
+      body: "Bonjour {CLIENT} 👋,\n\nMerci de votre intérêt pour *{ENTREPRISE}* ({SITE}) !\nNous proposons des *Carreaux* (Camerounais, Italiens, Chinois, Espagnols), des *Tôles Bac Alu / Ondulées / Tuiles* et tous les *Accessoires de pose & toiture*.\n\nDites-nous ce dont vous avez besoin pour votre chantier, nous vous répondons immédiatement."
+    },
+    {
+      id: "availability",
+      icon: "✅",
+      title: "Article Disponible en Boutique",
+      desc: "Confirmer la disponibilité et inviter le client.",
+      subject: "Disponibilité de vos matériaux — {ENTREPRISE}",
+      body: "Bonjour {CLIENT} ✅,\n\nBonne nouvelle ! Les matériaux que vous recherchez sont actuellement *disponibles* chez *{ENTREPRISE}* ({SITE}).\n\nNous pouvons vous réserver votre quantité dès maintenant ou vous établir une facture proforma.\nQuand souhaitez-vous passer en boutique ?"
+    },
+    {
+      id: "delivery",
+      icon: "🚚",
+      title: "Commande Prête / Livraison",
+      desc: "Informer que la commande est prête ou en route.",
+      subject: "Votre commande est prête — {ENTREPRISE}",
+      body: "Bonjour {CLIENT} 🚚,\n\nVotre commande chez *{ENTREPRISE}* ({SITE}) est prête pour le retrait / la livraison sur chantier.\n\nMerci de nous confirmer votre disponibilité ou la localisation précise du chantier.\nCordialement,\n*{ENTREPRISE}* ({TELEPHONE})"
+    },
+    {
+      id: "credit_reminder",
+      icon: "💳",
+      title: "Rappel Courtois Échéance",
+      desc: "Relancer en douceur un crédit ou une mensualité.",
+      subject: "Rappel d'échéance — {ENTREPRISE}",
+      body: "Bonjour {CLIENT},\n\nNous espérons que votre chantier avance bien ! 🏗️\nSauf erreur de notre part, une échéance arrive à terme sur votre compte chez *{ENTREPRISE}*.\n\nVous pouvez régler en boutique ({SITE}), par MTN MoMo ou Orange Money.\nMerci pour votre confiance !"
+    },
+    {
+      id: "promo_arrival",
+      icon: "🔥",
+      title: "Promo & Nouvel Arrivage",
+      desc: "Annoncer un arrivage de carreaux ou tôles en promo.",
+      subject: "🔥 Nouvel Arrivage & Promo — {ENTREPRISE}",
+      body: "Bonjour {CLIENT} 🔥,\n\n*NOUVEL ARRIVAGE* chez *{ENTREPRISE}* ({SITE}) !\n🧱 Nouveaux carreaux 60x60, 40x40 & faïences (Camerounais, Italiens, Chinois)\n🏗️ Tôles Bac Alu & Accessoires toiture à prix usine\n\nProfitez de nos tarifs promotionnels cette semaine. Répondez à ce message pour recevoir les photos et prix !"
+    },
+    {
+      id: "thanks_referral",
+      icon: "🙏",
+      title: "Merci & Parrainage 1%",
+      desc: "Remercier après achat et présenter la commission 1%.",
+      subject: "Merci pour votre achat — {ENTREPRISE}",
+      body: "Bonjour {CLIENT} 🙏,\n\nMerci beaucoup pour votre achat chez *{ENTREPRISE}* !\n💡 *Astuce :* Recommandez un proche ou un chantier et recevez automatiquement *1% de commission* en avoir ou espèces sur chaque vente réalisée grâce à vous.\n\nBon chantier et à très bientôt !"
+    }
+  ]
+};
+
 const DEFAULT_COMPANY = {
   name: "GRUND MATERIALS",
   slogan: "Spécialiste Carrelage Grand Format & Tôles Bac Alu au Cameroun",
@@ -218,6 +275,7 @@ const DEFAULT_COMPANY = {
   capital_social_fcfa: 5000000,
   role_permissions: DEFAULT_ROLE_PERMISSIONS,
   referentiels: DEFAULT_REFERENTIELS,
+  whatsapp_config: DEFAULT_WHATSAPP_CONFIG,
   partners: [
     {
       id: "partner_1",
@@ -365,6 +423,7 @@ function cloneDefault(key) {
 module.exports = {
   DEFAULT_PHYSICAL_SITE,
   DEFAULT_REFERENTIELS,
+  DEFAULT_WHATSAPP_CONFIG,
   DEFAULT_ROLE_PERMISSIONS,
   DEFAULT_COLLECTIONS,
   cloneDefault

@@ -12,7 +12,7 @@ const {
   buildClearSessionCookieHeader,
   generateRandomSecretHex
 } = require('./auth-crypto');
-const { DEFAULT_ROLE_PERMISSIONS, DEFAULT_PHYSICAL_SITE, DEFAULT_REFERENTIELS } = require('./defaults');
+const { DEFAULT_ROLE_PERMISSIONS, DEFAULT_PHYSICAL_SITE, DEFAULT_REFERENTIELS, DEFAULT_WHATSAPP_CONFIG } = require('./defaults');
 
 module.exports = function registerApiRoutes(app, DB, options = {}) {
 const APP_ENV = options.environment || 'production';
@@ -104,6 +104,47 @@ function syncDepotsFromReferentiels(storageLocations) {
   }
 }
 
+function getEffectiveWhatsappConfig(companyOverride = null) {
+  const comp = companyOverride || DB.getCompany() || {};
+  const saved = (comp && comp.whatsapp_config && typeof comp.whatsapp_config === 'object') ? comp.whatsapp_config : {};
+  const cleanTemplates = Array.isArray(saved.templates)
+    ? saved.templates
+        .map((t, idx) => {
+          if (!t || typeof t !== 'object') return null;
+          const title = String(t.title || '').trim();
+          const body = String(t.body || '').trim();
+          if (!title || !body) return null;
+          return {
+            id: String(t.id || `tpl_${idx + 1}`).trim(),
+            icon: String(t.icon || '💬').trim().slice(0, 6),
+            title,
+            desc: String(t.desc || '').trim(),
+            subject: String(t.subject || title).trim(),
+            body
+          };
+        })
+        .filter(Boolean)
+    : [];
+
+  return {
+    catalog_intro: (saved.catalog_intro !== undefined && String(saved.catalog_intro).trim())
+      ? String(saved.catalog_intro)
+      : DEFAULT_WHATSAPP_CONFIG.catalog_intro,
+    catalog_footer: (saved.catalog_footer !== undefined && String(saved.catalog_footer).trim())
+      ? String(saved.catalog_footer)
+      : DEFAULT_WHATSAPP_CONFIG.catalog_footer,
+    campaign_subject: (saved.campaign_subject !== undefined && String(saved.campaign_subject).trim())
+      ? String(saved.campaign_subject)
+      : DEFAULT_WHATSAPP_CONFIG.campaign_subject,
+    campaign_body: (saved.campaign_body !== undefined && String(saved.campaign_body).trim())
+      ? String(saved.campaign_body)
+      : DEFAULT_WHATSAPP_CONFIG.campaign_body,
+    templates: cleanTemplates.length > 0
+      ? cleanTemplates
+      : JSON.parse(JSON.stringify(DEFAULT_WHATSAPP_CONFIG.templates))
+  };
+}
+
 function sanitizeCompany(company) {
   if (!company) return {};
   const { _session_secret, _catalog_seeded_v1, ...safe } = company;
@@ -112,7 +153,8 @@ function sanitizeCompany(company) {
     ...safe,
     physical_site: physicalSite,
     role_permissions: getEffectiveRolePermissionsMatrix(safe),
-    referentiels: getEffectiveReferentiels({ ...safe, physical_site: physicalSite })
+    referentiels: getEffectiveReferentiels({ ...safe, physical_site: physicalSite }),
+    whatsapp_config: getEffectiveWhatsappConfig(safe)
   };
 }
 
@@ -1056,6 +1098,50 @@ app.put('/api/referentiels', (req, res) => {
     referentiels: nextRefs,
     company: sanitizeCompany(updated),
     message: "Listes déroulantes et référentiels enregistrés et appliqués dans toute l'application."
+  });
+});
+
+app.get('/api/whatsapp/config', (req, res) => {
+  const comp = DB.getCompany() || {};
+  res.json({
+    success: true,
+    whatsapp_config: getEffectiveWhatsappConfig(comp),
+    defaults: DEFAULT_WHATSAPP_CONFIG
+  });
+});
+
+app.put('/api/whatsapp/config', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!userHasPermission(authUser, 'settings.company') && !isDirectorOrHigher(authUser)) {
+    return res.status(403).json({
+      success: false,
+      message: "Vous n'avez pas l'autorisation de modifier les messages par défaut WhatsApp."
+    });
+  }
+
+  const incoming = (req.body && req.body.whatsapp_config && typeof req.body.whatsapp_config === 'object')
+    ? req.body.whatsapp_config
+    : (req.body && typeof req.body === 'object' ? req.body : null);
+  if (!incoming) {
+    return res.status(400).json({ success: false, message: "Configuration WhatsApp invalide." });
+  }
+
+  const current = DB.getCompany() || {};
+  const normalized = getEffectiveWhatsappConfig({ whatsapp_config: incoming });
+  const updated = { ...current, whatsapp_config: normalized };
+  DB.saveCompany(updated);
+  DB.logAudit(
+    authUser,
+    "MODIFICATION_MODELES_WHATSAPP",
+    `Mise à jour des messages par défaut et ${normalized.templates.length} modèle(s) WhatsApp`,
+    "CONFIG"
+  );
+
+  res.json({
+    success: true,
+    whatsapp_config: normalized,
+    company: sanitizeCompany(updated),
+    message: "Messages par défaut et modèles WhatsApp enregistrés avec succès."
   });
 });
 

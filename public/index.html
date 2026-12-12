@@ -2001,6 +2001,9 @@
         <button type="button" id="btnWaSubtabCampaign" class="btn btn-sm btn-outline-primary" onclick="switchWhatsappSubtab('campaign')">
           <i class="fa-solid fa-bullhorn"></i> Campagnes Pub & Promo (WhatsApp / Mail)
         </button>
+        <button type="button" id="btnWaSubtabConfig" class="btn btn-sm btn-outline-primary" onclick="switchWhatsappSubtab('config')">
+          <i class="fa-solid fa-sliders"></i> Modèles & Messages par Défaut
+        </button>
       </div>
 
       <!-- VUE 1 : ENVOI CATALOGUE PRODUITS PAR SÉLECTION -->
@@ -2084,7 +2087,12 @@
             </div>
 
             <div class="form-group">
-              <label class="form-label">Message prêt à envoyer (modifiable librement) :</label>
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:4px;">
+                <label class="form-label" style="margin:0;">Message prêt à envoyer (modifiable librement) :</label>
+                <button type="button" class="btn btn-sm btn-outline-primary" style="padding:2px 8px; font-size:11px;" onclick="switchWhatsappSubtab('config')">
+                  <i class="fa-solid fa-pen-to-square"></i> Modifier le texte par défaut
+                </button>
+              </div>
               <textarea id="waCatalogMessageBox" class="form-control wa-preview-textarea" rows="10" placeholder="Cochez des articles à gauche pour générer automatiquement le catalogue WhatsApp..."></textarea>
             </div>
 
@@ -2110,8 +2118,11 @@
       <div id="viewWaQuick" style="display:none;">
         <div class="wa-split-grid">
           <div class="card">
-            <div class="card-header">
+            <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
               <div class="card-title"><i class="fa-solid fa-bolt text-warning"></i> Modèles préconfigurés (1 clic)</div>
+              <button type="button" class="btn btn-sm btn-outline-primary" onclick="switchWhatsappSubtab('config')">
+                <i class="fa-solid fa-sliders"></i> Gérer les modèles
+              </button>
             </div>
             <div id="waTemplatesGrid" class="wa-templates-grid">
               <!-- Rempli dynamiquement -->
@@ -2194,44 +2205,146 @@
 
             <div class="form-group">
               <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:4px;">
-                <label class="form-label" style="margin:0;">Texte promotionnel <small style="color:#64748b;">(utilisez {CLIENT} pour personnaliser)</small> :</label>
-                <button type="button" class="btn btn-sm btn-outline-primary" style="padding:2px 8px; font-size:11px;" onclick="appendSelectedCatalogToCampaign()">
-                  <i class="fa-solid fa-plus"></i> Insérer les articles cochés
-                </button>
+                <label class="form-label" style="margin:0;">Texte promotionnel <small style="color:#64748b;">({CLIENT}, {ENTREPRISE}, {SITE})</small> :</label>
+                <div style="display:flex; gap:5px; flex-wrap:wrap;">
+                  <button type="button" class="btn btn-sm btn-outline-primary" style="padding:2px 8px; font-size:11px;" onclick="appendSelectedCatalogToCampaign()">
+                    <i class="fa-solid fa-plus"></i> Insérer articles cochés
+                  </button>
+                  <button type="button" class="btn btn-sm btn-outline-primary" style="padding:2px 8px; font-size:11px;" onclick="switchWhatsappSubtab('config')">
+                    <i class="fa-solid fa-pen-to-square"></i> Défaut
+                  </button>
+                </div>
               </div>
-              <textarea id="waCampaignMessageBox" class="form-control wa-preview-textarea" rows="8">Bonjour {CLIENT} 👋,
-
-🔥 NOUVEL ARRIVAGE & PROMOTION chez {ENTREPRISE} !
-Profitez de nos meilleurs tarifs sur nos Carreaux (Camerounais, Italiens, Chinois), Tôles Bac Alu et Accessoires de toiture.
-
-📍 Passez en boutique ou répondez directement à ce message pour votre devis personnalisé.
-À très vite !</textarea>
+              <textarea id="waCampaignMessageBox" class="form-control wa-preview-textarea" rows="8"></textarea>
             </div>
 
-            <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:10px;">
-              <button type="button" class="btn btn-primary" style="flex:1 1 180px;" onclick="launchWaCampaignBulkEmail()">
-                <i class="fa-solid fa-envelope-open-text"></i> Envoyer E-mail Groupé (CCI)
+            <!-- Actions d'envoi groupé sur les contacts COCHÉS -->
+            <div style="display:flex; flex-direction:column; gap:8px; margin-top:10px;">
+              <button type="button" id="btnStartWaSelectedQueue" class="btn btn-success" onclick="startWaSelectedBatchQueue()">
+                <i class="fa-brands fa-whatsapp"></i> Lancer l'envoi WhatsApp aux sélectionnés (<span id="waSelectedBtnCount">0</span>)
               </button>
-              <button type="button" class="btn btn-outline-primary" onclick="copyWaCampaignEmails()">
-                <i class="fa-solid fa-at"></i> Copier tous les E-mails
-              </button>
-              <button type="button" class="btn btn-outline-success" onclick="copyTextToClipboard(document.getElementById('waCampaignMessageBox').value, 'Texte de campagne copié pour liste de diffusion WhatsApp !')">
-                <i class="fa-solid fa-copy"></i> Copier pour Diffusion WA
-              </button>
+              <div style="display:flex; flex-wrap:wrap; gap:8px;">
+                <button type="button" class="btn btn-sm btn-outline-success" style="flex:1 1 160px;" onclick="shareWaCampaignNative()" title="Sur smartphone : ouvre WhatsApp et permet de cocher plusieurs contacts / groupes en un seul geste">
+                  <i class="fa-solid fa-share-nodes"></i> Partage natif WhatsApp (Mobile)
+                </button>
+                <button type="button" class="btn btn-sm btn-outline-primary" style="flex:1 1 160px;" onclick="copyWaSelectedPhones()" title="Copie les numéros cochés + texte pour créer une Liste de Diffusion WhatsApp Business">
+                  <i class="fa-solid fa-list-ol"></i> Copier numéros cochés
+                </button>
+              </div>
+              <div style="display:flex; flex-wrap:wrap; gap:8px;">
+                <button type="button" class="btn btn-sm btn-primary" style="flex:1 1 160px;" onclick="launchWaCampaignBulkEmail()">
+                  <i class="fa-solid fa-envelope-open-text"></i> E-mail Groupé (CCI) aux cochés
+                </button>
+                <button type="button" class="btn btn-sm btn-outline-primary" onclick="copyWaCampaignEmails()">
+                  <i class="fa-solid fa-at"></i> Copier E-mails
+                </button>
+                <button type="button" class="btn btn-sm btn-outline-success" onclick="copyTextToClipboard(document.getElementById('waCampaignMessageBox').value, 'Texte de campagne copié pour liste de diffusion WhatsApp !')">
+                  <i class="fa-solid fa-copy"></i> Copier texte
+                </button>
+              </div>
             </div>
           </div>
 
           <div class="card">
             <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-              <div class="card-title"><i class="fa-solid fa-users-line text-success"></i> Destinataires & Envoi Rapide 1-Clic</div>
-              <span class="status-pill green" id="waCampaignStatsBadge">0 destinataire(s)</span>
+              <div class="card-title"><i class="fa-solid fa-users-line text-success"></i> Sélection des Destinataires & Envoi Multi-Contacts</div>
+              <span class="status-pill green" id="waCampaignStatsBadge">0 sélectionné(s)</span>
             </div>
-            <div style="font-size:11.5px; color:#64748b; margin-bottom:10px;">
-              Cliquez sur <strong>WhatsApp</strong> ou <strong>Mail</strong> sur chaque ligne pour envoyer instantanément le message personnalisé avec le nom du client.
+
+            <!-- Pilote de file d'envoi WhatsApp guidée -->
+            <div id="waCampaignQueueBar" class="wa-queue-bar" style="display:none;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                <div>
+                  <div style="font-weight:800; font-size:13px; color:#14532d;" id="waQueueProgressTitle">🚀 Envoi WhatsApp en cours...</div>
+                  <div style="font-size:11.5px; color:#166534;" id="waQueueNextInfo">Prochain destinataire...</div>
+                </div>
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                  <button type="button" id="btnWaQueueNext" class="btn btn-sm btn-success" onclick="sendNextInWaQueue()">
+                    <i class="fa-brands fa-whatsapp"></i> Ouvrir le suivant
+                  </button>
+                  <button type="button" class="btn btn-sm btn-outline-primary" onclick="skipNextInWaQueue()">Passer</button>
+                  <button type="button" class="btn btn-sm btn-outline-danger" onclick="stopWaQueue()">Arrêter</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Recherche + boutons de sélection multiple -->
+            <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px;">
+              <input type="text" id="waCampaignSearchInput" class="form-control" style="flex:1 1 160px;" placeholder="🔍 Rechercher un contact (nom, tél, mail)..." oninput="renderWaCampaignRecipients(false)">
+              <button type="button" class="btn btn-sm btn-outline-primary" onclick="waCampaignSelectMode('all_wa')">✓ Tous avec WA</button>
+              <button type="button" class="btn btn-sm btn-outline-primary" onclick="waCampaignSelectMode('all')">Tout cocher</button>
+              <button type="button" class="btn btn-sm btn-outline-danger" onclick="waCampaignSelectMode('none')">Décocher</button>
+              <button type="button" class="btn btn-sm btn-secondary" onclick="waCampaignResetSent()" title="Réinitialiser les badges Envoyé">↻ Statuts</button>
+            </div>
+
+            <div style="font-size:11px; color:#64748b; margin-bottom:8px;">
+              Cochez les contacts voulus puis cliquez sur <strong>« Lancer l'envoi WhatsApp aux sélectionnés »</strong> pour les enchaîner en 1 clic (avec personnalisation <code>{CLIENT}</code>), ou envoyez ligne par ligne.
             </div>
             <div id="waCampaignRecipientsList" class="wa-picker-list" style="max-height:430px;">
               <!-- Rempli dynamiquement -->
             </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- VUE 4 : CONFIGURATION DES MESSAGES PAR DÉFAUT & MODÈLES PRÉCONFIGURÉS (BASE DE DONNÉES) -->
+      <div id="viewWaConfig" style="display:none;">
+        <div class="card" style="margin-bottom:14px;">
+          <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <div>
+              <div class="card-title"><i class="fa-solid fa-sliders text-primary"></i> Messages par Défaut & Modèles Préconfigurés WhatsApp</div>
+              <p style="margin:3px 0 0; font-size:12px; color:#64748b;">
+                Variables automatiques disponibles : <code>{CLIENT}</code>, <code>{ENTREPRISE}</code>, <code>{SITE}</code>, <code>{TELEPHONE}</code>, <code>{VILLE}</code>. Toutes les modifications sont enregistrées en base de données.
+              </p>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button type="button" class="btn btn-sm btn-outline-warning" onclick="resetWaConfigToDefaults()">
+                <i class="fa-solid fa-rotate-left"></i> Réinitialiser par défaut
+              </button>
+              <button type="button" class="btn btn-primary" onclick="saveWaConfigToServer()">
+                <i class="fa-solid fa-save"></i> Enregistrer les messages par défaut
+              </button>
+            </div>
+          </div>
+
+          <div class="wa-split-grid">
+            <div>
+              <div class="form-group">
+                <label class="form-label">📦 En-tête par défaut du message Catalogue Produits :</label>
+                <textarea id="waCfgCatalogIntro" class="form-control wa-preview-textarea" rows="3"></textarea>
+              </div>
+              <div class="form-group">
+                <label class="form-label">📦 Pied de page par défaut du message Catalogue Produits :</label>
+                <textarea id="waCfgCatalogFooter" class="form-control wa-preview-textarea" rows="3"></textarea>
+              </div>
+            </div>
+            <div>
+              <div class="form-group">
+                <label class="form-label">📣 Objet par défaut des Campagnes Pub & Promo :</label>
+                <input type="text" id="waCfgCampaignSubject" class="form-control">
+              </div>
+              <div class="form-group">
+                <label class="form-label">📣 Texte par défaut des Campagnes Pub & Promo :</label>
+                <textarea id="waCfgCampaignBody" class="form-control wa-preview-textarea" rows="5"></textarea>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <div class="card-title"><i class="fa-solid fa-bolt text-warning"></i> Liste des Modèles Préconfigurés (Modifier / Ajouter / Supprimer)</div>
+            <button type="button" class="btn btn-sm btn-success" onclick="addNewWaTemplateRow()">
+              <i class="fa-solid fa-plus"></i> + Nouveau Modèle
+            </button>
+          </div>
+          <div id="waConfigTemplatesEditor" class="wa-cfg-templates-grid">
+            <!-- Rempli dynamiquement -->
+          </div>
+          <div style="display:flex; justify-content:flex-end; margin-top:14px;">
+            <button type="button" class="btn btn-primary" onclick="saveWaConfigToServer()">
+              <i class="fa-solid fa-save"></i> Enregistrer les messages par défaut
+            </button>
           </div>
         </div>
       </div>
@@ -3002,6 +3115,7 @@ Profitez de nos meilleurs tarifs sur nos Carreaux (Camerounais, Italiens, Chinoi
             <button type="button" class="btn btn-sm btn-outline-primary ref-domain-btn" data-domain="stock" onclick="filterReferentielsDomain('stock', this)">📦 Produits & Stock</button>
             <button type="button" class="btn btn-sm btn-outline-primary ref-domain-btn" data-domain="finance" onclick="filterReferentielsDomain('finance', this)">💵 Caisse & Comptabilité</button>
             <button type="button" class="btn btn-sm btn-outline-primary ref-domain-btn" data-domain="sales" onclick="filterReferentielsDomain('sales', this)">📜 Ventes & Devis</button>
+            <button type="button" class="btn btn-sm btn-outline-success" onclick="openWhatsappDefaultsFromSettings()"><i class="fa-brands fa-whatsapp"></i> Messages WhatsApp</button>
           </div>
         </div>
       </div>

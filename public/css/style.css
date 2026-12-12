@@ -4528,3 +4528,34 @@ body.auth-locked .auth-login-screen {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* WhatsApp : File d'envoi multi-contacts & Éditeur des messages par défaut */
+.wa-queue-bar {
+  background: linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%);
+  border: 1.5px solid #86efac;
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+}
+
+.wa-cfg-templates-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 12px;
+}
+
+.wa-cfg-tpl-card {
+  border: 1px solid #dbeafe;
+  border-radius: 12px;
+  padding: 12px;
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+@media (max-width: 640px) {
+  .wa-cfg-templates-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

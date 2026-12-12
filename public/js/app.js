@@ -2988,6 +2988,7 @@ async function loadCompany() {
     companySettings = res.company;
     syncRolePermissionsFromCompany();
     syncReferentielsFromCompany();
+    if (typeof syncWhatsappConfigFromCompany === 'function') syncWhatsappConfigFromCompany();
     applyCompanyBranding(companySettings);
     populateSettingsForm();
     applyReferentielsToAllDropdowns();
@@ -12263,57 +12264,102 @@ async function deleteQuote(quoteId, quoteNumber) {
    ========================================================================== */
 const waSelectedProductIds = new Set();
 const waCampaignSentKeys = new Set();
+const waCampaignSelectedKeys = new Set();
+let waCampaignAudienceLastKey = null;
+let waCampaignMessageInitialized = false;
+let waBatchQueue = [];
+let waBatchQueueIndex = 0;
 
-const WA_QUICK_TEMPLATES = [
-  {
-    id: 'welcome',
-    icon: '👋',
-    title: 'Bienvenue & Présentation',
-    desc: 'Présenter la boutique et nos gammes de matériaux.',
-    subject: 'Bienvenue chez {ENTREPRISE}',
-    body: 'Bonjour {CLIENT} 👋,\n\nMerci de votre intérêt pour *{ENTREPRISE}* ({VILLE}) !\nNous proposons des *Carreaux* (Camerounais, Italiens, Chinois, Espagnols), des *Tôles Bac Alu / Ondulées / Tuiles* et tous les *Accessoires de pose & toiture*.\n\nDites-nous ce dont vous avez besoin pour votre chantier, nous vous répondons immédiatement.'
-  },
-  {
-    id: 'availability',
-    icon: '✅',
-    title: 'Article Disponible en Boutique',
-    desc: 'Confirmer la disponibilité et inviter le client.',
-    subject: 'Disponibilité de vos matériaux — {ENTREPRISE}',
-    body: 'Bonjour {CLIENT} ✅,\n\nBonne nouvelle ! Les matériaux que vous recherchez sont actuellement *disponibles* chez *{ENTREPRISE}*.\n\nNous pouvons vous réserver votre quantité dès maintenant ou vous établir une facture proforma.\nQuand souhaitez-vous passer en boutique ?'
-  },
-  {
-    id: 'delivery',
-    icon: '🚚',
-    title: 'Commande Prête / Livraison',
-    desc: 'Informer que la commande est prête ou en route.',
-    subject: 'Votre commande est prête — {ENTREPRISE}',
-    body: 'Bonjour {CLIENT} 🚚,\n\nVotre commande chez *{ENTREPRISE}* est prête pour le retrait / la livraison sur chantier.\n\nMerci de nous confirmer votre disponibilité ou la localisation précise du chantier.\nCordialement,\n*{ENTREPRISE}* ({TELEPHONE})'
-  },
-  {
-    id: 'credit_reminder',
-    icon: '💳',
-    title: 'Rappel Courtois Échéance',
-    desc: 'Relancer en douceur un crédit ou une mensualité.',
-    subject: 'Rappel d\'échéance — {ENTREPRISE}',
-    body: 'Bonjour {CLIENT},\n\nNous espérons que votre chantier avance bien ! 🏗️\nSauf erreur de notre part, une échéance arrive à terme sur votre compte chez *{ENTREPRISE}*.\n\nVous pouvez régler en boutique, par MTN MoMo ou Orange Money.\nMerci pour votre confiance !'
-  },
-  {
-    id: 'promo_arrival',
-    icon: '🔥',
-    title: 'Promo & Nouvel Arrivage',
-    desc: 'Annoncer un arrivage de carreaux ou tôles en promo.',
-    subject: '🔥 Nouvel Arrivage & Promo — {ENTREPRISE}',
-    body: 'Bonjour {CLIENT} 🔥,\n\n*NOUVEL ARRIVAGE* chez *{ENTREPRISE}* !\n🧱 Nouveaux carreaux 60x60, 40x40 & faïences (Camerounais, Italiens, Chinois)\n🏗️ Tôles Bac Alu & Accessoires toiture à prix usine\n\nProfitez de nos tarifs promotionnels cette semaine. Répondez à ce message pour recevoir les photos et prix !'
-  },
-  {
-    id: 'thanks_referral',
-    icon: '🙏',
-    title: 'Merci & Parrainage 1%',
-    desc: 'Remercier après achat et présenter la commission 1%.',
-    subject: 'Merci pour votre achat — {ENTREPRISE}',
-    body: 'Bonjour {CLIENT} 🙏,\n\nMerci beaucoup pour votre achat chez *{ENTREPRISE}* !\n💡 *Astuce :* Recommandez un proche ou un chantier et recevez automatiquement *1% de commission* en avoir ou espèces sur chaque vente réalisée grâce à vous.\n\nBon chantier et à très bientôt !'
+const DEFAULT_WA_CONFIG_CLIENT = {
+  catalog_intro: "Bonjour {CLIENT} 👋,\nVoici notre sélection disponible chez *{ENTREPRISE}* ({SITE}) :",
+  catalog_footer: "💬 Répondez-nous directement ici pour négocier votre commande ou recevoir un devis !\n— *{ENTREPRISE}* • {TELEPHONE}",
+  campaign_subject: "🔥 Offre Spéciale Matériaux de Construction — {ENTREPRISE}",
+  campaign_body: "Bonjour {CLIENT} 👋,\n\n🔥 NOUVEL ARRIVAGE & PROMOTION chez *{ENTREPRISE}* ({SITE}) !\nProfitez de nos meilleurs tarifs sur nos Carreaux (Camerounais, Italiens, Chinois), Tôles Bac Alu et Accessoires de toiture.\n\n📍 Passez en boutique ou répondez directement à ce message pour votre devis personnalisé.\nÀ très vite !",
+  templates: [
+    {
+      id: 'welcome',
+      icon: '👋',
+      title: 'Bienvenue & Présentation',
+      desc: 'Présenter la boutique et nos gammes de matériaux.',
+      subject: 'Bienvenue chez {ENTREPRISE}',
+      body: 'Bonjour {CLIENT} 👋,\n\nMerci de votre intérêt pour *{ENTREPRISE}* ({SITE}) !\nNous proposons des *Carreaux* (Camerounais, Italiens, Chinois, Espagnols), des *Tôles Bac Alu / Ondulées / Tuiles* et tous les *Accessoires de pose & toiture*.\n\nDites-nous ce dont vous avez besoin pour votre chantier, nous vous répondons immédiatement.'
+    },
+    {
+      id: 'availability',
+      icon: '✅',
+      title: 'Article Disponible en Boutique',
+      desc: 'Confirmer la disponibilité et inviter le client.',
+      subject: 'Disponibilité de vos matériaux — {ENTREPRISE}',
+      body: 'Bonjour {CLIENT} ✅,\n\nBonne nouvelle ! Les matériaux que vous recherchez sont actuellement *disponibles* chez *{ENTREPRISE}* ({SITE}).\n\nNous pouvons vous réserver votre quantité dès maintenant ou vous établir une facture proforma.\nQuand souhaitez-vous passer en boutique ?'
+    },
+    {
+      id: 'delivery',
+      icon: '🚚',
+      title: 'Commande Prête / Livraison',
+      desc: 'Informer que la commande est prête ou en route.',
+      subject: 'Votre commande est prête — {ENTREPRISE}',
+      body: 'Bonjour {CLIENT} 🚚,\n\nVotre commande chez *{ENTREPRISE}* ({SITE}) est prête pour le retrait / la livraison sur chantier.\n\nMerci de nous confirmer votre disponibilité ou la localisation précise du chantier.\nCordialement,\n*{ENTREPRISE}* ({TELEPHONE})'
+    },
+    {
+      id: 'credit_reminder',
+      icon: '💳',
+      title: 'Rappel Courtois Échéance',
+      desc: 'Relancer en douceur un crédit ou une mensualité.',
+      subject: 'Rappel d\'échéance — {ENTREPRISE}',
+      body: 'Bonjour {CLIENT},\n\nNous espérons que votre chantier avance bien ! 🏗️\nSauf erreur de notre part, une échéance arrive à terme sur votre compte chez *{ENTREPRISE}*.\n\nVous pouvez régler en boutique ({SITE}), par MTN MoMo ou Orange Money.\nMerci pour votre confiance !'
+    },
+    {
+      id: 'promo_arrival',
+      icon: '🔥',
+      title: 'Promo & Nouvel Arrivage',
+      desc: 'Annoncer un arrivage de carreaux ou tôles en promo.',
+      subject: '🔥 Nouvel Arrivage & Promo — {ENTREPRISE}',
+      body: 'Bonjour {CLIENT} 🔥,\n\n*NOUVEL ARRIVAGE* chez *{ENTREPRISE}* ({SITE}) !\n🧱 Nouveaux carreaux 60x60, 40x40 & faïences (Camerounais, Italiens, Chinois)\n🏗️ Tôles Bac Alu & Accessoires toiture à prix usine\n\nProfitez de nos tarifs promotionnels cette semaine. Répondez à ce message pour recevoir les photos et prix !'
+    },
+    {
+      id: 'thanks_referral',
+      icon: '🙏',
+      title: 'Merci & Parrainage 1%',
+      desc: 'Remercier après achat et présenter la commission 1%.',
+      subject: 'Merci pour votre achat — {ENTREPRISE}',
+      body: 'Bonjour {CLIENT} 🙏,\n\nMerci beaucoup pour votre achat chez *{ENTREPRISE}* !\n💡 *Astuce :* Recommandez un proche ou un chantier et recevez automatiquement *1% de commission* en avoir ou espèces sur chaque vente réalisée grâce à vous.\n\nBon chantier et à très bientôt !'
+    }
+  ]
+};
+
+let waConfig = JSON.parse(JSON.stringify(DEFAULT_WA_CONFIG_CLIENT));
+
+function syncWhatsappConfigFromCompany() {
+  const saved = (companySettings && companySettings.whatsapp_config && typeof companySettings.whatsapp_config === 'object')
+    ? companySettings.whatsapp_config
+    : {};
+  waConfig = {
+    catalog_intro: saved.catalog_intro || DEFAULT_WA_CONFIG_CLIENT.catalog_intro,
+    catalog_footer: saved.catalog_footer || DEFAULT_WA_CONFIG_CLIENT.catalog_footer,
+    campaign_subject: saved.campaign_subject || DEFAULT_WA_CONFIG_CLIENT.campaign_subject,
+    campaign_body: saved.campaign_body || DEFAULT_WA_CONFIG_CLIENT.campaign_body,
+    templates: (Array.isArray(saved.templates) && saved.templates.length > 0)
+      ? saved.templates.map(t => ({ ...t }))
+      : JSON.parse(JSON.stringify(DEFAULT_WA_CONFIG_CLIENT.templates))
+  };
+  applyWaCampaignDefaultsIfPristine(false);
+}
+
+function applyWaCampaignDefaultsIfPristine(force = false) {
+  const subjEl = document.getElementById('waCampaignSubjectInput');
+  const bodyEl = document.getElementById('waCampaignMessageBox');
+  if (!subjEl || !bodyEl) return;
+  if (force || !waCampaignMessageInitialized || !bodyEl.value.trim()) {
+    subjEl.value = resolveWaVariables(waConfig.campaign_subject, '');
+    bodyEl.value = waConfig.campaign_body;
+    waCampaignMessageInitialized = true;
   }
-];
+}
+
+function openWhatsappDefaultsFromSettings() {
+  navigateTo('whatsapp');
+  setTimeout(() => switchWhatsappSubtab('config'), 60);
+}
 
 function formatWhatsappPhoneNumber(rawPhone) {
   let digits = String(rawPhone || '').replace(/\D/g, '');
@@ -12328,10 +12374,12 @@ function formatWhatsappPhoneNumber(rawPhone) {
 
 function openWhatsappUrl(rawPhone, text) {
   const cleanPhone = formatWhatsappPhoneNumber(rawPhone);
-  const encoded = encodeURIComponent(text || '');
+  const normalizedText = String(text || '').normalize('NFC');
+  const encoded = encodeURIComponent(normalizedText);
+  // Utiliser api.whatsapp.com/send au lieu de wa.me pour éviter la corruption UTF-8 des emojis lors de la redirection 302 de wa.me
   const url = cleanPhone
-    ? `https://wa.me/${cleanPhone}?text=${encoded}`
-    : `https://wa.me/?text=${encoded}`;
+    ? `https://api.whatsapp.com/send?phone=${cleanPhone}&text=${encoded}`
+    : `https://api.whatsapp.com/send?text=${encoded}`;
   window.open(url, '_blank', 'noopener,noreferrer');
 }
 
@@ -12466,8 +12514,8 @@ function populateWhatsappCategoryFilter() {
 }
 
 function switchWhatsappSubtab(sub) {
-  const views = { catalog: 'viewWaCatalog', quick: 'viewWaQuick', campaign: 'viewWaCampaign' };
-  const btns = { catalog: 'btnWaSubtabCatalog', quick: 'btnWaSubtabQuick', campaign: 'btnWaSubtabCampaign' };
+  const views = { catalog: 'viewWaCatalog', quick: 'viewWaQuick', campaign: 'viewWaCampaign', config: 'viewWaConfig' };
+  const btns = { catalog: 'btnWaSubtabCatalog', quick: 'btnWaSubtabQuick', campaign: 'btnWaSubtabCampaign', config: 'btnWaSubtabConfig' };
   Object.keys(views).forEach(k => {
     const v = document.getElementById(views[k]);
     const b = document.getElementById(btns[k]);
@@ -12479,15 +12527,18 @@ function switchWhatsappSubtab(sub) {
   });
   if (sub === 'catalog') renderWaProductsPicker();
   if (sub === 'quick') renderWaTemplatesGrid();
-  if (sub === 'campaign') renderWaCampaignRecipients();
+  if (sub === 'campaign') { applyWaCampaignDefaultsIfPristine(false); renderWaCampaignRecipients(false); }
+  if (sub === 'config') renderWaConfigEditor();
 }
 
 function refreshWhatsappHub() {
   populateWhatsappContactSelects();
   populateWhatsappCategoryFilter();
+  applyWaCampaignDefaultsIfPristine(false);
   renderWaProductsPicker();
   renderWaTemplatesGrid();
-  renderWaCampaignRecipients();
+  renderWaCampaignRecipients(false);
+  renderWaConfigEditor();
 }
 
 function getProductFamilyKey(p) {
@@ -12592,10 +12643,12 @@ function updateWaSelectionBadges() {
 function resolveWaVariables(templateStr, contactName = '') {
   const compName = getCompanyDisplayName();
   const compPhone = (companySettings && companySettings.phone) ? companySettings.phone : '';
-  const compCity = (companySettings && companySettings.city) ? companySettings.city : 'Douala';
+  const compCity = (companySettings && companySettings.address) ? companySettings.address : 'Douala, Cameroun';
+  const compSite = getDefaultPhysicalSite();
   return String(templateStr || '')
     .replace(/\{CLIENT\}/g, contactName || 'cher client')
     .replace(/\{ENTREPRISE\}/g, compName)
+    .replace(/\{SITE\}/g, compSite)
     .replace(/\{TELEPHONE\}/g, compPhone || 'notre boutique')
     .replace(/\{VILLE\}/g, compCity);
 }
@@ -12629,9 +12682,11 @@ function buildWaCatalogText(selectedProducts, contactName = '') {
   });
 
   const lines = [];
-  lines.push(`Bonjour${contactName ? ' ' + contactName : ''} 👋,`);
-  lines.push(`Voici notre sélection disponible chez *${compName}* :`);
-  lines.push('');
+  const introText = resolveWaVariables(waConfig.catalog_intro || DEFAULT_WA_CONFIG_CLIENT.catalog_intro, contactName);
+  if (introText.trim()) {
+    lines.push(introText.trim());
+    lines.push('');
+  }
 
   grouped.forEach((items, catName) => {
     lines.push(`📌 *${catName.toUpperCase()}*`);
@@ -12652,8 +12707,10 @@ function buildWaCatalogText(selectedProducts, contactName = '') {
     lines.push('');
   });
 
-  lines.push(`💬 Répondez-nous directement ici pour négocier votre commande ou recevoir un devis !`);
-  lines.push(`— *${compName}*${compPhone}`);
+  const footerText = resolveWaVariables(waConfig.catalog_footer || DEFAULT_WA_CONFIG_CLIENT.catalog_footer, contactName);
+  if (footerText.trim()) {
+    lines.push(footerText.trim());
+  }
   return lines.join('\n');
 }
 
@@ -12744,16 +12801,20 @@ let activeWaTemplateId = null;
 function renderWaTemplatesGrid() {
   const grid = document.getElementById('waTemplatesGrid');
   if (!grid) return;
-  grid.innerHTML = WA_QUICK_TEMPLATES.map(t => `
-    <button type="button" class="wa-template-card" onclick="applyWaTemplate('${t.id}')">
-      <h4>${t.icon} ${escapeDialogHtml(t.title)}</h4>
-      <p>${escapeDialogHtml(t.desc)}</p>
+  const list = (waConfig && Array.isArray(waConfig.templates) && waConfig.templates.length > 0)
+    ? waConfig.templates
+    : DEFAULT_WA_CONFIG_CLIENT.templates;
+  grid.innerHTML = list.map(t => `
+    <button type="button" class="wa-template-card" onclick="applyWaTemplate('${escapeHtmlAttr(t.id)}')">
+      <h4>${escapeDialogHtml(t.icon || '💬')} ${escapeDialogHtml(t.title)}</h4>
+      <p>${escapeDialogHtml(t.desc || '')}</p>
     </button>
   `).join('');
 }
 
 function applyWaTemplate(templateId) {
-  const tpl = WA_QUICK_TEMPLATES.find(t => t.id === templateId);
+  const list = (waConfig && Array.isArray(waConfig.templates)) ? waConfig.templates : DEFAULT_WA_CONFIG_CLIENT.templates;
+  const tpl = list.find(t => t.id === templateId);
   if (!tpl) return;
   activeWaTemplateId = tpl.id;
   const key = document.getElementById('waQuickContactSelect')?.value || '';
@@ -12797,8 +12858,8 @@ function sendWaQuickViaEmail() {
   openMailtoUrl(email, subj, msg);
 }
 
-/* --- VUE 3 : CAMPAGNES PUB & PROMO --- */
-function getWaCampaignRecipients() {
+/* --- VUE 3 : CAMPAGNES PUB & PROMO (SÉLECTION MULTIPLE + FILE D'ENVOI GUIDÉE) --- */
+function getWaCampaignRecipients(applySearch = true) {
   const audience = document.getElementById('waCampaignAudienceSelect')?.value || 'clients_all';
   const all = getAllWhatsappContactsList();
   const creditClientIds = new Set(
@@ -12808,27 +12869,63 @@ function getWaCampaignRecipients() {
       .filter(Boolean)
   );
 
-  if (audience === 'clients_all') return all.filter(c => c.type === 'Client');
-  if (audience === 'clients_wa') return all.filter(c => c.type === 'Client' && formatWhatsappPhoneNumber(c.phone));
-  if (audience === 'clients_email') return all.filter(c => c.type === 'Client' && c.email && c.email.includes('@'));
-  if (audience === 'clients_credit') return all.filter(c => c.type === 'Client' && creditClientIds.has(c.id));
-  if (audience === 'commerciaux') return all.filter(c => c.type === 'Commercial');
-  if (audience === 'suppliers') return all.filter(c => c.type === 'Fournisseur');
-  return all;
+  let base = all;
+  if (audience === 'clients_all') base = all.filter(c => c.type === 'Client');
+  else if (audience === 'clients_wa') base = all.filter(c => c.type === 'Client' && formatWhatsappPhoneNumber(c.phone));
+  else if (audience === 'clients_email') base = all.filter(c => c.type === 'Client' && c.email && c.email.includes('@'));
+  else if (audience === 'clients_credit') base = all.filter(c => c.type === 'Client' && creditClientIds.has(c.id));
+  else if (audience === 'commerciaux') base = all.filter(c => c.type === 'Commercial');
+  else if (audience === 'suppliers') base = all.filter(c => c.type === 'Fournisseur');
+
+  if (applySearch) {
+    const q = (document.getElementById('waCampaignSearchInput')?.value || '').toLowerCase().trim();
+    if (q) {
+      base = base.filter(c => `${c.name} ${c.phone} ${c.email} ${c.type} ${c.city}`.toLowerCase().includes(q));
+    }
+  }
+  return base;
 }
 
-function renderWaCampaignRecipients() {
-  const listEl = document.getElementById('waCampaignRecipientsList');
+function getSelectedWaCampaignContacts() {
+  const audienceList = getWaCampaignRecipients(false);
+  return audienceList.filter(r => waCampaignSelectedKeys.has(r.key));
+}
+
+function updateWaCampaignSelectionCounters() {
+  const audienceList = getWaCampaignRecipients(false);
+  const selected = audienceList.filter(r => waCampaignSelectedKeys.has(r.key));
+  const selectedWa = selected.filter(r => formatWhatsappPhoneNumber(r.phone));
   const badge = document.getElementById('waCampaignStatsBadge');
+  if (badge) {
+    badge.innerText = `${selected.length} sélectionné(s) / ${audienceList.length} • ${selectedWa.length} WA`;
+  }
+  const btnSpan = document.getElementById('waSelectedBtnCount');
+  if (btnSpan) btnSpan.innerText = selectedWa.length;
+}
+
+function renderWaCampaignRecipients(resetSelectionOnAudienceChange = true) {
+  const listEl = document.getElementById('waCampaignRecipientsList');
   if (!listEl) return;
 
-  const recipients = getWaCampaignRecipients();
-  const withWa = recipients.filter(r => formatWhatsappPhoneNumber(r.phone)).length;
-  const withEmail = recipients.filter(r => r.email && r.email.includes('@')).length;
-  if (badge) badge.innerText = `${recipients.length} contact(s) • ${withWa} WA • ${withEmail} Mail`;
+  const audienceKey = document.getElementById('waCampaignAudienceSelect')?.value || 'clients_all';
+  const fullAudience = getWaCampaignRecipients(false);
+
+  if (resetSelectionOnAudienceChange && waCampaignAudienceLastKey !== audienceKey) {
+    waCampaignSelectedKeys.clear();
+    fullAudience.forEach(r => waCampaignSelectedKeys.add(r.key));
+    waCampaignAudienceLastKey = audienceKey;
+    stopWaQueue(false);
+  } else if (waCampaignAudienceLastKey === null) {
+    waCampaignSelectedKeys.clear();
+    fullAudience.forEach(r => waCampaignSelectedKeys.add(r.key));
+    waCampaignAudienceLastKey = audienceKey;
+  }
+
+  const recipients = getWaCampaignRecipients(true);
+  updateWaCampaignSelectionCounters();
 
   if (recipients.length === 0) {
-    listEl.innerHTML = '<div style="text-align:center; padding:18px; color:#64748b; font-size:12.5px;">Aucun destinataire dans cette audience.</div>';
+    listEl.innerHTML = '<div style="text-align:center; padding:18px; color:#64748b; font-size:12.5px;">Aucun destinataire ne correspond à cette audience / recherche.</div>';
     return;
   }
 
@@ -12836,30 +12933,165 @@ function renderWaCampaignRecipients() {
     const hasWa = Boolean(formatWhatsappPhoneNumber(r.phone));
     const hasEmail = Boolean(r.email && r.email.includes('@'));
     const sent = waCampaignSentKeys.has(r.key);
+    const checked = waCampaignSelectedKeys.has(r.key);
     return `
-      <div class="wa-item-row" style="cursor:default; justify-content:space-between; flex-wrap:wrap;">
-        <div style="flex:1; min-width:160px;">
-          <div style="font-weight:700; font-size:12.5px; color:#0f172a;">
-            ${escapeDialogHtml(r.name)}
-            <span class="status-pill gray" style="font-size:9.5px; padding:1px 5px; margin-left:4px;">${r.type}</span>
-            ${sent ? '<span class="status-pill green" style="font-size:9.5px; padding:1px 5px; margin-left:4px;">✓ Envoyé</span>' : ''}
+      <div class="wa-item-row ${checked ? 'is-checked' : ''}" style="justify-content:space-between; flex-wrap:wrap;">
+        <label style="display:flex; align-items:center; gap:9px; flex:1; min-width:170px; cursor:pointer; margin:0;">
+          <input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleWaCampaignContact('${escapeHtmlAttr(r.key)}', this.checked)">
+          <div style="flex:1; min-width:0;">
+            <div style="font-weight:700; font-size:12.5px; color:#0f172a;">
+              ${escapeDialogHtml(r.name)}
+              <span class="status-pill gray" style="font-size:9.5px; padding:1px 5px; margin-left:4px;">${r.type}</span>
+              ${sent ? '<span class="status-pill green" style="font-size:9.5px; padding:1px 5px; margin-left:4px;">✓ Envoyé</span>' : ''}
+            </div>
+            <div style="font-size:11px; color:#64748b; margin-top:2px;">
+              ${r.phone ? `📞 ${escapeDialogHtml(r.phone)}` : 'Sans téléphone'}
+              ${r.email ? ` • ✉️ ${escapeDialogHtml(r.email)}` : ''}
+            </div>
           </div>
-          <div style="font-size:11px; color:#64748b; margin-top:2px;">
-            ${r.phone ? `📞 ${escapeDialogHtml(r.phone)}` : 'Sans téléphone'}
-            ${r.email ? ` • ✉️ ${escapeDialogHtml(r.email)}` : ''}
-          </div>
-        </div>
+        </label>
         <div style="display:flex; gap:5px; flex-shrink:0;">
-          <button type="button" class="btn btn-sm btn-success" style="padding:4px 8px; font-size:11px;" ${hasWa ? '' : 'disabled title="Aucun numéro WhatsApp"'} onclick="sendWaCampaignToOne('${r.key}')">
+          <button type="button" class="btn btn-sm btn-success" style="padding:4px 8px; font-size:11px;" ${hasWa ? '' : 'disabled title="Aucun numéro WhatsApp"'} onclick="sendWaCampaignToOne('${escapeHtmlAttr(r.key)}')">
             <i class="fa-brands fa-whatsapp"></i> WhatsApp
           </button>
-          <button type="button" class="btn btn-sm btn-outline-primary" style="padding:4px 8px; font-size:11px;" ${hasEmail ? '' : 'disabled title="Aucune adresse e-mail"'} onclick="sendEmailCampaignToOne('${r.key}')">
+          <button type="button" class="btn btn-sm btn-outline-primary" style="padding:4px 8px; font-size:11px;" ${hasEmail ? '' : 'disabled title="Aucune adresse e-mail"'} onclick="sendEmailCampaignToOne('${escapeHtmlAttr(r.key)}')">
             <i class="fa-solid fa-envelope"></i> Mail
           </button>
         </div>
       </div>
     `;
   }).join('');
+}
+
+function toggleWaCampaignContact(contactKey, isChecked) {
+  if (isChecked) waCampaignSelectedKeys.add(contactKey);
+  else waCampaignSelectedKeys.delete(contactKey);
+  renderWaCampaignRecipients(false);
+}
+
+function waCampaignSelectMode(mode) {
+  const visible = getWaCampaignRecipients(true);
+  if (mode === 'none') {
+    visible.forEach(r => waCampaignSelectedKeys.delete(r.key));
+  } else if (mode === 'all') {
+    visible.forEach(r => waCampaignSelectedKeys.add(r.key));
+  } else if (mode === 'all_wa') {
+    waCampaignSelectedKeys.clear();
+    visible.filter(r => formatWhatsappPhoneNumber(r.phone)).forEach(r => waCampaignSelectedKeys.add(r.key));
+  }
+  renderWaCampaignRecipients(false);
+}
+
+function waCampaignResetSent() {
+  waCampaignSentKeys.clear();
+  stopWaQueue(false);
+  renderWaCampaignRecipients(false);
+  showAppToast('Statuts réinitialisés', 'Vous pouvez relancer une nouvelle vague d\'envoi.', 'info', 2500);
+}
+
+function updateWaQueueBannerUI() {
+  const bar = document.getElementById('waCampaignQueueBar');
+  const titleEl = document.getElementById('waQueueProgressTitle');
+  const infoEl = document.getElementById('waQueueNextInfo');
+  const btnNext = document.getElementById('btnWaQueueNext');
+  if (!bar) return;
+
+  if (!waBatchQueue || waBatchQueue.length === 0) {
+    bar.style.display = 'none';
+    return;
+  }
+
+  bar.style.display = 'block';
+  const total = waBatchQueue.length;
+  if (waBatchQueueIndex >= total) {
+    if (titleEl) titleEl.innerText = `✅ Envoi terminé (${total} / ${total} contacts ouverts dans WhatsApp) !`;
+    if (infoEl) infoEl.innerText = 'Tous les destinataires sélectionnés ont été traités.';
+    if (btnNext) btnNext.style.display = 'none';
+    return;
+  }
+
+  const nextContact = waBatchQueue[waBatchQueueIndex];
+  if (titleEl) titleEl.innerText = `🚀 Envoi multi-contacts : ${waBatchQueueIndex} envoyé(s) sur ${total}`;
+  if (infoEl) infoEl.innerText = `Suivant (${waBatchQueueIndex + 1}/${total}) : ${nextContact.name} (${nextContact.phone})`;
+  if (btnNext) {
+    btnNext.style.display = 'inline-flex';
+    btnNext.innerHTML = `<i class="fa-brands fa-whatsapp"></i> Ouvrir suivant (${waBatchQueueIndex + 1}/${total}) — ${escapeDialogHtml(nextContact.name)}`;
+  }
+}
+
+function startWaSelectedBatchQueue() {
+  const rawMsg = (document.getElementById('waCampaignMessageBox')?.value || '').trim();
+  if (!rawMsg) {
+    showAppToast('Message vide', 'Veuillez rédiger votre texte de campagne avant de lancer l\'envoi.', 'warning');
+    return;
+  }
+  const selectedWithWa = getSelectedWaCampaignContacts().filter(r => formatWhatsappPhoneNumber(r.phone));
+  if (selectedWithWa.length === 0) {
+    showAppToast('Aucun contact WhatsApp coché', 'Cochez au moins un contact disposant d\'un numéro WhatsApp dans la liste à droite.', 'warning', 4000);
+    return;
+  }
+  waBatchQueue = selectedWithWa;
+  waBatchQueueIndex = 0;
+  sendNextInWaQueue();
+}
+
+function sendNextInWaQueue() {
+  if (!waBatchQueue || waBatchQueueIndex >= waBatchQueue.length) {
+    updateWaQueueBannerUI();
+    return;
+  }
+  const rawMsg = (document.getElementById('waCampaignMessageBox')?.value || '').trim();
+  const contact = waBatchQueue[waBatchQueueIndex];
+  waBatchQueueIndex += 1;
+  waCampaignSentKeys.add(contact.key);
+  renderWaCampaignRecipients(false);
+  updateWaQueueBannerUI();
+  openWhatsappUrl(contact.phone, resolveWaVariables(rawMsg, contact.name));
+}
+
+function skipNextInWaQueue() {
+  if (!waBatchQueue || waBatchQueueIndex >= waBatchQueue.length) return;
+  waBatchQueueIndex += 1;
+  updateWaQueueBannerUI();
+}
+
+function stopWaQueue(notify = true) {
+  waBatchQueue = [];
+  waBatchQueueIndex = 0;
+  updateWaQueueBannerUI();
+  if (notify) showAppToast('File arrêtée', 'L\'envoi groupé guidé a été arrêté.', 'info', 2500);
+}
+
+async function shareWaCampaignNative() {
+  const rawMsg = (document.getElementById('waCampaignMessageBox')?.value || '').trim();
+  if (!rawMsg) {
+    showAppToast('Message vide', 'Veuillez rédiger votre texte de campagne.', 'warning');
+    return;
+  }
+  const text = resolveWaVariables(rawMsg, '');
+  if (navigator.share) {
+    try {
+      await navigator.share({
+        title: document.getElementById('waCampaignSubjectInput')?.value || getCompanyDisplayName(),
+        text
+      });
+      return;
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+    }
+  }
+  // Fallback PC : ouvrir WhatsApp sans destinataire (permet de choisir plusieurs contacts/groupes dans WhatsApp)
+  openWhatsappUrl('', text);
+}
+
+function copyWaSelectedPhones() {
+  const selected = getSelectedWaCampaignContacts().filter(r => formatWhatsappPhoneNumber(r.phone));
+  if (selected.length === 0) {
+    showAppToast('Aucun numéro coché', 'Cochez d\'abord des contacts ayant un numéro WhatsApp.', 'warning');
+    return;
+  }
+  const lines = selected.map(r => `${r.name} : +${formatWhatsappPhoneNumber(r.phone)}`).join('\n');
+  copyTextToClipboard(lines, `${selected.length} numéro(s) WhatsApp copié(s) !`);
 }
 
 function appendSelectedCatalogToCampaign() {
@@ -12885,7 +13117,7 @@ function sendWaCampaignToOne(contactKey) {
   }
   const personalized = resolveWaVariables(rawMsg, contact.name);
   waCampaignSentKeys.add(contactKey);
-  renderWaCampaignRecipients();
+  renderWaCampaignRecipients(false);
   openWhatsappUrl(contact.phone, personalized);
 }
 
@@ -12895,28 +13127,120 @@ function sendEmailCampaignToOne(contactKey) {
   const subj = resolveWaVariables(document.getElementById('waCampaignSubjectInput')?.value || '', contact.name);
   const body = resolveWaVariables(document.getElementById('waCampaignMessageBox')?.value || '', contact.name);
   waCampaignSentKeys.add(contactKey);
-  renderWaCampaignRecipients();
+  renderWaCampaignRecipients(false);
   openMailtoUrl(contact.email, subj, body);
 }
 
 function launchWaCampaignBulkEmail() {
-  const recipients = getWaCampaignRecipients().filter(r => r.email && r.email.includes('@'));
-  if (recipients.length === 0) {
-    showAppToast('Aucune adresse e-mail', 'Aucun destinataire de cette audience ne possède encore d\'adresse e-mail.', 'warning', 4000);
+  const selected = getSelectedWaCampaignContacts().filter(r => r.email && r.email.includes('@'));
+  if (selected.length === 0) {
+    showAppToast('Aucune adresse e-mail cochée', 'Aucun contact coché ne possède encore d\'adresse e-mail.', 'warning', 4000);
     return;
   }
-  const emails = [...new Set(recipients.map(r => r.email.trim().toLowerCase()))];
+  const emails = [...new Set(selected.map(r => r.email.trim().toLowerCase()))];
   const subj = resolveWaVariables(document.getElementById('waCampaignSubjectInput')?.value || '', '');
   const body = resolveWaVariables(document.getElementById('waCampaignMessageBox')?.value || '', '');
   openMailtoUrl('', subj, body, emails);
 }
 
 function copyWaCampaignEmails() {
-  const recipients = getWaCampaignRecipients().filter(r => r.email && r.email.includes('@'));
-  if (recipients.length === 0) {
-    showAppToast('Aucune adresse e-mail', 'Aucun destinataire de cette audience ne possède d\'adresse e-mail.', 'warning');
+  const selected = getSelectedWaCampaignContacts().filter(r => r.email && r.email.includes('@'));
+  if (selected.length === 0) {
+    showAppToast('Aucune adresse e-mail cochée', 'Aucun contact coché ne possède d\'adresse e-mail.', 'warning');
     return;
   }
-  const emails = [...new Set(recipients.map(r => r.email.trim().toLowerCase()))].join(', ');
-  copyTextToClipboard(emails, `${recipients.length} adresse(s) e-mail copiée(s) !`);
+  const emails = [...new Set(selected.map(r => r.email.trim().toLowerCase()))].join(', ');
+  copyTextToClipboard(emails, `${emails.split(', ').length} adresse(s) e-mail copiée(s) !`);
+}
+
+/* --- VUE 4 : ÉDITEUR DES MESSAGES PAR DÉFAUT & MODÈLES WHATSAPP --- */
+function renderWaConfigEditor() {
+  const introEl = document.getElementById('waCfgCatalogIntro');
+  const footerEl = document.getElementById('waCfgCatalogFooter');
+  const campSubjEl = document.getElementById('waCfgCampaignSubject');
+  const campBodyEl = document.getElementById('waCfgCampaignBody');
+  const gridEl = document.getElementById('waConfigTemplatesEditor');
+  if (!introEl || !gridEl) return;
+
+  introEl.value = waConfig.catalog_intro || DEFAULT_WA_CONFIG_CLIENT.catalog_intro;
+  footerEl.value = waConfig.catalog_footer || DEFAULT_WA_CONFIG_CLIENT.catalog_footer;
+  campSubjEl.value = waConfig.campaign_subject || DEFAULT_WA_CONFIG_CLIENT.campaign_subject;
+  campBodyEl.value = waConfig.campaign_body || DEFAULT_WA_CONFIG_CLIENT.campaign_body;
+
+  const list = Array.isArray(waConfig.templates) ? waConfig.templates : [];
+  gridEl.innerHTML = list.map((tpl, idx) => `
+    <div class="wa-cfg-tpl-card">
+      <div style="display:flex; gap:6px; align-items:center;">
+        <input type="text" class="form-control" style="width:52px; text-align:center;" value="${escapeHtmlAttr(tpl.icon || '💬')}" onchange="updateWaTemplateField(${idx}, 'icon', this.value)" title="Icône">
+        <input type="text" class="form-control" style="flex:1; font-weight:700;" value="${escapeHtmlAttr(tpl.title || '')}" placeholder="Titre du modèle" onchange="updateWaTemplateField(${idx}, 'title', this.value)">
+        <button type="button" class="btn btn-sm btn-danger" style="padding:5px 8px;" ${list.length <= 1 ? 'disabled' : ''} onclick="removeWaTemplateRow(${idx})" title="Supprimer ce modèle">
+          <i class="fa-solid fa-trash"></i>
+        </button>
+      </div>
+      <input type="text" class="form-control" style="font-size:12px;" value="${escapeHtmlAttr(tpl.desc || '')}" placeholder="Courte description (affichée sur la carte)" onchange="updateWaTemplateField(${idx}, 'desc', this.value)">
+      <input type="text" class="form-control" style="font-size:12px;" value="${escapeHtmlAttr(tpl.subject || '')}" placeholder="Objet E-mail par défaut" onchange="updateWaTemplateField(${idx}, 'subject', this.value)">
+      <textarea class="form-control wa-preview-textarea" rows="5" placeholder="Corps du message par défaut..." onchange="updateWaTemplateField(${idx}, 'body', this.value)">${escapeHtml(tpl.body || '')}</textarea>
+    </div>
+  `).join('');
+}
+
+function updateWaTemplateField(idx, field, val) {
+  if (!waConfig.templates || !waConfig.templates[idx]) return;
+  waConfig.templates[idx][field] = val;
+}
+
+function addNewWaTemplateRow() {
+  if (!Array.isArray(waConfig.templates)) waConfig.templates = [];
+  waConfig.templates.push({
+    id: 'tpl_' + Date.now(),
+    icon: '💬',
+    title: 'Nouveau Modèle WhatsApp',
+    desc: 'Description courte du modèle.',
+    subject: 'Information — {ENTREPRISE}',
+    body: 'Bonjour {CLIENT} 👋,\n\nVotre message par défaut ici...\n— *{ENTREPRISE}* ({SITE})'
+  });
+  renderWaConfigEditor();
+}
+
+function removeWaTemplateRow(idx) {
+  if (!Array.isArray(waConfig.templates) || waConfig.templates.length <= 1) return;
+  waConfig.templates.splice(idx, 1);
+  renderWaConfigEditor();
+}
+
+async function saveWaConfigToServer() {
+  waConfig.catalog_intro = (document.getElementById('waCfgCatalogIntro')?.value || '').trim() || DEFAULT_WA_CONFIG_CLIENT.catalog_intro;
+  waConfig.catalog_footer = (document.getElementById('waCfgCatalogFooter')?.value || '').trim() || DEFAULT_WA_CONFIG_CLIENT.catalog_footer;
+  waConfig.campaign_subject = (document.getElementById('waCfgCampaignSubject')?.value || '').trim() || DEFAULT_WA_CONFIG_CLIENT.campaign_subject;
+  waConfig.campaign_body = (document.getElementById('waCfgCampaignBody')?.value || '').trim() || DEFAULT_WA_CONFIG_CLIENT.campaign_body;
+
+  const res = await api('/api/whatsapp/config', 'PUT', { whatsapp_config: waConfig });
+  if (res.success) {
+    if (res.company) companySettings = res.company;
+    syncWhatsappConfigFromCompany();
+    applyWaCampaignDefaultsIfPristine(true);
+    renderWaTemplatesGrid();
+    rebuildWaCatalogMessage();
+    renderWaConfigEditor();
+    showAppToast('Messages par défaut enregistrés', 'Vos messages par défaut et modèles WhatsApp sont sauvegardés en base et actifs immédiatement.', 'success', 4000);
+  } else {
+    showAppToast('Erreur', res.message || 'Impossible d\'enregistrer les modèles WhatsApp.', 'error');
+  }
+}
+
+async function resetWaConfigToDefaults() {
+  const confirmed = await showAppConfirm({
+    title: 'Réinitialiser les messages WhatsApp par défaut ?',
+    message: 'Tous les textes par défaut (Catalogue, Campagne et les 6 modèles) seront rétablis. Cliquez ensuite sur « Enregistrer » pour sauvegarder.',
+    confirmText: 'Réinitialiser',
+    cancelText: 'Annuler',
+    tone: 'warning'
+  });
+  if (!confirmed) return;
+  waConfig = JSON.parse(JSON.stringify(DEFAULT_WA_CONFIG_CLIENT));
+  renderWaConfigEditor();
+  renderWaTemplatesGrid();
+  rebuildWaCatalogMessage();
+  applyWaCampaignDefaultsIfPristine(true);
+  showAppToast('Textes réinitialisés', 'Cliquez sur « Enregistrer les messages par défaut » pour confirmer en base.', 'info', 3500);
 }
