@@ -13770,122 +13770,247 @@ let activeTourMode = null; // 'onboarding' | guideId
 let activeTourSteps = [];
 let activeTourIndex = 0;
 
-// 1. Étapes de la Visite Complète A→Z (filtrées dynamiquement selon les droits du rôle connecté)
+const GUIDE_ROLE_RANK = {
+  commercial: 1,
+  employe: 2,
+  directeur: 3,
+  partenaire: 4,
+  admin: 4,
+  super_admin: 5
+};
+
+function getCurrentGuideRoleRank() {
+  const effRole = getEffectiveViewRole();
+  return GUIDE_ROLE_RANK[effRole] || 2;
+}
+
+function canUserSeeGuideItem(item) {
+  if (!item) return false;
+  const rank = getCurrentGuideRoleRank();
+  const minRank = item.minRole ? (GUIDE_ROLE_RANK[item.minRole] || 1) : 1;
+  if (rank < minRank) return false;
+  // Le Super Admin (hors mode aperçu) a accès à TOUTES les étapes de tous les rôles + les siennes
+  if (rank >= 5) return true;
+  if (item.tab && !canAccessTab(item.tab)) return false;
+  if (item.requiredTab && !canAccessTab(item.requiredTab)) return false;
+  return true;
+}
+
+// 1. Étapes de la Visite Complète A→Z (hiérarchie cumulative : Super Admin > Partenaire > Directeur > Employé > Commercial)
 const FULL_ONBOARDING_STEPS = [
   {
-    tab: 'tab-pos',
+    minRole: 'commercial',
     selector: '#btnOpenHelpCenter',
     title: 'Bienvenue dans votre espace de travail',
     body: 'Ce bouton « Guide & Aide » reste toujours accessible en haut de l\'écran pour relancer la visite ou consulter un mini-guide « Comment faire… ? » à tout moment.',
-    tip: 'Vous pouvez avancer à votre rythme, passer une étape ou fermer le guide : votre progression est sauvegardée.'
+    tip: 'Vous pouvez avancer à votre rythme, passer une étape ou fermer le guide : votre préférence est mémorisée.'
   },
   {
+    minRole: 'employe',
     tab: 'tab-pos',
-    selector: '#posSearchInput',
-    title: '1. Rechercher un produit à vendre',
-    body: 'Sur l\'écran Vendre (page d\'accueil), tapez simplement le nom, le format (ex: 60x60) ou scannez le code-barres d\'un carreau, d\'une tôle ou d\'un accessoire.',
-    tip: 'Vous pouvez aussi filtrer par catégorie juste à droite avec la liste déroulante recherchable.'
+    selector: '#posCatalogStickyHeader',
+    title: 'Barre persistante « Article & Format »',
+    body: 'Sur l\'écran Vendre (page d\'accueil), cette barre reste toujours collée en haut pendant que vous faites défiler les articles : recherche par nom/format/code-barres, filtre catégorie et bouton Panier.',
+    tip: 'Tapez un mot-clé (ex: 60x60, Bac Alu) ou scannez un code-barres pour trouver un produit en 1 seconde.'
   },
   {
+    minRole: 'employe',
     tab: 'tab-pos',
     selector: '#btnToggleCalc',
-    title: '2. Calculatrice Carreaux (m² → Cartons)',
-    body: 'Quand un client donne la surface de sa pièce en m², ouvrez cette calculatrice : elle calcule automatiquement le nombre exact de cartons nécessaires (avec la marge de coupe).',
-    tip: 'Indispensable au comptoir pour conseiller rapidement un maçon ou un client !'
+    title: 'Calculatrice Carreaux (m² → Cartons)',
+    body: 'Quand un client donne la surface de sa pièce en m², dépliez cette calculatrice : elle calcule automatiquement le nombre exact de cartons nécessaires (marge de coupe incluse).',
+    tip: 'Idéal au comptoir pour convertir immédiatement une surface de chantier en cartons.'
   },
   {
+    minRole: 'employe',
+    tab: 'tab-pos',
+    selector: '#tablePosCatalog',
+    title: 'Ajouter au panier directement sur la ligne (style boutique)',
+    body: 'Sans ouvrir de fenêtre pop-up : ajustez la Quantité (− / +) et le Prix négocié (pré-rempli au Prix de Détail, avec les boutons Détail et Gros juste en dessous) directement sur la ligne, puis cliquez sur « + Panier ».',
+    tip: 'Vous restez sur la liste « Article & Format » pour continuer à sélectionner d\'autres articles sans vous perdre !'
+  },
+  {
+    minRole: 'employe',
+    tab: 'tab-pos',
+    selector: '#btnTopbarPosCart',
+    title: 'Icône Panier 🛒 en haut à droite',
+    body: 'Le compteur en haut à droite indique en temps réel combien d\'articles sont dans le panier. Une fois tous les articles du client ajoutés, cliquez dessus pour descendre directement au panier.',
+    tip: 'Chaque article déjà dans le panier affiche aussi un petit badge bleu 🛒 avec sa quantité dans la liste.'
+  },
+  {
+    minRole: 'employe',
+    tab: 'tab-pos',
+    selector: '#posCartSessionsBar',
+    title: 'Paniers persistants & Multi-Clients (Client 1, Client 2…)',
+    body: 'Pour ne jamais perdre un panier en cours, il est automatiquement sauvegardé sous « Client 1 » jusqu\'à ce que vous choisissiez le vrai client ci-dessous. Vous pouvez même ouvrir « + Client 2 » en parallèle !',
+    tip: 'Dans le panier, chaque ligne garde les boutons Détail / Gros directement sous le champ Prix négocié.'
+  },
+  {
+    minRole: 'employe',
     tab: 'tab-pos',
     selector: '#posClientSelect',
-    title: '3. Choisir le client (ou tout autre contact)',
-    body: 'Saisissez un nom ou un numéro de téléphone : la recherche retrouve aussi bien vos Clients que vos Fournisseurs et Commerciaux. Si vous vendez à un fournisseur ou un commercial, il est ajouté automatiquement à vos clients.',
-    tip: 'Utilisez le bouton « + Nouveau » juste à côté pour créer un client en 10 secondes.'
+    title: 'Choisir le client final (recherche multi-tiers)',
+    body: 'Saisissez un nom ou un numéro de téléphone : la recherche retrouve vos Clients, Fournisseurs et Commerciaux. Si vous vendez à un fournisseur ou un commercial, il est ajouté automatiquement à vos clients.',
+    tip: 'Cliquez sur « + Nouveau Client » juste au-dessus pour enregistrer un nouveau client en 10 secondes.'
   },
   {
-    tab: 'tab-pos',
-    selector: '#tablePosCart',
-    title: '4. Panier & Prix de vente négocié',
-    body: 'Une fois les articles ajoutés, les prix Détail et Gros servent de référence — mais vous saisissez directement le prix final négocié avec le client sur chaque ligne, puis vous validez en Vente ou en Devis Proforma.',
-    tip: 'En un clic sur les pastilles Détail/Gros d\'une ligne, le prix se pré-remplit si vous ne négociez pas.'
+    minRole: 'employe',
+    tab: 'tab-quotes',
+    selector: '#tab-quotes .screen-header',
+    title: 'Devis & Factures Proformas',
+    body: 'Créez vos devis depuis le même écran Vendre (avec prix négociés), imprimez-les et convertissez-les en vente réelle en un clic dès que le client confirme.',
+    tip: 'Un devis converti génère automatiquement la facture et sort le stock sans rien ressaisir.'
   },
   {
+    minRole: 'employe',
     tab: 'tab-stock',
     selector: '#searchStockInput',
-    title: '5. Gestion des stocks & Fiches Articles',
-    body: 'Ici vous consultez tout votre catalogue, filtrez les articles Manuels/Initiaux, ajoutez de nouveaux produits (avec photo compressée et provenance des carreaux) et enregistrez vos réceptions fournisseurs.',
-    tip: 'Astuce : double-cliquez sur n\'importe quelle ligne du tableau pour ouvrir la fiche complète de l\'article !'
+    title: 'Gestion des stocks & Fiches Articles',
+    body: 'Consultez votre catalogue, filtrez Manuels/Initiaux, ajoutez de nouveaux articles (avec photo compressée, lieu de stockage et provenance des carreaux) et enregistrez vos réceptions fournisseurs (BL + PUMP).',
+    tip: 'Double-cliquez sur une ligne pour ouvrir la fiche complète de l\'article (photo, mouvements et ventes).'
   },
   {
+    minRole: 'employe',
     tab: 'tab-caisse',
     selector: '#caisseSoldeTheorique',
-    title: '6. Caisse & Règlements journaliers',
+    title: 'Caisse & Règlements journaliers',
     body: 'Suivez en temps réel votre caisse espèces, MTN MoMo, Orange Money et vos petites dépenses journalières (dockers, carburant, transport).',
-    tip: 'Pensez à ouvrir la caisse le matin et à vérifier le solde théorique le soir.'
+    tip: 'Vérifiez le solde théorique chaque soir lors de la clôture journalière.'
   },
   {
+    minRole: 'employe',
     tab: 'tab-partners',
     selector: '#searchClientsInput',
-    title: '7. Clients, Crédits & Mensualités',
-    body: 'Retrouvez ici tous vos clients, leur historique d\'achats, leurs crédits en cours et leurs paiements par mensualités. Cliquez sur un nom de client (ou double-cliquez sur sa ligne) pour ouvrir sa fiche complète.',
-    tip: 'Vous pouvez encaisser un règlement partiel ou total sur un crédit directement depuis cet onglet.'
+    title: 'Clients, Crédits & Mensualités',
+    body: 'Retrouvez ici tous vos clients (téléphone + e-mail optionnel), leur historique d\'achats, leurs crédits en cours et leurs mensualités. Double-cliquez sur une ligne pour ouvrir la fiche client complète.',
+    tip: 'Vous pouvez encaisser un règlement partiel ou total sur un crédit en 1 clic.'
   },
   {
-    tab: 'tab-suppliers',
-    selector: '#searchSuppliersInput',
-    title: '8. Fournisseurs & Usines partenaires',
-    body: 'Vos fournisseurs et usines (King Steel, Socatral, importateurs…) sont regroupés dans leur propre page dédiée, avec détection automatique des doublons lors de la création.',
-    tip: 'Double-cliquez sur un fournisseur pour voir tous ses articles liés et l\'historique de vos commandes.'
-  },
-  {
+    minRole: 'employe',
     tab: 'tab-whatsapp',
     selector: '#waProductsPickerList',
-    title: '9. WhatsApp & Campagnes Commerciales',
-    body: 'Cochez en un clic tous vos carreaux, toutes vos tôles ou seulement quelques articles, puis envoyez le catalogue (avec photos !) ou une campagne promo à plusieurs contacts sur WhatsApp ou par e-mail.',
-    tip: 'Vous pouvez aussi modifier tous vos messages par défaut dans l\'onglet « Modèles & Messages par Défaut ».'
+    title: 'WhatsApp & Campagnes Commerciales',
+    body: 'Cochez vos carreaux, tôles ou accessoires, envoyez le catalogue (+ photos) en 2 clics, lancez une campagne promo sur plusieurs contacts cochés et personnalisez vos messages par défaut.',
+    tip: 'Tous vos textes par défaut sont modifiables durablement dans l\'onglet « Modèles & Messages par Défaut ».'
   },
   {
+    minRole: 'commercial',
+    tab: 'tab-commerciaux',
+    selector: '#tab-commerciaux .screen-header',
+    title: 'Espace Commerciaux, Apporteurs & Commissions',
+    body: 'Suivez les codes promo des apporteurs d\'affaires et clients parrains (commission 1%), le volume de ventes générées et le règlement des commissions.',
+    tip: 'Double-cliquez sur un commercial pour consulter sa fiche détaillée et sa carte de visite.'
+  },
+  {
+    minRole: 'directeur',
+    tab: 'tab-suppliers',
+    selector: '#searchSuppliersInput',
+    title: 'Fournisseurs & Usines partenaires (Direction)',
+    body: 'Page dédiée aux fournisseurs et usines (King Steel, Socatral…) avec alerte automatique anti-doublons. Double-cliquez sur un fournisseur pour voir ses articles et commandes.',
+    tip: 'Les réceptions fournisseurs mettent à jour automatiquement votre coût moyen (PUMP).'
+  },
+  {
+    minRole: 'directeur',
+    tab: 'tab-dashboard',
+    selector: '#tab-dashboard .screen-header',
+    title: 'Tableau de Bord & Indicateurs (Direction)',
+    body: 'Suivez le chiffre d\'affaires, les marges, les top articles, les alertes de stock bas et la performance globale de la boutique en temps réel.',
+    tip: 'Toutes les valeurs financières sont consolidées en FCFA.'
+  },
+  {
+    minRole: 'directeur',
     tab: 'tab-settings',
     selector: '#hubCardReferentielsLink',
-    title: '10. Paramètres, Site Physique & Listes Déroulantes',
-    body: 'Configurez l\'identité de la boutique, le site physique / les lieux de stockage, toutes les listes déroulantes (provenances carreaux, unités, comptes, modes de règlement…), les utilisateurs et leurs droits d\'accès.',
-    tip: 'La visite est terminée ! Cliquez sur « Terminer » — le bouton « Guide & Aide » en haut reste disponible à tout moment.'
+    title: 'Paramètres Société, Site Physique & Listes Déroulantes',
+    body: 'Configurez l\'identité de la boutique, l\'e-mail, le site physique principal (lieu de stockage par défaut) et les 12 listes déroulantes configurables (dépôts, provenances carreaux, unités, comptes, modes de règlement…).',
+    tip: 'Aucune liste n\'est figée : toute modification se répercute immédiatement partout.'
+  },
+  {
+    minRole: 'partenaire',
+    tab: 'tab-actionnariat',
+    selector: '#tab-actionnariat .screen-header',
+    title: 'Actionnariat & Contributions (Partenaires)',
+    body: 'Suivez les apports de chaque actionnaire, le capital contribué cumulé, la répartition réelle vs attribuée et liez un actionnaire à un compte utilisateur existant si nécessaire.',
+    tip: 'Un actionnaire non lié à un compte utilisateur actif ne peut pas se connecter.'
+  },
+  {
+    minRole: 'partenaire',
+    tab: 'tab-comptabilite',
+    selector: '#tab-comptabilite .screen-header',
+    title: 'Comptabilité Générale & Trésorerie (Partenaires)',
+    body: 'Consultez les soldes par compte (Caisse, MTN MoMo, Orange Money, Banques), le grand livre des recettes/dépenses et exportez vos écritures en Excel.',
+    tip: 'Basculez entre Comptabilité Générale et Vue Consolidée (avec apports actionnaires).'
+  },
+  {
+    minRole: 'partenaire',
+    tab: 'tab-audit',
+    selector: '#tab-audit .screen-header',
+    title: 'Journal d\'Audit & Traçabilité (Partenaires)',
+    body: 'Consultez l\'historique horodaté de toutes les opérations critiques : connexions, ventes, modifications de stock, fournisseurs, clients, paramètres et comptes.',
+    tip: 'Garantit une transparence totale entre associés.'
+  },
+  {
+    minRole: 'partenaire',
+    tab: 'tab-settings',
+    selector: '#hubCardUsersLink',
+    title: 'Gestion des Comptes Utilisateurs & Multi-Rôles',
+    body: 'Créez, modifiez, désactivez ou réinitialisez les mots de passe des utilisateurs. Un même compte peut cumuler plusieurs rôles (ex. Actionnaire + Directeur).',
+    tip: 'Double-cliquez sur un utilisateur dans la liste pour consulter son profil complet.'
+  },
+  {
+    minRole: 'super_admin',
+    tab: 'tab-settings',
+    selector: '#hubCardPermissionsLink',
+    title: 'Droits d\'Accès par Rôle (Super Admin uniquement)',
+    body: 'En tant qu\'Administrateur Plateforme, cochez ou décochez précisément les 22 permissions de chaque rôle (création/suppression d\'articles, remises, caisse, comptabilité, paramètres…).',
+    tip: 'Toute modification s\'applique immédiatement aux utilisateurs concernés.'
+  },
+  {
+    minRole: 'super_admin',
+    tab: 'tab-pos',
+    selector: '#btnProfileAvatar',
+    title: 'Prévisualiser une vue par rôle (Super Admin uniquement)',
+    body: 'Cliquez sur votre avatar en haut à droite pour simuler la vue d\'un Directeur, Actionnaire, Employé ou Commercial tout en conservant votre compte Super Admin, puis revenez en 1 clic à votre Vue Globale.',
+    tip: 'La visite complète est terminée ! Vous disposez de la maîtrise totale de la plateforme.'
   }
 ];
 
-// 2. Catalogue des 10 Mini-Guides Interactifs « Comment faire… ? »
+// 2. Catalogue des Mini-Guides Interactifs « Comment faire… ? » (filtrés par hiérarchie de rôles)
 const HOWTO_INTERACTIVE_GUIDES = [
   {
     id: 'sell_negotiated',
+    minRole: 'employe',
     category: 'Ventes & Comptoir',
     icon: 'fa-cart-shopping',
-    title: 'Enregistrer une vente (avec prix négocié)',
-    desc: 'Ajouter des articles au panier, saisir le prix négocié avec le client et encaisser.',
-    keywords: 'vente vendre panier prix negocie detail gros encaisser facture client comptoir',
+    title: 'Enregistrer une vente (ajout rapide & prix négocié)',
+    desc: 'Choisir quantité et prix Détail/Gros directement dans la liste, remplir le panier et encaisser.',
+    keywords: 'vente vendre panier prix negocie detail gros encaisser facture client comptoir amazon quantite',
     requiredTab: 'tab-pos',
     steps: [
       {
         tab: 'tab-pos',
-        selector: '#posSearchInput',
-        title: 'Étape 1 : Trouver l\'article',
-        body: 'Recherchez l\'article par nom, format ou code-barres, puis cliquez sur « + Servir » dans le tableau pour l\'ajouter au panier.'
+        selector: '#posCatalogStickyHeader',
+        title: 'Étape 1 : Rechercher dans « Article & Format »',
+        body: 'Utilisez cette barre (qui reste collée en haut pendant le défilement) pour trouver vos articles par nom, format, catégorie ou scan code-barres.'
       },
       {
         tab: 'tab-pos',
-        selector: '#posClientSelect',
-        title: 'Étape 2 : Sélectionner le client',
-        body: 'Cliquez dans cette liste et tapez le nom ou le numéro de téléphone du client (vous pouvez aussi choisir un fournisseur ou un commercial, ou cliquer sur « + Nouveau »).'
+        selector: '#tablePosCatalog',
+        title: 'Étape 2 : Quantité + Prix (Détail/Gros) puis « + Panier »',
+        body: 'Directement sur la ligne de l\'article : ajustez la quantité (− / +), gardez le Prix de Détail par défaut ou cliquez sur le bouton Gros juste en dessous (ou tapez un prix négocié), puis cliquez sur « + Panier ».',
+        tip: 'Vous restez sur la liste pour ajouter d\'autres articles sans être coupé !'
       },
       {
         tab: 'tab-pos',
-        selector: '#tablePosCart',
-        title: 'Étape 3 : Saisir la quantité et le prix négocié',
-        body: 'Dans le panier, ajustez la quantité et entrez le prix de vente final convenu avec le client (les pastilles Détail et Gros restent visibles comme repères).',
-        tip: 'Une alerte discrète vous prévient si le prix saisi passe en dessous du coût d\'achat.'
+        selector: '#btnTopbarPosCart',
+        title: 'Étape 3 : Ouvrir le Panier quand tout est sélectionné',
+        body: 'Le compteur en haut à droite indique le nombre d\'articles dans le panier. Cliquez dessus une fois la sélection terminée pour descendre directement au panier.'
       },
       {
         tab: 'tab-pos',
-        selector: '#posTotalDisplay',
-        title: 'Étape 4 : Valider et encaisser',
-        body: 'Vérifiez le total net en FCFA (et appliquez une remise éventuelle si besoin), puis cliquez sur le bouton vert d\'encaissement juste en dessous pour générer la facture et sortir le stock.'
+        selector: '#posCartSessionsBar',
+        title: 'Étape 4 : Attribuer le client et encaisser',
+        body: 'Votre panier est sauvegardé sous « Client 1 » (vous pouvez même servir « + Client 2 » en parallèle). Sélectionnez le vrai client ci-dessous, vérifiez les prix, puis cliquez sur le bouton vert d\'encaissement !'
       }
     ]
   },
@@ -14132,6 +14257,7 @@ const HOWTO_INTERACTIVE_GUIDES = [
   },
   {
     id: 'settings_lists',
+    minRole: 'directeur',
     category: 'Paramètres & Configuration',
     icon: 'fa-sliders',
     title: 'Modifier le site physique et les listes déroulantes',
@@ -14150,6 +14276,60 @@ const HOWTO_INTERACTIVE_GUIDES = [
         selector: '#hubCardReferentielsLink',
         title: 'Étape 2 : Listes, Dépôts & Référentiels centralisés',
         body: 'Ouvrez cette page pour ajouter, renommer ou supprimer n\'importe quelle option des 12 menus déroulants de l\'application (lieux de stockage, provenances carreaux, unités, comptes, motifs…).'
+      }
+    ]
+  },
+  {
+    id: 'finance_partners',
+    minRole: 'partenaire',
+    category: 'Direction & Actionnariat',
+    icon: 'fa-handshake',
+    title: 'Suivre l\'Actionnariat, la Comptabilité et l\'Audit',
+    desc: 'Gérer les contributions des partenaires, les comptes de trésorerie, les utilisateurs et le journal d\'audit.',
+    keywords: 'actionnaire partenaire part sociale comptabilite tresorerie banque audit utilisateur role',
+    requiredTab: 'tab-actionnariat',
+    steps: [
+      {
+        tab: 'tab-actionnariat',
+        selector: '#tab-actionnariat .screen-header',
+        title: 'Étape 1 : Actionnaires & Contributions',
+        body: 'Ajoutez ou modifiez les actionnaires (liés ou non à un compte utilisateur) et suivez le capital contribué cumulé ainsi que les parts.'
+      },
+      {
+        tab: 'tab-comptabilite',
+        selector: '#tab-comptabilite .screen-header',
+        title: 'Étape 2 : Comptabilité & Soldes de trésorerie',
+        body: 'Vérifiez l\'état des comptes (Caisse, MTN MoMo, Orange Money, Banques) et enregistrez vos opérations de charges ou recettes.'
+      },
+      {
+        tab: 'tab-audit',
+        selector: '#tab-audit .screen-header',
+        title: 'Étape 3 : Contrôle dans le Journal d\'Audit',
+        body: 'Retrouvez ici la trace horodatée de chaque action sensible effectuée par les utilisateurs.'
+      }
+    ]
+  },
+  {
+    id: 'admin_permissions_preview',
+    minRole: 'super_admin',
+    category: 'Administration Plateforme (Super Admin)',
+    icon: 'fa-user-lock',
+    title: 'Configurer les Droits d\'Accès & Prévisualiser les rôles',
+    desc: 'Définir les permissions de chaque rôle et tester l\'interface vue par un Directeur, Actionnaire ou Employé.',
+    keywords: 'super admin droit acces permission matrice role previsualiser basculer vue profil',
+    requiredTab: 'tab-settings',
+    steps: [
+      {
+        tab: 'tab-settings',
+        selector: '#hubCardPermissionsLink',
+        title: 'Étape 1 : Matrice des Droits d\'Accès par Rôle',
+        body: 'Ouvrez cette page (réservée au Super Admin) pour cocher ou décocher exactement ce que chaque rôle peut voir, créer, modifier ou supprimer.'
+      },
+      {
+        tab: 'tab-pos',
+        selector: '#btnProfileAvatar',
+        title: 'Étape 2 : Prévisualiser la vue d\'un autre rôle',
+        body: 'Cliquez sur votre avatar en haut à droite → « Prévisualiser une vue par rôle » pour voir l\'application comme un Directeur, un Actionnaire ou un Employé sans quitter votre compte Super Admin.'
       }
     ]
   }
@@ -14323,7 +14503,7 @@ async function dismissOnboardingTourForever() {
 }
 
 function getAccessibleOnboardingSteps() {
-  return FULL_ONBOARDING_STEPS.filter(step => !step.tab || canAccessTab(step.tab));
+  return FULL_ONBOARDING_STEPS.filter(step => canUserSeeGuideItem(step));
 }
 
 function startFullOnboardingTour(startIndex = 0) {
@@ -14350,13 +14530,13 @@ function resumeOnboardingTour() {
 function startHowToGuide(guideId) {
   const guide = HOWTO_INTERACTIVE_GUIDES.find(g => g.id === guideId);
   if (!guide) return;
-  if (guide.requiredTab && !canAccessTab(guide.requiredTab)) {
+  if (!canUserSeeGuideItem(guide)) {
     showAppToast('Accès restreint', 'Votre rôle actuel ne dispose pas de l\'accès à cette section.', 'warning');
     return;
   }
   closeInteractiveHelpCenter();
   closeHotspotPopover();
-  const steps = (guide.steps || []).filter(s => !s.tab || canAccessTab(s.tab));
+  const steps = (guide.steps || []).filter(s => canUserSeeGuideItem(s));
   if (!steps.length) return;
   activeTourMode = guide.id;
   activeTourSteps = steps;
@@ -14612,7 +14792,7 @@ function renderHelpCenterGuidesList() {
     .trim();
 
   const visible = HOWTO_INTERACTIVE_GUIDES.filter(g => {
-    if (g.requiredTab && !canAccessTab(g.requiredTab)) return false;
+    if (!canUserSeeGuideItem(g)) return false;
     if (!q) return true;
     const hay = `${g.title} ${g.desc} ${g.category} ${g.keywords}`
       .toLowerCase()
