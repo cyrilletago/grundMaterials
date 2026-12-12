@@ -259,6 +259,21 @@ function normalizeOptionalEmail(raw) {
   return { valid: true, value: clean };
 }
 
+function normalizeGuideState(raw) {
+  const s = (raw && typeof raw === 'object') ? raw : {};
+  const completedGuides = Array.isArray(s.completed_guides)
+    ? [...new Set(s.completed_guides.map(x => String(x || '').trim()).filter(Boolean))].slice(0, 50)
+    : [];
+  return {
+    completed_onboarding: Boolean(s.completed_onboarding),
+    dismissed_onboarding: Boolean(s.dismissed_onboarding),
+    last_step_index: Math.max(0, Math.min(100, parseInt(s.last_step_index, 10) || 0)),
+    completed_guides: completedGuides,
+    show_hotspots: s.show_hotspots !== false,
+    updated_at: s.updated_at || null
+  };
+}
+
 function sanitizeUser(u, includePin = false) {
   if (!u) return null;
   const { password, pin, ...rest } = u;
@@ -269,7 +284,8 @@ function sanitizeUser(u, includePin = false) {
     email: rest.email || '',
     role: primaryRole,
     roles,
-    roleLabel: rest.roleLabel || buildRoleLabel(roles)
+    roleLabel: rest.roleLabel || buildRoleLabel(roles),
+    guide_state: normalizeGuideState(rest.guide_state)
   };
   return includePin ? { ...out, pin } : out;
 }
@@ -416,6 +432,36 @@ app.get('/api/auth/me', (req, res) => {
       slogan: comp.slogan || 'Gestion Boutique & Matériaux'
     }
   });
+});
+
+app.get('/api/auth/guide-state', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!authUser) {
+    return res.status(401).json({ success: false, message: "Non authentifié." });
+  }
+  res.json({ success: true, guide_state: normalizeGuideState(authUser.guide_state) });
+});
+
+app.put('/api/auth/guide-state', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!authUser) {
+    return res.status(401).json({ success: false, message: "Non authentifié." });
+  }
+  const users = DB.getUsers();
+  const idx = users.findIndex(u => u.id === authUser.id);
+  if (idx === -1) {
+    return res.status(404).json({ success: false, message: "Utilisateur introuvable." });
+  }
+  const current = normalizeGuideState(users[idx].guide_state);
+  const incoming = (req.body && typeof req.body === 'object') ? req.body : {};
+  const merged = normalizeGuideState({
+    ...current,
+    ...incoming,
+    updated_at: new Date().toISOString()
+  });
+  users[idx].guide_state = merged;
+  DB.saveUsers(users);
+  res.json({ success: true, guide_state: merged });
 });
 
 app.post('/api/auth/login', async (req, res) => {

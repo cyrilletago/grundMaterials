@@ -233,6 +233,9 @@
         <div class="top-bar-title" id="topBarTitle">Vendre</div>
       </div>
       <div class="top-bar-actions">
+        <button id="btnOpenHelpCenter" type="button" class="btn btn-sm btn-outline-primary topbar-help-btn" onclick="openInteractiveHelpCenter()" title="Guide interactif & Aide pas-à-pas">
+          <i class="fa-solid fa-graduation-cap"></i> <span class="d-none-mobile">Guide & Aide</span>
+        </button>
         <button class="btn btn-sm btn-secondary" onclick="exportData('sales')" title="Exporter les ventes en Excel">
           <i class="fa-solid fa-file-excel text-success"></i> <span class="d-none-mobile">Export Excel</span>
         </button>
@@ -5445,6 +5448,152 @@
         <button type="button" class="btn btn-secondary" id="appDialogCancelBtn">Annuler</button>
         <button type="button" class="btn btn-primary" id="appDialogConfirmBtn">Confirmer</button>
       </div>
+    </div>
+  </div>
+
+  <!-- ====================================================================
+       GUIDE INTERACTIF : ACCUEIL 1RE CONNEXION, CENTRE D'AIDE & SPOTLIGHT
+       ==================================================================== -->
+  <!-- 1. Modale d'accueil 1re connexion -->
+  <div id="modalGuideWelcome" class="modal-backdrop" style="display:none; z-index:2600;">
+    <div class="modal-content" style="max-width:540px;">
+      <div class="modal-header" style="background:linear-gradient(135deg, #eff6ff 0%, #eef2ff 100%);">
+        <div class="modal-title" style="display:flex; align-items:center; gap:10px;">
+          <i class="fa-solid fa-compass text-primary"></i>
+          <span id="guideWelcomeTitle">Bienvenue sur GRUND MATERIALS !</span>
+        </div>
+        <button type="button" class="btn btn-sm btn-secondary" onclick="postponeOnboardingTour()" aria-label="Fermer">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p id="guideWelcomeSubtitle" style="font-size:13.5px; color:#334155; line-height:1.55; margin-top:0;">
+          Pour vous aider à prendre en main l'application rapidement, une <strong>visite interactive pas-à-pas</strong> vous présente les écrans adaptés à votre rôle.
+        </p>
+        <div class="guide-welcome-bullets">
+          <div><i class="fa-solid fa-bullseye text-primary"></i> <span>Mise en lumière directe des boutons et zones clés sur les vrais écrans</span></div>
+          <div><i class="fa-solid fa-forward text-primary"></i> <span>Vous avancez à votre rythme : valider, passer une étape ou fermer à tout moment</span></div>
+          <div><i class="fa-solid fa-circle-question text-primary"></i> <span>Retrouvez ensuite tous les mini-guides <strong>« Comment faire… ? »</strong> via le bouton <strong>Guide & Aide</strong> en haut</span></div>
+        </div>
+      </div>
+      <div class="modal-footer" style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+        <button type="button" class="btn btn-sm btn-outline-danger" onclick="dismissOnboardingTourForever()">
+          Ne plus afficher
+        </button>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-secondary" onclick="postponeOnboardingTour()">Plus tard</button>
+          <button type="button" class="btn btn-primary" onclick="startFullOnboardingTour(0)">
+            <i class="fa-solid fa-play"></i> Démarrer la visite guidée
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. Centre d'Aide Interactif « Comment faire… ? » -->
+  <div id="modalInteractiveHelpCenter" class="modal-backdrop" style="display:none; z-index:2600;">
+    <div class="modal-content" style="max-width:780px;">
+      <div class="modal-header" style="background:linear-gradient(135deg, #eff6ff 0%, #f0f9ff 100%);">
+        <div class="modal-title" style="display:flex; align-items:center; gap:10px;">
+          <i class="fa-solid fa-graduation-cap text-primary"></i>
+          <span>Centre d'Aide & Guides Interactifs</span>
+        </div>
+        <button type="button" class="btn btn-sm btn-secondary" onclick="closeInteractiveHelpCenter()" aria-label="Fermer">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div class="modal-body">
+        <!-- Bandeau Visite Complète + Interrupteur Hotspots -->
+        <div class="help-center-hero">
+          <div style="flex:1; min-width:220px;">
+            <div style="font-weight:800; font-size:14px; color:#1e3a8a;">
+              <i class="fa-solid fa-route"></i> Visite interactive complète de A à Z
+            </div>
+            <div id="helpCenterOnboardingStatus" style="font-size:12px; color:#475569; margin-top:2px;">
+              Découvrez tous les écrans essentiels de votre poste étape par étape.
+            </div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <button type="button" id="btnHelpResumeTour" class="btn btn-sm btn-outline-primary" style="display:none;" onclick="resumeOnboardingTour()">
+              <i class="fa-solid fa-play"></i> Reprendre
+            </button>
+            <button type="button" class="btn btn-sm btn-primary" onclick="startFullOnboardingTour(0)">
+              <i class="fa-solid fa-compass"></i> Lancer la visite complète
+            </button>
+          </div>
+        </div>
+
+        <!-- Recherche + Option Hotspots -->
+        <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:12px 0;">
+          <div style="flex:1; min-width:220px; position:relative;">
+            <i class="fa-solid fa-magnifying-glass" style="position:absolute; left:11px; top:50%; transform:translateY(-50%); color:#64748b; font-size:13px;"></i>
+            <input type="text" id="helpCenterSearchInput" class="form-control" style="padding-left:34px;" placeholder="Comment faire pour… (ex: carreaux, article, fournisseur, vente, devis, WhatsApp)" oninput="renderHelpCenterGuidesList()">
+          </div>
+          <label class="help-hotspot-toggle-pill" title="Afficher ou masquer les petits points d'astuce discrets sur les écrans">
+            <input type="checkbox" id="helpHotspotsToggle" checked onchange="toggleInteractiveHotspotsPreference(this.checked)">
+            <span><i class="fa-solid fa-circle-info text-primary"></i> Points d'astuce</span>
+          </label>
+        </div>
+
+        <!-- Grille des Mini-Guides Interactifs Pas-à-Pas -->
+        <div id="helpCenterGuidesGrid" class="help-guides-grid">
+          <!-- Généré dynamiquement selon les droits du rôle -->
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="closeInteractiveHelpCenter()">Fermer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. Couche Spotlight (Visite Interactive & Mini-Guides) -->
+  <div id="guideSpotlightLayer" class="guide-spotlight-layer" style="display:none;">
+    <div id="guideSpotlightHighlight" class="guide-spotlight-highlight"></div>
+    <div id="guideSpotlightPopover" class="guide-spotlight-popover" role="dialog" aria-live="polite">
+      <div class="guide-pop-top">
+        <span class="status-pill blue" id="guideStepBadge" style="font-size:10.5px;">Étape 1 / 5</span>
+        <button type="button" class="btn btn-sm btn-secondary" style="padding:3px 8px;" onclick="closeSpotlightTour(true)" title="Fermer le guide (vous pourrez reprendre plus tard)">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div class="guide-progress-track">
+        <div id="guideProgressFill" class="guide-progress-fill" style="width:20%;"></div>
+      </div>
+      <h4 id="guideStepTitle" class="guide-pop-title">Titre de l'étape</h4>
+      <p id="guideStepBody" class="guide-pop-body">Explication détaillée...</p>
+      <div id="guideStepTip" class="guide-pop-tip" style="display:none;"></div>
+      <div class="guide-pop-actions">
+        <div style="display:flex; gap:6px;">
+          <button type="button" id="btnGuidePrev" class="btn btn-sm btn-secondary" onclick="prevSpotlightStep()">
+            <i class="fa-solid fa-arrow-left"></i> Précédent
+          </button>
+          <button type="button" id="btnGuideSkipStep" class="btn btn-sm btn-outline-primary" onclick="nextSpotlightStep(true)" title="Passer cette étape">
+            Passer
+          </button>
+        </div>
+        <button type="button" id="btnGuideNext" class="btn btn-sm btn-primary" onclick="nextSpotlightStep(false)">
+          J'ai compris · Suivant <i class="fa-solid fa-arrow-right"></i>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. Bulle contextuelle des Hotspots -->
+  <div id="guideHotspotPopover" class="guide-hotspot-popover" style="display:none;">
+    <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom:6px;">
+      <strong id="guideHotspotTitle" style="font-size:13px; color:#1e3a8a;">Astuce</strong>
+      <button type="button" class="btn btn-sm btn-secondary" style="padding:1px 6px; font-size:11px;" onclick="closeHotspotPopover()">
+        <i class="fa-solid fa-xmark"></i>
+      </button>
+    </div>
+    <div id="guideHotspotText" style="font-size:12px; color:#334155; line-height:1.45; margin-bottom:10px;"></div>
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+      <button type="button" id="btnHotspotLaunchGuide" class="btn btn-sm btn-primary" style="padding:4px 9px; font-size:11.5px;">
+        <i class="fa-solid fa-play"></i> Voir le guide
+      </button>
+      <button type="button" class="btn btn-sm btn-outline-danger" style="padding:3px 8px; font-size:11px;" onclick="toggleInteractiveHotspotsPreference(false)">
+        Masquer les astuces
+      </button>
     </div>
   </div>
 

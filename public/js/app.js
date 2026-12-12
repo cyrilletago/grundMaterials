@@ -587,6 +587,7 @@ async function bootstrapSession() {
       await loadCompany();
       await loadUsers();
       await loadInitialData();
+      if (typeof initInteractiveGuideForCurrentUser === 'function') initInteractiveGuideForCurrentUser();
       return;
     }
   } catch (err) {
@@ -607,6 +608,10 @@ function showLoginScreen(errorMsg = '') {
   usersList = [];
   document.body.classList.add('auth-locked');
   updateImpersonationBanner();
+  if (typeof closeSpotlightTour === 'function') closeSpotlightTour(false);
+  if (typeof closeInteractiveHelpCenter === 'function') closeInteractiveHelpCenter();
+  const welcomeModal = document.getElementById('modalGuideWelcome');
+  if (welcomeModal) welcomeModal.style.display = 'none';
 
   const errBox = document.getElementById('loginErrorAlert');
   const errTxt = document.getElementById('loginErrorText');
@@ -676,6 +681,7 @@ async function submitLoginForm(e) {
       await loadUsers();
       await loadInitialData();
       showAppToast("Connexion réussie", `Bienvenue ${currentUser.name} !`, "success", 3500);
+      if (typeof initInteractiveGuideForCurrentUser === 'function') initInteractiveGuideForCurrentUser();
     } else {
       if (errBox && errTxt) {
         errTxt.innerText = data.message || "Identifiant ou mot de passe incorrect.";
@@ -13244,3 +13250,923 @@ async function resetWaConfigToDefaults() {
   applyWaCampaignDefaultsIfPristine(true);
   showAppToast('Textes réinitialisés', 'Cliquez sur « Enregistrer les messages par défaut » pour confirmer en base.', 'info', 3500);
 }
+
+/* ==========================================================================
+   GUIDE INTERACTIF : VISITE A→Z, CENTRE « COMMENT FAIRE… ? » & HOTSPOTS
+   ========================================================================== */
+let userGuideState = {
+  completed_onboarding: false,
+  dismissed_onboarding: false,
+  last_step_index: 0,
+  completed_guides: [],
+  show_hotspots: true
+};
+let guidePostponedThisSession = false;
+let activeTourMode = null; // 'onboarding' | guideId
+let activeTourSteps = [];
+let activeTourIndex = 0;
+
+// 1. Étapes de la Visite Complète A→Z (filtrées dynamiquement selon les droits du rôle connecté)
+const FULL_ONBOARDING_STEPS = [
+  {
+    tab: 'tab-pos',
+    selector: '#btnOpenHelpCenter',
+    title: 'Bienvenue dans votre espace de travail',
+    body: 'Ce bouton « Guide & Aide » reste toujours accessible en haut de l\'écran pour relancer la visite ou consulter un mini-guide « Comment faire… ? » à tout moment.',
+    tip: 'Vous pouvez avancer à votre rythme, passer une étape ou fermer le guide : votre progression est sauvegardée.'
+  },
+  {
+    tab: 'tab-pos',
+    selector: '#posSearchInput',
+    title: '1. Rechercher un produit à vendre',
+    body: 'Sur l\'écran Vendre (page d\'accueil), tapez simplement le nom, le format (ex: 60x60) ou scannez le code-barres d\'un carreau, d\'une tôle ou d\'un accessoire.',
+    tip: 'Vous pouvez aussi filtrer par catégorie juste à droite avec la liste déroulante recherchable.'
+  },
+  {
+    tab: 'tab-pos',
+    selector: '#btnToggleCalc',
+    title: '2. Calculatrice Carreaux (m² → Cartons)',
+    body: 'Quand un client donne la surface de sa pièce en m², ouvrez cette calculatrice : elle calcule automatiquement le nombre exact de cartons nécessaires (avec la marge de coupe).',
+    tip: 'Indispensable au comptoir pour conseiller rapidement un maçon ou un client !'
+  },
+  {
+    tab: 'tab-pos',
+    selector: '#posClientSelect',
+    title: '3. Choisir le client (ou tout autre contact)',
+    body: 'Saisissez un nom ou un numéro de téléphone : la recherche retrouve aussi bien vos Clients que vos Fournisseurs et Commerciaux. Si vous vendez à un fournisseur ou un commercial, il est ajouté automatiquement à vos clients.',
+    tip: 'Utilisez le bouton « + Nouveau » juste à côté pour créer un client en 10 secondes.'
+  },
+  {
+    tab: 'tab-pos',
+    selector: '#tablePosCart',
+    title: '4. Panier & Prix de vente négocié',
+    body: 'Une fois les articles ajoutés, les prix Détail et Gros servent de référence — mais vous saisissez directement le prix final négocié avec le client sur chaque ligne, puis vous validez en Vente ou en Devis Proforma.',
+    tip: 'En un clic sur les pastilles Détail/Gros d\'une ligne, le prix se pré-remplit si vous ne négociez pas.'
+  },
+  {
+    tab: 'tab-stock',
+    selector: '#searchStockInput',
+    title: '5. Gestion des stocks & Fiches Articles',
+    body: 'Ici vous consultez tout votre catalogue, filtrez les articles Manuels/Initiaux, ajoutez de nouveaux produits (avec photo compressée et provenance des carreaux) et enregistrez vos réceptions fournisseurs.',
+    tip: 'Astuce : double-cliquez sur n\'importe quelle ligne du tableau pour ouvrir la fiche complète de l\'article !'
+  },
+  {
+    tab: 'tab-caisse',
+    selector: '#caisseSoldeTheorique',
+    title: '6. Caisse & Règlements journaliers',
+    body: 'Suivez en temps réel votre caisse espèces, MTN MoMo, Orange Money et vos petites dépenses journalières (dockers, carburant, transport).',
+    tip: 'Pensez à ouvrir la caisse le matin et à vérifier le solde théorique le soir.'
+  },
+  {
+    tab: 'tab-partners',
+    selector: '#searchClientsInput',
+    title: '7. Clients, Crédits & Mensualités',
+    body: 'Retrouvez ici tous vos clients, leur historique d\'achats, leurs crédits en cours et leurs paiements par mensualités. Cliquez sur un nom de client (ou double-cliquez sur sa ligne) pour ouvrir sa fiche complète.',
+    tip: 'Vous pouvez encaisser un règlement partiel ou total sur un crédit directement depuis cet onglet.'
+  },
+  {
+    tab: 'tab-suppliers',
+    selector: '#searchSuppliersInput',
+    title: '8. Fournisseurs & Usines partenaires',
+    body: 'Vos fournisseurs et usines (King Steel, Socatral, importateurs…) sont regroupés dans leur propre page dédiée, avec détection automatique des doublons lors de la création.',
+    tip: 'Double-cliquez sur un fournisseur pour voir tous ses articles liés et l\'historique de vos commandes.'
+  },
+  {
+    tab: 'tab-whatsapp',
+    selector: '#waProductsPickerList',
+    title: '9. WhatsApp & Campagnes Commerciales',
+    body: 'Cochez en un clic tous vos carreaux, toutes vos tôles ou seulement quelques articles, puis envoyez le catalogue (avec photos !) ou une campagne promo à plusieurs contacts sur WhatsApp ou par e-mail.',
+    tip: 'Vous pouvez aussi modifier tous vos messages par défaut dans l\'onglet « Modèles & Messages par Défaut ».'
+  },
+  {
+    tab: 'tab-settings',
+    selector: '#hubCardReferentielsLink',
+    title: '10. Paramètres, Site Physique & Listes Déroulantes',
+    body: 'Configurez l\'identité de la boutique, le site physique / les lieux de stockage, toutes les listes déroulantes (provenances carreaux, unités, comptes, modes de règlement…), les utilisateurs et leurs droits d\'accès.',
+    tip: 'La visite est terminée ! Cliquez sur « Terminer » — le bouton « Guide & Aide » en haut reste disponible à tout moment.'
+  }
+];
+
+// 2. Catalogue des 10 Mini-Guides Interactifs « Comment faire… ? »
+const HOWTO_INTERACTIVE_GUIDES = [
+  {
+    id: 'sell_negotiated',
+    category: 'Ventes & Comptoir',
+    icon: 'fa-cart-shopping',
+    title: 'Enregistrer une vente (avec prix négocié)',
+    desc: 'Ajouter des articles au panier, saisir le prix négocié avec le client et encaisser.',
+    keywords: 'vente vendre panier prix negocie detail gros encaisser facture client comptoir',
+    requiredTab: 'tab-pos',
+    steps: [
+      {
+        tab: 'tab-pos',
+        selector: '#posSearchInput',
+        title: 'Étape 1 : Trouver l\'article',
+        body: 'Recherchez l\'article par nom, format ou code-barres, puis cliquez sur « + Servir » dans le tableau pour l\'ajouter au panier.'
+      },
+      {
+        tab: 'tab-pos',
+        selector: '#posClientSelect',
+        title: 'Étape 2 : Sélectionner le client',
+        body: 'Cliquez dans cette liste et tapez le nom ou le numéro de téléphone du client (vous pouvez aussi choisir un fournisseur ou un commercial, ou cliquer sur « + Nouveau »).'
+      },
+      {
+        tab: 'tab-pos',
+        selector: '#tablePosCart',
+        title: 'Étape 3 : Saisir la quantité et le prix négocié',
+        body: 'Dans le panier, ajustez la quantité et entrez le prix de vente final convenu avec le client (les pastilles Détail et Gros restent visibles comme repères).',
+        tip: 'Une alerte discrète vous prévient si le prix saisi passe en dessous du coût d\'achat.'
+      },
+      {
+        tab: 'tab-pos',
+        selector: '#posTotalDisplay',
+        title: 'Étape 4 : Valider et encaisser',
+        body: 'Vérifiez le total net en FCFA (et appliquez une remise éventuelle si besoin), puis cliquez sur le bouton vert d\'encaissement juste en dessous pour générer la facture et sortir le stock.'
+      }
+    ]
+  },
+  {
+    id: 'tile_calculator',
+    category: 'Ventes & Comptoir',
+    icon: 'fa-calculator',
+    title: 'Calculer la surface d\'un carreau (m² → cartons)',
+    desc: 'Convertir instantanément la surface d\'une pièce en nombre exact de cartons.',
+    keywords: 'calculatrice calcul surface carreau carreaux m2 metre carre carton cartons format',
+    requiredTab: 'tab-pos',
+    steps: [
+      {
+        tab: 'tab-pos',
+        selector: '#btnToggleCalc',
+        beforeStep: () => {
+          const box = document.getElementById('boxTileCalculator');
+          if (box && box.style.display === 'none' && typeof toggleTileCalculator === 'function') {
+            toggleTileCalculator();
+          }
+        },
+        title: 'Étape 1 : Ouvrir la Calculatrice Carreaux',
+        body: 'Depuis la page Vendre, cliquez sur ce bouton « Calculatrice Carreaux (m² → Cartons) » pour déplier l\'outil.'
+      },
+      {
+        tab: 'tab-pos',
+        selector: '#calcSurfaceM2',
+        beforeStep: () => {
+          const box = document.getElementById('boxTileCalculator');
+          if (box && box.style.display === 'none' && typeof toggleTileCalculator === 'function') {
+            toggleTileCalculator();
+          }
+        },
+        title: 'Étape 2 : Saisir la surface du client (en m²)',
+        body: 'Entrez la surface totale demandée par le client ou le maçon (ex: 45 m² pour un salon).'
+      },
+      {
+        tab: 'tab-pos',
+        selector: '#calcFormatSelect',
+        title: 'Étape 3 : Choisir le format du carreau',
+        body: 'Sélectionnez le format choisi (60x60, 40x40, 30x60 faïence, 30x30…). Vous pouvez ajouter d\'autres formats dans Paramètres → Listes & Référentiels.'
+      },
+      {
+        tab: 'tab-pos',
+        selector: '#calcResultDisplay',
+        title: 'Étape 4 : Lire le nombre de cartons à vendre',
+        body: 'Le résultat affiche immédiatement le nombre exact de cartons à prévoir (marge de coupe incluse) que vous pouvez reporter directement dans le panier !'
+      }
+    ]
+  },
+  {
+    id: 'create_quote',
+    category: 'Ventes & Comptoir',
+    icon: 'fa-file-invoice',
+    title: 'Créer un devis proforma (et le convertir en vente)',
+    desc: 'Préparer une proforma depuis l\'écran Vendre puis la suivre dans Devis.',
+    keywords: 'devis proforma offre prix negocie convertir transformer vente',
+    requiredTab: 'tab-quotes',
+    steps: [
+      {
+        tab: 'tab-quotes',
+        selector: '#tab-quotes .screen-header',
+        title: 'Étape 1 : Lancer la création de devis',
+        body: 'Depuis l\'onglet Devis, cliquez sur « + Nouveau Devis » : vous êtes redirigé directement sur l\'écran Vendre en « Mode Création de Devis ».'
+      },
+      {
+        tab: 'tab-pos',
+        selector: '#tablePosCart',
+        title: 'Étape 2 : Composer le devis comme une vente',
+        body: 'Ajoutez vos articles, choisissez le client, saisissez les prix négociés puis cliquez sur « Enregistrer en Devis » en bas du panier.'
+      },
+      {
+        tab: 'tab-quotes',
+        selector: '#tableQuotes',
+        title: 'Étape 3 : Imprimer ou convertir en vente',
+        body: 'Votre devis apparaît ici. Vous pouvez l\'imprimer/partager au client et, dès qu\'il valide, cliquer sur le bouton de conversion pour le transformer en vente réelle sans rien ressaisir !'
+      }
+    ]
+  },
+  {
+    id: 'add_product',
+    category: 'Stock & Catalogue',
+    icon: 'fa-cube',
+    title: 'Ajouter un nouvel article (photo & provenance carreaux)',
+    desc: 'Créer un produit avec ses prix, son lieu de stockage, sa photo compressée et son origine.',
+    keywords: 'ajouter article produit creer stock photo image carreau provenance camerounais italien chinois',
+    requiredTab: 'tab-stock',
+    steps: [
+      {
+        tab: 'tab-stock',
+        selector: '#tab-stock [onclick*="openNewProductModal"]',
+        title: 'Étape 1 : Cliquer sur « + Nouvel Article »',
+        body: 'Sur la page Gestion des stocks, cliquez sur ce bouton pour ouvrir la fiche de création d\'article.'
+      },
+      {
+        tab: 'tab-stock',
+        selector: '#stockOriginFilterSelect',
+        title: 'Étape 2 : Remplir la fiche (Photo & Provenance)',
+        body: 'Dans la fenêtre de création : choisissez la catégorie (si c\'est un carreau, le champ « Provenance des Carreaux » apparaît), ajoutez une photo (compressée automatiquement), indiquez le lieu de stockage et vos prix d\'achat / détail / gros.',
+        tip: 'La marge (Vente − Achat) s\'affiche automatiquement pendant votre saisie.'
+      },
+      {
+        tab: 'tab-stock',
+        selector: '#tableStockInventory',
+        title: 'Étape 3 : Consulter ou modifier la fiche complète',
+        body: 'Votre nouvel article apparaît dans le tableau (et est filtrable sous « Manuels »). Double-cliquez sur sa ligne pour ouvrir sa fiche détaillée avec photo, mouvements et ventes.'
+      }
+    ]
+  },
+  {
+    id: 'stock_entry',
+    category: 'Stock & Catalogue',
+    icon: 'fa-boxes-packing',
+    title: 'Enregistrer une entrée de stock (BL fournisseur)',
+    desc: 'Réceptionner une livraison fournisseur avec recalcul automatique du PUMP.',
+    keywords: 'entree stock reception approvisionnement bl bon livraison fournisseur pump prix achat',
+    requiredTab: 'tab-stock',
+    steps: [
+      {
+        tab: 'tab-stock',
+        selector: '#tab-stock [onclick*="openStockEntryModal"]',
+        title: 'Étape 1 : Ouvrir « Entrée de Stock »',
+        body: 'Cliquez sur ce bouton vert dès qu\'un camion ou un fournisseur livre de la marchandise en boutique ou au dépôt.'
+      },
+      {
+        tab: 'tab-stock',
+        selector: '#tableStockInventory',
+        title: 'Étape 2 : Renseigner l\'article, la quantité et le prix BL',
+        body: 'Choisissez l\'article, la quantité reçue, le prix d\'achat unitaire sur le BL, le fournisseur et le lieu de stockage. L\'application simule et met à jour automatiquement votre coût moyen (PUMP) et votre stock !'
+      }
+    ]
+  },
+  {
+    id: 'add_supplier',
+    category: 'Tiers & Partenaires',
+    icon: 'fa-industry',
+    title: 'Ajouter un fournisseur et ouvrir sa fiche',
+    desc: 'Enregistrer une usine ou un fournisseur avec contrôle automatique des doublons.',
+    keywords: 'fournisseur usine ajouter creer doublon fiche king steel socatral',
+    requiredTab: 'tab-suppliers',
+    steps: [
+      {
+        tab: 'tab-suppliers',
+        selector: '#tab-suppliers [onclick*="openQuickSupplierModal"]',
+        title: 'Étape 1 : Créer un nouveau fournisseur',
+        body: 'Sur la page Fournisseurs & Usines, cliquez sur ce bouton. Remplissez le nom, la spécialité, le téléphone et la ville.',
+        tip: 'Si un fournisseur avec le même nom ou téléphone existe déjà, une alerte vous prévient avant d\'enregistrer.'
+      },
+      {
+        tab: 'tab-suppliers',
+        selector: '#tableSuppliers',
+        title: 'Étape 2 : Ouvrir la fiche fournisseur',
+        body: 'Double-cliquez sur une ligne (ou cliquez sur le nom du fournisseur n\'importe où dans l\'app) pour ouvrir sa fiche dédiée avec ses articles et commandes.'
+      }
+    ]
+  },
+  {
+    id: 'add_client_credit',
+    category: 'Tiers & Partenaires',
+    icon: 'fa-users',
+    title: 'Ajouter un client, voir sa fiche et gérer ses crédits',
+    desc: 'Créer un client (téléphone + e-mail optionnel), consulter sa fiche et encaisser un crédit.',
+    keywords: 'client ajouter creer email credit mensualite remboursement fiche parrainage',
+    requiredTab: 'tab-partners',
+    steps: [
+      {
+        tab: 'tab-partners',
+        selector: '#tab-partners [onclick*="openQuickClientModal"]',
+        title: 'Étape 1 : Ajouter un client',
+        body: 'Cliquez ici pour enregistrer un nouveau client (nom, téléphone WhatsApp, e-mail optionnel, ville et plafond crédit éventuel).'
+      },
+      {
+        tab: 'tab-partners',
+        selector: '#tableClients',
+        title: 'Étape 2 : Consulter la fiche détaillée du client',
+        body: 'Double-cliquez sur une ligne client pour voir toutes ses ventes, ses crédits en cours, son code parrainage 1% et ses coordonnées.'
+      },
+      {
+        tab: 'tab-partners',
+        selector: '#btnSubtabCredits',
+        title: 'Étape 3 : Suivre et encaisser les crédits',
+        body: 'Basculez sur « Crédits Clients » ou « Mensualités » pour voir qui doit régler et enregistrer un encaissement en 1 clic.'
+      }
+    ]
+  },
+  {
+    id: 'daily_cash',
+    category: 'Caisse & Trésorerie',
+    icon: 'fa-cash-register',
+    title: 'Gérer la caisse du jour et les petites dépenses',
+    desc: 'Vérifier le solde théorique, les flux MoMo/OM et noter une sortie de caisse.',
+    keywords: 'caisse ouvrir cloturer depense docker carburant especes momo orange money solde',
+    requiredTab: 'tab-caisse',
+    steps: [
+      {
+        tab: 'tab-caisse',
+        selector: '#caisseSoldeTheorique',
+        title: 'Étape 1 : Contrôler le solde en temps réel',
+        body: 'Ce bloc résume instantanément votre fond d\'ouverture, vos encaissements espèces, vos petites dépenses et le solde théorique attendu dans le tiroir-caisse.'
+      },
+      {
+        tab: 'tab-caisse',
+        selector: '#tab-caisse .screen-header',
+        title: 'Étape 2 : Enregistrer une dépense ou clôturer',
+        body: 'Utilisez les boutons en haut de l\'écran pour saisir une sortie de caisse (dockers, transport, carburant…) ou procéder à la clôture journalière.'
+      }
+    ]
+  },
+  {
+    id: 'whatsapp_catalog',
+    category: 'Communication WhatsApp',
+    icon: 'fa-comments',
+    title: 'Envoyer un catalogue ou une campagne promo WhatsApp',
+    desc: 'Sélectionner des carreaux/tôles, joindre les photos ou lancer un envoi multi-contacts.',
+    keywords: 'whatsapp catalogue photo carreaux toles campagne promo pub message modele envoyer',
+    requiredTab: 'tab-whatsapp',
+    steps: [
+      {
+        tab: 'tab-whatsapp',
+        selector: '#waProductsPickerList',
+        beforeStep: () => { if (typeof switchWhatsappSubtab === 'function') switchWhatsappSubtab('catalog'); },
+        title: 'Étape 1 : Cocher les produits à proposer',
+        body: 'Utilisez les boutons rapides (« Tous les Carreaux », « Toutes les Tôles », « En stock ») et le filtre de provenance pour sélectionner exactement les articles demandés par le client.'
+      },
+      {
+        tab: 'tab-whatsapp',
+        selector: '#waCatalogMessageBox',
+        title: 'Étape 2 : Vérifier le message et envoyer (+ Photos)',
+        body: 'Le message WhatsApp est prêt ! Sélectionnez le client au-dessus puis cliquez sur « Envoyer sur WhatsApp » ou « Partager + Photos ».'
+      },
+      {
+        tab: 'tab-whatsapp',
+        selector: '#btnWaSubtabCampaign',
+        title: 'Étape 3 : Campagnes Pub & Promo multi-contacts',
+        body: 'Dans l\'onglet « Campagnes Pub & Promo », cochez plusieurs destinataires puis cliquez sur « Lancer l\'envoi WhatsApp aux sélectionnés » pour les enchaîner en 1 clic.'
+      },
+      {
+        tab: 'tab-whatsapp',
+        selector: '#btnWaSubtabConfig',
+        title: 'Étape 4 : Personnaliser vos textes par défaut',
+        body: 'Ici vous pouvez modifier et sauvegarder en base tous vos messages par défaut (en-tête catalogue, campagnes et modèles rapides).'
+      }
+    ]
+  },
+  {
+    id: 'settings_lists',
+    category: 'Paramètres & Configuration',
+    icon: 'fa-sliders',
+    title: 'Modifier le site physique et les listes déroulantes',
+    desc: 'Adapter les dépôts, provenances de carreaux, unités, comptes et modes de règlement.',
+    keywords: 'parametres site physique depot stockage liste deroulante referentiel unite provenance compte',
+    requiredTab: 'tab-settings',
+    steps: [
+      {
+        tab: 'tab-settings',
+        selector: '#tab-settings a[href="#parametres-societe"]',
+        title: 'Étape 1 : Identité, E-mail & Site Physique',
+        body: 'Ouvrez « Identité Société & Fiscalité » pour renseigner le nom, le téléphone, l\'e-mail et le site physique principal (utilisé par défaut pour le stock).'
+      },
+      {
+        tab: 'tab-settings',
+        selector: '#hubCardReferentielsLink',
+        title: 'Étape 2 : Listes, Dépôts & Référentiels centralisés',
+        body: 'Ouvrez cette page pour ajouter, renommer ou supprimer n\'importe quelle option des 12 menus déroulants de l\'application (lieux de stockage, provenances carreaux, unités, comptes, motifs…).'
+      }
+    ]
+  }
+];
+
+// 3. Hotspots discrets (points pulsants contextuels)
+const INTERACTIVE_HOTSPOTS_DEF = [
+  {
+    id: 'hs_calc',
+    anchorSelector: '#btnToggleCalc',
+    mode: 'after',
+    title: 'Astuce : Calculatrice m² → Cartons',
+    text: 'Un client vous donne une surface en m² ? Cliquez ici pour calculer instantanément le nombre de cartons de carreaux nécessaires.',
+    guideId: 'tile_calculator'
+  },
+  {
+    id: 'hs_pos_client',
+    anchorSelector: '#tab-pos label[for="posClientSelect"], #tab-pos .pos-client-label-anchor',
+    fallbackSelector: '#posClientSelect',
+    mode: 'after',
+    title: 'Astuce : Recherche multi-tiers',
+    text: 'Tapez un nom ou un numéro de téléphone : la liste cherche parmi vos Clients, Fournisseurs et Commerciaux. S\'il n\'est pas encore client, il est ajouté automatiquement lors de la vente.',
+    guideId: 'sell_negotiated'
+  },
+  {
+    id: 'hs_stock_dblclick',
+    anchorSelector: '#stockCountBadge',
+    mode: 'after',
+    title: 'Astuce : Fiche Article détaillée',
+    text: 'Double-cliquez sur n\'importe quelle ligne du tableau de stock pour ouvrir la fiche complète de l\'article (photo, mouvements et historique de ventes).',
+    guideId: 'add_product'
+  },
+  {
+    id: 'hs_wa_catalog',
+    anchorSelector: '#waSelectedProductsBadge',
+    mode: 'after',
+    title: 'Astuce : Envoi Catalogue 2 clics',
+    text: 'Utilisez les boutons de famille (« Tous les Carreaux », « Toutes les Tôles ») et le filtre de provenance, puis cliquez sur « Partager + Photos ».',
+    guideId: 'whatsapp_catalog'
+  },
+  {
+    id: 'hs_ref_lists',
+    anchorSelector: '#hubReferentielsCountBadge',
+    mode: 'after',
+    title: 'Astuce : Listes 100 % configurables',
+    text: 'Aucune valeur n\'est figée : vous pouvez modifier ici les lieux de stockage, provenances de carreaux, unités, modes de règlement et comptes.',
+    guideId: 'settings_lists'
+  }
+];
+
+function initInteractiveGuideForCurrentUser() {
+  if (!currentUser) return;
+  const gs = (currentUser.guide_state && typeof currentUser.guide_state === 'object') ? currentUser.guide_state : {};
+  userGuideState = {
+    completed_onboarding: Boolean(gs.completed_onboarding),
+    dismissed_onboarding: Boolean(gs.dismissed_onboarding),
+    last_step_index: parseInt(gs.last_step_index, 10) || 0,
+    completed_guides: Array.isArray(gs.completed_guides) ? [...gs.completed_guides] : [],
+    show_hotspots: gs.show_hotspots !== false
+  };
+
+  applyHotspotsVisibilityClass();
+  installInteractiveHotspots();
+
+  // Afficher l'écran d'accueil uniquement à la 1re connexion (jamais en mode aperçu Super Admin ni si déjà vu/masqué)
+  if (!userGuideState.completed_onboarding && !userGuideState.dismissed_onboarding && !guidePostponedThisSession && !isPreviewingRole()) {
+    setTimeout(() => {
+      if (!currentUser || document.body.classList.contains('auth-locked')) return;
+      openGuideWelcomeModal();
+    }, 650);
+  }
+}
+
+async function persistGuideStatePatch(patch) {
+  userGuideState = { ...userGuideState, ...patch };
+  if (currentUser) {
+    currentUser.guide_state = { ...userGuideState };
+  }
+  try {
+    await api('/api/auth/guide-state', 'PUT', userGuideState);
+  } catch (err) {
+    console.warn('Guide state save warning:', err);
+  }
+}
+
+function openGuideWelcomeModal() {
+  const modal = document.getElementById('modalGuideWelcome');
+  if (!modal) return;
+  const titleEl = document.getElementById('guideWelcomeTitle');
+  const subEl = document.getElementById('guideWelcomeSubtitle');
+  const firstName = (currentUser && currentUser.name) ? currentUser.name.split(' ')[0] : '';
+  if (titleEl) titleEl.innerText = `Bienvenue${firstName ? ' ' + firstName : ''} sur ${getCompanyDisplayName()} !`;
+  if (subEl) {
+    const roleMeta = getRoleDisplayMeta(getEffectiveViewRole());
+    subEl.innerHTML = `Pour faciliter votre prise en main en tant que <strong>${escapeHtml(roleMeta.label)}</strong>, une <strong>visite interactive pas-à-pas</strong> vous présente les écrans utiles à votre poste.`;
+  }
+  modal.style.display = 'flex';
+}
+
+function postponeOnboardingTour() {
+  guidePostponedThisSession = true;
+  const modal = document.getElementById('modalGuideWelcome');
+  if (modal) modal.style.display = 'none';
+}
+
+async function dismissOnboardingTourForever() {
+  guidePostponedThisSession = true;
+  const modal = document.getElementById('modalGuideWelcome');
+  if (modal) modal.style.display = 'none';
+  await persistGuideStatePatch({ dismissed_onboarding: true });
+  showAppToast('Guide masqué', 'Vous pourrez toujours relancer la visite ou un mini-guide via le bouton « Guide & Aide » en haut.', 'info', 4000);
+}
+
+function getAccessibleOnboardingSteps() {
+  return FULL_ONBOARDING_STEPS.filter(step => !step.tab || canAccessTab(step.tab));
+}
+
+function startFullOnboardingTour(startIndex = 0) {
+  const welcomeModal = document.getElementById('modalGuideWelcome');
+  if (welcomeModal) welcomeModal.style.display = 'none';
+  closeInteractiveHelpCenter();
+  closeHotspotPopover();
+
+  const steps = getAccessibleOnboardingSteps();
+  if (!steps.length) {
+    showAppToast('Visite indisponible', 'Aucune étape n\'est accessible pour ce rôle.', 'info');
+    return;
+  }
+  activeTourMode = 'onboarding';
+  activeTourSteps = steps;
+  activeTourIndex = Math.max(0, Math.min(startIndex, steps.length - 1));
+  renderActiveSpotlightStep();
+}
+
+function resumeOnboardingTour() {
+  startFullOnboardingTour(userGuideState.last_step_index || 0);
+}
+
+function startHowToGuide(guideId) {
+  const guide = HOWTO_INTERACTIVE_GUIDES.find(g => g.id === guideId);
+  if (!guide) return;
+  if (guide.requiredTab && !canAccessTab(guide.requiredTab)) {
+    showAppToast('Accès restreint', 'Votre rôle actuel ne dispose pas de l\'accès à cette section.', 'warning');
+    return;
+  }
+  closeInteractiveHelpCenter();
+  closeHotspotPopover();
+  const steps = (guide.steps || []).filter(s => !s.tab || canAccessTab(s.tab));
+  if (!steps.length) return;
+  activeTourMode = guide.id;
+  activeTourSteps = steps;
+  activeTourIndex = 0;
+  renderActiveSpotlightStep();
+}
+
+function renderActiveSpotlightStep() {
+  const layer = document.getElementById('guideSpotlightLayer');
+  if (!layer || !activeTourSteps.length) return;
+  const step = activeTourSteps[activeTourIndex];
+  if (!step) {
+    finishSpotlightTour();
+    return;
+  }
+
+  // Naviguer automatiquement sur le bon écran si nécessaire
+  if (step.tab) {
+    const activePane = document.querySelector('.tab-pane.active');
+    if (!activePane || activePane.id !== step.tab) {
+      switchTab(step.tab);
+    }
+  }
+  if (typeof step.beforeStep === 'function') {
+    try { step.beforeStep(); } catch (_) {}
+  }
+
+  layer.style.display = 'block';
+
+  // Mettre à jour le texte de la bulle
+  const total = activeTourSteps.length;
+  const stepNum = activeTourIndex + 1;
+  document.getElementById('guideStepBadge').innerText = `Étape ${stepNum} / ${total}`;
+  document.getElementById('guideProgressFill').style.width = `${Math.round((stepNum / total) * 100)}%`;
+  document.getElementById('guideStepTitle').innerText = step.title || '';
+  document.getElementById('guideStepBody').innerText = step.body || '';
+
+  const tipEl = document.getElementById('guideStepTip');
+  if (tipEl) {
+    if (step.tip) {
+      tipEl.innerHTML = `<i class="fa-solid fa-lightbulb" style="color:#0284c7; margin-right:5px;"></i> ${escapeHtml(step.tip)}`;
+      tipEl.style.display = 'block';
+    } else {
+      tipEl.style.display = 'none';
+    }
+  }
+
+  const btnPrev = document.getElementById('btnGuidePrev');
+  const btnSkip = document.getElementById('btnGuideSkipStep');
+  const btnNext = document.getElementById('btnGuideNext');
+  if (btnPrev) btnPrev.disabled = (activeTourIndex === 0);
+  if (btnSkip) btnSkip.style.display = (activeTourIndex >= total - 1) ? 'none' : 'inline-flex';
+  if (btnNext) {
+    btnNext.innerHTML = (activeTourIndex >= total - 1)
+      ? '<i class="fa-solid fa-check"></i> Terminer'
+      : 'J\'ai compris · Suivant <i class="fa-solid fa-arrow-right"></i>';
+  }
+
+  // Sauvegarder la position en cours pour reprise si visite A→Z
+  if (activeTourMode === 'onboarding') {
+    userGuideState.last_step_index = activeTourIndex;
+  }
+
+  // Laisser le DOM se stabiliser après switchTab puis positionner le spotlight
+  setTimeout(() => positionSpotlightOnTarget(step.selector), 140);
+}
+
+function positionSpotlightOnTarget(selector) {
+  const hl = document.getElementById('guideSpotlightHighlight');
+  const pop = document.getElementById('guideSpotlightPopover');
+  if (!hl || !pop) return;
+
+  let targetEl = null;
+  if (selector) {
+    try { targetEl = document.querySelector(selector); } catch (_) {}
+  }
+  // Si le champ est un <select> remplacé par SearchableSelectManager, cibler son wrapper visible
+  if (targetEl && targetEl.tagName === 'SELECT') {
+    const rTest = targetEl.getBoundingClientRect();
+    if (rTest.width === 0 || rTest.height === 0) {
+      const wrap = targetEl.closest('.ss-wrapper') || targetEl.parentElement?.querySelector('.ss-wrapper') || targetEl.parentElement;
+      if (wrap) targetEl = wrap;
+    }
+  }
+
+  // Vérifier si l'élément est réellement visible à l'écran
+  let rect = null;
+  if (targetEl) {
+    const r = targetEl.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) {
+      targetEl.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+      rect = targetEl.getBoundingClientRect();
+    }
+  }
+
+  const applyPositions = () => {
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const popRect = pop.getBoundingClientRect();
+    const popW = popRect.width || Math.min(390, vw - 24);
+    const popH = popRect.height || 230;
+
+    if (targetEl) {
+      const r2 = targetEl.getBoundingClientRect();
+      if (r2.width > 0 && r2.height > 0) rect = r2;
+    }
+
+    if (!rect) {
+      hl.classList.add('is-centered');
+      pop.style.left = `${Math.max(12, Math.round((vw - popW) / 2))}px`;
+      pop.style.top = `${Math.max(16, Math.round((vh - popH) / 2))}px`;
+      return;
+    }
+
+    hl.classList.remove('is-centered');
+    const pad = 6;
+    const top = Math.max(4, rect.top - pad);
+    const left = Math.max(4, rect.left - pad);
+    const width = Math.min(vw - 8, rect.width + pad * 2);
+    const height = Math.min(vh - 8, rect.height + pad * 2);
+
+    hl.style.top = `${top}px`;
+    hl.style.left = `${left}px`;
+    hl.style.width = `${width}px`;
+    hl.style.height = `${height}px`;
+
+    // Position intelligente de la bulle (en dessous, sinon au-dessus, sinon en bas de l'écran)
+    let popLeft = Math.max(12, Math.min(left, vw - popW - 12));
+    let popTop;
+    const spaceBelow = vh - (top + height);
+    const spaceAbove = top;
+
+    if (spaceBelow >= popH + 18) {
+      popTop = top + height + 14;
+    } else if (spaceAbove >= popH + 18) {
+      popTop = top - popH - 14;
+    } else {
+      popTop = Math.max(12, vh - popH - 14);
+      popLeft = Math.max(12, Math.round((vw - popW) / 2));
+    }
+
+    pop.style.left = `${Math.round(popLeft)}px`;
+    pop.style.top = `${Math.round(popTop)}px`;
+  };
+
+  applyPositions();
+  setTimeout(applyPositions, 260);
+}
+
+function nextSpotlightStep(isSkipped = false) {
+  if (activeTourIndex + 1 >= activeTourSteps.length) {
+    finishSpotlightTour();
+    return;
+  }
+  activeTourIndex += 1;
+  renderActiveSpotlightStep();
+}
+
+function prevSpotlightStep() {
+  if (activeTourIndex <= 0) return;
+  activeTourIndex -= 1;
+  renderActiveSpotlightStep();
+}
+
+async function finishSpotlightTour() {
+  const finishedMode = activeTourMode;
+  closeSpotlightTour(false);
+
+  if (finishedMode === 'onboarding') {
+    await persistGuideStatePatch({ completed_onboarding: true, last_step_index: 0 });
+    showAppToast('Visite guidée terminée', 'Vous connaissez maintenant l\'essentiel de l\'application. Le bouton « Guide & Aide » reste disponible à tout moment.', 'success', 4500);
+  } else if (finishedMode) {
+    const nextDone = [...new Set([...(userGuideState.completed_guides || []), finishedMode])];
+    await persistGuideStatePatch({ completed_guides: nextDone });
+    showAppToast('Guide terminé', 'Vous pouvez retrouver tous les autres mini-guides dans « Guide & Aide ».', 'success', 3500);
+  }
+}
+
+function closeSpotlightTour(saveResume = true) {
+  const layer = document.getElementById('guideSpotlightLayer');
+  if (layer) layer.style.display = 'none';
+  if (saveResume && activeTourMode === 'onboarding' && activeTourIndex > 0) {
+    persistGuideStatePatch({ last_step_index: activeTourIndex });
+  }
+  activeTourMode = null;
+  activeTourSteps = [];
+  activeTourIndex = 0;
+}
+
+// Navigation clavier pendant la visite Spotlight
+document.addEventListener('keydown', (e) => {
+  const layer = document.getElementById('guideSpotlightLayer');
+  if (!layer || layer.style.display === 'none') return;
+  if (e.key === 'Escape') closeSpotlightTour(true);
+  else if (e.key === 'ArrowRight') nextSpotlightStep(false);
+  else if (e.key === 'ArrowLeft') prevSpotlightStep();
+});
+
+window.addEventListener('resize', () => {
+  const layer = document.getElementById('guideSpotlightLayer');
+  if (layer && layer.style.display !== 'none' && activeTourSteps[activeTourIndex]) {
+    positionSpotlightOnTarget(activeTourSteps[activeTourIndex].selector);
+  }
+});
+
+/* --- CENTRE D'AIDE « COMMENT FAIRE… ? » --- */
+function openInteractiveHelpCenter() {
+  closeHotspotPopover();
+  const modal = document.getElementById('modalInteractiveHelpCenter');
+  if (!modal) return;
+
+  const toggleEl = document.getElementById('helpHotspotsToggle');
+  if (toggleEl) toggleEl.checked = userGuideState.show_hotspots !== false;
+
+  const statusEl = document.getElementById('helpCenterOnboardingStatus');
+  const resumeBtn = document.getElementById('btnHelpResumeTour');
+  const totalSteps = getAccessibleOnboardingSteps().length;
+
+  if (userGuideState.completed_onboarding) {
+    if (statusEl) statusEl.innerText = '✓ Vous avez déjà effectué la visite complète — vous pouvez la relancer quand vous voulez.';
+    if (resumeBtn) resumeBtn.style.display = 'none';
+  } else if (userGuideState.last_step_index > 0 && userGuideState.last_step_index < totalSteps) {
+    if (statusEl) statusEl.innerText = `En pause à l'étape ${userGuideState.last_step_index + 1} sur ${totalSteps}.`;
+    if (resumeBtn) {
+      resumeBtn.style.display = 'inline-flex';
+      resumeBtn.innerHTML = `<i class="fa-solid fa-play"></i> Reprendre (étape ${userGuideState.last_step_index + 1})`;
+    }
+  } else {
+    if (statusEl) statusEl.innerText = `Visite guidée adaptée à votre rôle (${totalSteps} étapes clés).`;
+    if (resumeBtn) resumeBtn.style.display = 'none';
+  }
+
+  const searchInput = document.getElementById('helpCenterSearchInput');
+  if (searchInput) searchInput.value = '';
+  renderHelpCenterGuidesList();
+  modal.style.display = 'flex';
+}
+
+function closeInteractiveHelpCenter() {
+  const modal = document.getElementById('modalInteractiveHelpCenter');
+  if (modal) modal.style.display = 'none';
+}
+
+function renderHelpCenterGuidesList() {
+  const grid = document.getElementById('helpCenterGuidesGrid');
+  if (!grid) return;
+
+  const q = (document.getElementById('helpCenterSearchInput')?.value || '')
+    .toLowerCase()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .trim();
+
+  const visible = HOWTO_INTERACTIVE_GUIDES.filter(g => {
+    if (g.requiredTab && !canAccessTab(g.requiredTab)) return false;
+    if (!q) return true;
+    const hay = `${g.title} ${g.desc} ${g.category} ${g.keywords}`
+      .toLowerCase()
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    return hay.includes(q);
+  });
+
+  if (!visible.length) {
+    grid.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:22px; color:#64748b; font-size:13px;">Aucun guide trouvé pour cette recherche. Essayez « carreaux », « article », « vente », « fournisseur » ou « WhatsApp ».</div>';
+    return;
+  }
+
+  const doneSet = new Set(userGuideState.completed_guides || []);
+  grid.innerHTML = visible.map(g => {
+    const isDone = doneSet.has(g.id);
+    return `
+      <button type="button" class="help-guide-card" onclick="startHowToGuide('${escapeHtmlAttr(g.id)}')">
+        <div class="help-guide-icon">
+          <i class="fa-solid ${escapeHtmlAttr(g.icon)}"></i>
+        </div>
+        <div style="flex:1; min-width:0;">
+          <div class="help-guide-card-title">
+            <span>${escapeHtml(g.title)}</span>
+            ${isDone ? '<span class="status-pill green" style="font-size:9.5px; padding:1px 6px;">✓ Vu</span>' : ''}
+          </div>
+          <div class="help-guide-card-desc">${escapeHtml(g.desc)}</div>
+          <div style="font-size:10.5px; color:#2563eb; font-weight:700; margin-top:5px;">
+            ${escapeHtml(g.category)} · ${g.steps.length} étapes <i class="fa-solid fa-arrow-right"></i>
+          </div>
+        </div>
+      </button>
+    `;
+  }).join('');
+}
+
+/* --- HOTSPOTS CONTEXTUELS DISCRETS --- */
+function applyHotspotsVisibilityClass() {
+  document.body.classList.toggle('guide-hotspots-hidden', userGuideState.show_hotspots === false);
+}
+
+async function toggleInteractiveHotspotsPreference(enabled) {
+  const show = Boolean(enabled);
+  const toggleEl = document.getElementById('helpHotspotsToggle');
+  if (toggleEl) toggleEl.checked = show;
+  if (!show) closeHotspotPopover();
+  await persistGuideStatePatch({ show_hotspots: show });
+  applyHotspotsVisibilityClass();
+  showAppToast(
+    show ? 'Points d\'astuce activés' : 'Points d\'astuce masqués',
+    show ? 'Les petits points bleus d\'astuce sont visibles sur les zones clés.' : 'Vous pouvez les réactiver à tout moment depuis « Guide & Aide ».',
+    'info',
+    2800
+  );
+}
+
+function installInteractiveHotspots() {
+  INTERACTIVE_HOTSPOTS_DEF.forEach(hs => {
+    if (document.querySelector(`.guide-hotspot-dot[data-hs-id="${hs.id}"]`)) return;
+    let anchor = document.querySelector(hs.anchorSelector);
+    if (!anchor && hs.fallbackSelector) anchor = document.querySelector(hs.fallbackSelector);
+    if (!anchor || !anchor.parentNode) return;
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'guide-hotspot-dot';
+    btn.dataset.hsId = hs.id;
+    btn.title = hs.title;
+    btn.setAttribute('aria-label', hs.title);
+    btn.textContent = '?';
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openHotspotPopover(hs, btn);
+    });
+
+    if (hs.mode === 'after') {
+      anchor.parentNode.insertBefore(btn, anchor.nextSibling);
+    } else {
+      anchor.appendChild(btn);
+    }
+  });
+}
+
+function openHotspotPopover(hs, triggerEl) {
+  const pop = document.getElementById('guideHotspotPopover');
+  if (!pop) return;
+  document.getElementById('guideHotspotTitle').innerText = hs.title;
+  document.getElementById('guideHotspotText').innerText = hs.text;
+  const btnLaunch = document.getElementById('btnHotspotLaunchGuide');
+  if (btnLaunch) {
+    if (hs.guideId) {
+      btnLaunch.style.display = 'inline-flex';
+      btnLaunch.onclick = () => startHowToGuide(hs.guideId);
+    } else {
+      btnLaunch.style.display = 'none';
+    }
+  }
+  pop.style.display = 'block';
+
+  const r = triggerEl.getBoundingClientRect();
+  const popRect = pop.getBoundingClientRect();
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const left = Math.max(12, Math.min(r.left - 20, vw - popRect.width - 12));
+  const top = (r.bottom + popRect.height + 16 <= vh)
+    ? r.bottom + 8
+    : Math.max(60, r.top - popRect.height - 8);
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.top = `${Math.round(top)}px`;
+}
+
+function closeHotspotPopover() {
+  const pop = document.getElementById('guideHotspotPopover');
+  if (pop) pop.style.display = 'none';
+}
+
+document.addEventListener('click', (e) => {
+  const pop = document.getElementById('guideHotspotPopover');
+  if (!pop || pop.style.display === 'none') return;
+  if (e.target.closest('#guideHotspotPopover') || e.target.closest('.guide-hotspot-dot')) return;
+  closeHotspotPopover();
+});
