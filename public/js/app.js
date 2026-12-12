@@ -5007,6 +5007,7 @@ function setPosTariff(tariff) {
   }
 
   renderPosCart();
+  filterPosCatalog();
 }
 
 function applyRefPriceToCartItem(productId, price, tariffLabel) {
@@ -5043,7 +5044,7 @@ function renderPosCatalog(products) {
   const countBadge = document.getElementById('posCatalogCountBadge');
   if (countBadge) countBadge.innerText = `${(products || []).length}`;
 
-  products.forEach(p => {
+  products.forEach((p, idx) => {
     const stockQty = Number(p.stock_actuel) || 0;
     const stockMin = Number(p.stock_mini) || 0;
     const isUnset = stockQty <= 0 && stockMin <= 0;
@@ -5052,49 +5053,134 @@ function renderPosCatalog(products) {
 
     let stockBadge = '';
     if (isUnset) {
-      stockBadge = '<span class="status-pill gray" style="font-size:10.5px;">À renseigner</span>';
+      stockBadge = '<span class="status-pill gray" style="font-size:10px; padding:2px 6px;">À renseigner</span>';
     } else if (isOut) {
-      stockBadge = '<span class="status-pill red" style="font-size:10.5px;">Épuisé</span>';
+      stockBadge = '<span class="status-pill red" style="font-size:10px; padding:2px 6px;">Épuisé</span>';
     } else if (isLow) {
-      stockBadge = `<span class="status-pill amber" style="font-size:10.5px;">${stockQty} ${p.unite_stock || ''}</span>`;
+      stockBadge = `<span class="status-pill amber" style="font-size:10px; padding:2px 6px;">${stockQty} ${p.unite_stock || ''}</span>`;
     } else {
-      stockBadge = `<span class="status-pill green" style="font-size:10.5px;">${stockQty} ${p.unite_stock || ''}</span>`;
+      stockBadge = `<span class="status-pill green" style="font-size:10px; padding:2px 6px;">${stockQty} ${p.unite_stock || ''}</span>`;
     }
 
     const detailTtc = Number(p.prix_vente_detail_ttc || p.prix_vente_ttc) || 0;
     const grosTtc = Number(p.prix_vente_gros_ttc) || (detailTtc > 0 ? Math.round((detailTtc * 0.88) / 25) * 25 : 0);
+    const defaultPrice = (currentPosTariff === 'GROS' && grosTtc > 0) ? grosTtc : detailTtc;
+    const isDetailSel = detailTtc > 0 && Math.round(defaultPrice) === Math.round(detailTtc);
+    const isGrosSel = grosTtc > 0 && Math.round(defaultPrice) === Math.round(grosTtc);
     const specTxt = p.format || p.epaisseur || '';
     const inCart = currentPosCart.find(it => it.product_id === p.id);
     const inCartBadge = inCart
-      ? `<span class="status-pill blue" style="font-size:9.5px; padding:1px 6px; margin-left:5px;">🛒 ${inCart.quantite}</span>`
+      ? `<span class="status-pill blue" style="font-size:9.5px; padding:1px 5px; margin-left:4px;">🛒 ${inCart.quantite}</span>`
       : '';
-
-    const priceHtml = (detailTtc > 0 || grosTtc > 0)
-      ? `<div style="font-weight:800; color:#1e3a8a; white-space:nowrap;">${detailTtc > 0 ? detailTtc.toLocaleString() + ' F' : '—'}</div>
-         <div style="font-size:10.5px; color:#15803d; font-weight:700; white-space:nowrap;">Gros: ${grosTtc > 0 ? grosTtc.toLocaleString() + ' F' : '—'}</div>`
-      : `<div style="font-size:11px; color:#94a3b8; font-style:italic;">À définir</div>`;
+    const safeId = escapeHtmlAttr(p.id);
+    const rowKey = `r${idx}`;
 
     const tr = document.createElement('tr');
     tr.innerHTML = `
       <td class="pos-name-cell">
-        <div style="display:flex; align-items:center; gap:8px;">
-          ${p.photo_url ? `<img src="${p.photo_url}" class="prod-thumb-sm" alt="" onclick="event.stopPropagation(); openProductPhotoLightbox('${p.photo_url}', '${String(p.name || '').replace(/'/g, "\\'")}')" style="cursor:zoom-in;">` : ''}
-          <div style="min-width:0;">
-            <strong style="display:block; line-height:1.25;">${escapeDialogHtml(p.name)}${inCartBadge}</strong>
-            <small style="color:#64748b; font-size:11px;">${escapeDialogHtml(p.code)}${specTxt ? ' • ' + escapeDialogHtml(specTxt) : ''}${p.tile_origin ? ' • ' + escapeDialogHtml(p.tile_origin) : ''}</small>
+        <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:6px;">
+          <div style="display:flex; align-items:center; gap:7px; min-width:0; flex:1;">
+            ${p.photo_url ? `<img src="${p.photo_url}" class="prod-thumb-sm" alt="" onclick="event.stopPropagation(); openProductPhotoLightbox('${p.photo_url}', '${String(p.name || '').replace(/'/g, "\\'")}')" style="cursor:zoom-in; width:34px; height:34px;">` : ''}
+            <div style="min-width:0; flex:1;">
+              <strong style="display:block; line-height:1.2; font-size:12.8px; color:#0f172a;">${escapeDialogHtml(p.name)}${inCartBadge}</strong>
+              <small style="color:#64748b; font-size:10.5px; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeDialogHtml(p.code)}${specTxt ? ' • ' + escapeDialogHtml(specTxt) : ''}${p.tile_origin ? ' • ' + escapeDialogHtml(p.tile_origin) : ''}</small>
+            </div>
           </div>
+          <span class="pos-mobile-stock-inline">${stockBadge}</span>
         </div>
       </td>
-      <td data-label="Stock">${stockBadge}</td>
-      <td data-label="Prix Réf. (FCFA)" style="text-align:right; line-height:1.35;">${priceHtml}</td>
+      <td class="pos-stock-cell-desktop">${stockBadge}</td>
+      <td class="pos-inline-controls-cell">
+        <div class="pos-inline-controls-wrap">
+          <div class="pos-inline-controls-top">
+            <div class="pos-inline-qty-stepper" title="Quantité à ajouter">
+              <button type="button" class="pos-inline-qty-btn" onclick="stepPosRowQty('${rowKey}', -1)" aria-label="Diminuer">−</button>
+              <input type="number" id="posRowQty_${rowKey}" value="1" min="0.1" step="any" aria-label="Quantité">
+              <button type="button" class="pos-inline-qty-btn" onclick="stepPosRowQty('${rowKey}', 1)" aria-label="Augmenter">+</button>
+            </div>
+            <div class="pos-inline-price-col">
+              <input type="number"
+                id="posRowPrice_${rowKey}"
+                class="pos-inline-price-input"
+                value="${defaultPrice > 0 ? defaultPrice : ''}"
+                placeholder="Prix F"
+                min="1"
+                step="1"
+                oninput="syncPosRowTariffHighlight('${rowKey}', ${detailTtc}, ${grosTtc})"
+                onkeydown="if(event.key==='Enter'){ event.preventDefault(); addPosRowToCart('${safeId}', '${rowKey}'); }"
+                title="Prix unitaire négocié (Détail par défaut)">
+            </div>
+            <button type="button" class="btn btn-sm ${isOut ? 'btn-outline-primary' : 'btn-primary'} pos-mobile-add-btn" onclick="addPosRowToCart('${safeId}', '${rowKey}')" title="Ajouter au panier">
+              <i class="fa-solid fa-cart-plus"></i> +
+            </button>
+          </div>
+          ${(detailTtc > 0 || grosTtc > 0) ? `
+            <div class="pos-inline-chips-row">
+              ${detailTtc > 0 ? `<button type="button" id="posRowDet_${rowKey}" class="pos-ref-price-chip detail ${isDetailSel ? 'is-selected' : ''}" onclick="selectPosRowTariff('${rowKey}', ${detailTtc}, ${detailTtc}, ${grosTtc})">Détail: ${detailTtc.toLocaleString()} F</button>` : ''}
+              ${grosTtc > 0 ? `<button type="button" id="posRowGros_${rowKey}" class="pos-ref-price-chip gros ${isGrosSel ? 'is-selected' : ''}" onclick="selectPosRowTariff('${rowKey}', ${grosTtc}, ${detailTtc}, ${grosTtc})">Gros: ${grosTtc.toLocaleString()} F</button>` : ''}
+            </div>
+          ` : ''}
+        </div>
+      </td>
       <td class="pos-action-cell" style="text-align:center;">
-        <button class="btn btn-sm ${isOut ? 'btn-outline-primary' : 'btn-primary'} btn-pos-servir" onclick="openPosQuickAddModal('${p.id}')" title="Choisir la quantité et le prix avant d'ajouter au panier">
-          <i class="fa-solid fa-cart-plus"></i> ${inCart ? 'Ajouter +' : (isOut ? 'Ajouter' : 'Ajouter')}
+        <button type="button" class="btn btn-sm ${isOut ? 'btn-outline-primary' : 'btn-primary'} btn-pos-servir" onclick="addPosRowToCart('${safeId}', '${rowKey}')" title="Ajouter directement au panier">
+          <i class="fa-solid fa-cart-plus"></i> Panier
         </button>
       </td>
     `;
     tbody.appendChild(tr);
   });
+}
+
+function stepPosRowQty(rowKey, delta) {
+  const inp = document.getElementById(`posRowQty_${rowKey}`);
+  if (!inp) return;
+  const cur = parseFloat(inp.value) || 0;
+  inp.value = Math.max(1, Math.round((cur + delta) * 100) / 100);
+}
+
+function syncPosRowTariffHighlight(rowKey, detailTtc, grosTtc) {
+  const price = Math.round(parseFloat(document.getElementById(`posRowPrice_${rowKey}`)?.value) || 0);
+  const detBtn = document.getElementById(`posRowDet_${rowKey}`);
+  const grosBtn = document.getElementById(`posRowGros_${rowKey}`);
+  if (detBtn) detBtn.classList.toggle('is-selected', detailTtc > 0 && price === Math.round(detailTtc));
+  if (grosBtn) grosBtn.classList.toggle('is-selected', grosTtc > 0 && price === Math.round(grosTtc));
+}
+
+function selectPosRowTariff(rowKey, chosenPrice, detailTtc, grosTtc) {
+  const inp = document.getElementById(`posRowPrice_${rowKey}`);
+  if (inp && chosenPrice > 0) {
+    inp.value = Math.round(chosenPrice);
+    syncPosRowTariffHighlight(rowKey, detailTtc, grosTtc);
+  }
+}
+
+function addPosRowToCart(productId, rowKey) {
+  const prod = productsList.find(p => p.id === productId);
+  if (!prod) return;
+  const qtyInput = document.getElementById(`posRowQty_${rowKey}`);
+  const priceInput = document.getElementById(`posRowPrice_${rowKey}`);
+  const qty = parseFloat(qtyInput?.value) || 1;
+  const rawPrice = parseFloat(priceInput?.value);
+  const price = (!isNaN(rawPrice) && rawPrice > 0) ? Math.round(rawPrice) : null;
+
+  if (qty <= 0) {
+    showAppToast('Quantité invalide', 'Veuillez saisir une quantité positive.', 'warning', 2200);
+    return;
+  }
+
+  // Conserver exactement la position de scroll actuelle sur Article & Format
+  const scrollYBefore = window.scrollY;
+  addToPosCart(productId, qty, price);
+  window.scrollTo({ top: scrollYBefore });
+
+  const sessName = getPosCartSessionDisplayName(getActivePosCartSession());
+  showAppToast(
+    `Ajouté au panier (${sessName})`,
+    `+${qty} × ${prod.name}${price ? ' à ' + price.toLocaleString() + ' F' : ''} • ${currentPosCart.length} article(s) au panier`,
+    'success',
+    2400
+  );
 }
 
 /* ==========================================================================
@@ -14114,24 +14200,79 @@ const INTERACTIVE_HOTSPOTS_DEF = [
   }
 ];
 
+function getGuideLocalKey(uid) {
+  return `gm_guide_state_${uid || 'anon'}`;
+}
+
+function getGuideSessionPostponeKey(uid) {
+  return `gm_guide_postponed_${uid || 'anon'}`;
+}
+
+function readLocalGuideState(uid) {
+  try {
+    const raw = localStorage.getItem(getGuideLocalKey(uid));
+    return raw ? JSON.parse(raw) : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function writeLocalGuideState(uid, stateObj) {
+  try {
+    localStorage.setItem(getGuideLocalKey(uid), JSON.stringify(stateObj));
+  } catch (_) {}
+}
+
+function isGuidePostponedInBrowserSession(uid) {
+  try {
+    return sessionStorage.getItem(getGuideSessionPostponeKey(uid)) === '1';
+  } catch (_) {
+    return false;
+  }
+}
+
+function markGuidePostponedInBrowserSession(uid) {
+  guidePostponedThisSession = true;
+  try {
+    sessionStorage.setItem(getGuideSessionPostponeKey(uid), '1');
+  } catch (_) {}
+}
+
 function initInteractiveGuideForCurrentUser() {
   if (!currentUser) return;
-  const gs = (currentUser.guide_state && typeof currentUser.guide_state === 'object') ? currentUser.guide_state : {};
+  const uid = currentUser.id || currentUser.username || 'user';
+  const dbGs = (currentUser.guide_state && typeof currentUser.guide_state === 'object') ? currentUser.guide_state : {};
+  const locGs = readLocalGuideState(uid) || {};
+
+  // Fusionner DB + localStorage : si l'un des deux indique terminé/masqué, on ne réaffiche plus automatiquement
   userGuideState = {
-    completed_onboarding: Boolean(gs.completed_onboarding),
-    dismissed_onboarding: Boolean(gs.dismissed_onboarding),
-    last_step_index: parseInt(gs.last_step_index, 10) || 0,
-    completed_guides: Array.isArray(gs.completed_guides) ? [...gs.completed_guides] : [],
-    show_hotspots: gs.show_hotspots !== false
+    completed_onboarding: Boolean(dbGs.completed_onboarding || locGs.completed_onboarding),
+    dismissed_onboarding: Boolean(dbGs.dismissed_onboarding || locGs.dismissed_onboarding),
+    last_step_index: Math.max(parseInt(dbGs.last_step_index, 10) || 0, parseInt(locGs.last_step_index, 10) || 0),
+    completed_guides: [...new Set([
+      ...(Array.isArray(dbGs.completed_guides) ? dbGs.completed_guides : []),
+      ...(Array.isArray(locGs.completed_guides) ? locGs.completed_guides : [])
+    ])],
+    show_hotspots: (dbGs.show_hotspots === false || locGs.show_hotspots === false) ? false : true
   };
+  writeLocalGuideState(uid, userGuideState);
 
   applyHotspotsVisibilityClass();
   installInteractiveHotspots();
 
-  // Afficher l'écran d'accueil uniquement à la 1re connexion (jamais en mode aperçu Super Admin ni si déjà vu/masqué)
-  if (!userGuideState.completed_onboarding && !userGuideState.dismissed_onboarding && !guidePostponedThisSession && !isPreviewingRole()) {
+  const postponed = guidePostponedThisSession || isGuidePostponedInBrowserSession(uid);
+
+  // Afficher l'écran d'accueil uniquement à la 1re connexion (jamais après "Plus tard", "Ne plus afficher", visite déjà commencée/terminée, ou aperçu Super Admin)
+  if (
+    !userGuideState.completed_onboarding &&
+    !userGuideState.dismissed_onboarding &&
+    !postponed &&
+    userGuideState.last_step_index === 0 &&
+    !isPreviewingRole()
+  ) {
     setTimeout(() => {
       if (!currentUser || document.body.classList.contains('auth-locked')) return;
+      if (isGuidePostponedInBrowserSession(uid)) return;
       openGuideWelcomeModal();
     }, 650);
   }
@@ -14139,6 +14280,8 @@ function initInteractiveGuideForCurrentUser() {
 
 async function persistGuideStatePatch(patch) {
   userGuideState = { ...userGuideState, ...patch };
+  const uid = (currentUser && (currentUser.id || currentUser.username)) || 'user';
+  writeLocalGuideState(uid, userGuideState);
   if (currentUser) {
     currentUser.guide_state = { ...userGuideState };
   }
@@ -14164,13 +14307,15 @@ function openGuideWelcomeModal() {
 }
 
 function postponeOnboardingTour() {
-  guidePostponedThisSession = true;
+  const uid = (currentUser && (currentUser.id || currentUser.username)) || 'user';
+  markGuidePostponedInBrowserSession(uid);
   const modal = document.getElementById('modalGuideWelcome');
   if (modal) modal.style.display = 'none';
 }
 
 async function dismissOnboardingTourForever() {
-  guidePostponedThisSession = true;
+  const uid = (currentUser && (currentUser.id || currentUser.username)) || 'user';
+  markGuidePostponedInBrowserSession(uid);
   const modal = document.getElementById('modalGuideWelcome');
   if (modal) modal.style.display = 'none';
   await persistGuideStatePatch({ dismissed_onboarding: true });
@@ -14393,8 +14538,10 @@ async function finishSpotlightTour() {
 function closeSpotlightTour(saveResume = true) {
   const layer = document.getElementById('guideSpotlightLayer');
   if (layer) layer.style.display = 'none';
-  if (saveResume && activeTourMode === 'onboarding' && activeTourIndex > 0) {
-    persistGuideStatePatch({ last_step_index: activeTourIndex });
+  const uid = (currentUser && (currentUser.id || currentUser.username)) || 'user';
+  if (saveResume && activeTourMode === 'onboarding') {
+    markGuidePostponedInBrowserSession(uid);
+    persistGuideStatePatch({ last_step_index: Math.max(1, activeTourIndex) });
   }
   activeTourMode = null;
   activeTourSteps = [];
