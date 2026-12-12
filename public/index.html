@@ -78,18 +78,17 @@
       
       <div class="nav-section-title" id="secTitleBoutique">OPÉRATIONS BOUTIQUE</div>
       
-      <!-- Caisse & Règlements MONTÉE EN HAUTEUR : Premier écran de la Vendeuse -->
-      <button class="nav-item active" data-tab="tab-caisse" onclick="switchTab('tab-caisse')">
-        <div class="nav-item-content">
-          <i class="fa-solid fa-wallet"></i>
-          <span>Caisse du Jour</span>
-        </div>
-      </button>
-
-      <button class="nav-item" data-tab="tab-pos" onclick="switchTab('tab-pos')">
+      <button class="nav-item active" data-tab="tab-pos" onclick="switchTab('tab-pos')">
         <div class="nav-item-content">
           <i class="fa-solid fa-cash-register"></i>
           <span>Vendre</span>
+        </div>
+      </button>
+
+      <button class="nav-item" data-tab="tab-caisse" onclick="switchTab('tab-caisse')">
+        <div class="nav-item-content">
+          <i class="fa-solid fa-wallet"></i>
+          <span>Caisse du Jour</span>
         </div>
       </button>
 
@@ -127,6 +126,13 @@
         <div class="nav-item-content">
           <i class="fa-solid fa-file-invoice"></i>
           <span>Devis & Proformas</span>
+        </div>
+      </button>
+
+      <button class="nav-item" data-tab="tab-whatsapp" onclick="switchTab('tab-whatsapp')">
+        <div class="nav-item-content">
+          <i class="fa-brands fa-whatsapp" style="color:#4ade80;"></i>
+          <span>WhatsApp</span>
         </div>
       </button>
 
@@ -1060,6 +1066,7 @@
       </div>
 
       <!-- Table des Articles en Boutique avec Recherche, Tri et Pagination -->
+      <div id="viewStockListContainer">
       <div class="table-card">
         <div class="table-toolbar">
           <div class="table-search-box" style="display:flex; align-items:center; gap:6px;">
@@ -1118,6 +1125,120 @@
         <div class="table-pagination-bar" id="paginationStockBar">
           <div class="pagination-info" id="paginationStockInfo">Affichage 0 à 0 sur 0 articles</div>
           <div class="pagination-buttons" id="paginationStockBtns"></div>
+        </div>
+      </div>
+      </div>
+
+      <!-- VUE DÉDIÉE : PAGE FICHE ARTICLE DÉTAILLÉE (DOUBLE-CLIC OU CLIC SUR LE NOM) -->
+      <div id="viewStockProductDetail" class="detail-view-container" style="display:none;">
+        <div class="detail-view-header">
+          <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="navigateTo('stock')">
+              <i class="fa-solid fa-arrow-left"></i> Retour à la Gestion des stocks
+            </button>
+            <img id="pageProductDetailPhoto" class="prod-thumb-lg" src="" alt="Photo article" style="display:none;" onclick="openProductPhotoLightbox(this.src, document.getElementById('pageProductDetailName').innerText)">
+            <div>
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <h2 style="margin:0; font-size:20px; color:#0f172a;" id="pageProductDetailName">Nom Article</h2>
+                <span class="status-pill blue" id="pageProductDetailCategory">Catégorie</span>
+                <span class="badge" id="pageProductDetailOriginBadge" style="font-size:10.5px; padding:2px 8px; border-radius:999px;">Initial</span>
+              </div>
+              <div style="font-size:12px; color:#64748b; margin-top:3px;">
+                Réf. : <strong id="pageProductDetailCode">---</strong> &nbsp;|&nbsp;
+                Code-barres : <strong id="pageProductDetailBarcode" style="font-family:monospace; color:#0284c7;">---</strong> &nbsp;|&nbsp;
+                Format : <span id="pageProductDetailFormat">---</span> &nbsp;|&nbsp;
+                Origine / Fournisseur : <span id="pageProductDetailOrigin">---</span>
+              </div>
+            </div>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary btn-sm" onclick="sellActiveProductFromDetail()">
+              <i class="fa-solid fa-cart-plus"></i> Vendre cet article
+            </button>
+            <button type="button" class="btn btn-success btn-sm" data-perm="stock.entry" onclick="entryActiveProductFromDetail()">
+              <i class="fa-solid fa-dolly"></i> + Entrée Stock
+            </button>
+            <button type="button" class="btn btn-outline-primary btn-sm" data-perm="products.create_edit" onclick="editActiveProductFromDetail()">
+              <i class="fa-solid fa-pen-to-square"></i> Modifier
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="barcodeActiveProductFromDetail()">
+              <i class="fa-solid fa-barcode"></i> Code-barres
+            </button>
+          </div>
+        </div>
+
+        <!-- KPIs Fiche Article -->
+        <div class="detail-meta-grid">
+          <div class="detail-meta-card" style="border-left:4px solid #059669;">
+            <div class="detail-meta-label">Stock Réel Disponible</div>
+            <div class="detail-meta-value" id="pageProductStockDisplay">0</div>
+          </div>
+          <div class="detail-meta-card">
+            <div class="detail-meta-label">Seuil d'Alerte Minimum</div>
+            <div class="detail-meta-value" id="pageProductMinStockDisplay">—</div>
+          </div>
+          <div class="detail-meta-card">
+            <div class="detail-meta-label">Prix d'Achat (PUMP)</div>
+            <div class="detail-meta-value" id="pageProductBuyPriceDisplay">—</div>
+          </div>
+          <div class="detail-meta-card" style="border-left:4px solid #2563eb;">
+            <div class="detail-meta-label">Prix Détail Réf. & Marge</div>
+            <div class="detail-meta-value" style="color:#1e3a8a;" id="pageProductDetailPriceDisplay">—</div>
+          </div>
+          <div class="detail-meta-card" style="border-left:4px solid #0f766e;">
+            <div class="detail-meta-label">Prix Gros Réf. & Marge</div>
+            <div class="detail-meta-value" style="color:#0f766e;" id="pageProductGrosPriceDisplay">—</div>
+          </div>
+          <div class="detail-meta-card" style="border-left:4px solid #7c3aed;">
+            <div class="detail-meta-label">Valeur Stock (au coût d'achat)</div>
+            <div class="detail-meta-value" style="color:#6d28d9;" id="pageProductValueDisplay">—</div>
+          </div>
+        </div>
+
+        <!-- Historique des Mouvements de Stock de cet Article -->
+        <div class="card">
+          <div class="card-header" style="display:flex; justify-content:space-between; align-items:center;">
+            <div class="card-title"><i class="fa-solid fa-arrows-left-right text-primary"></i> Mouvements de Stock de cet Article</div>
+            <span style="font-size:11px; color:#64748b;" id="pageProductMovementsCount">0 mouvement(s)</span>
+          </div>
+          <div class="table-responsive" style="max-height:280px; overflow-y:auto;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Date & Heure</th>
+                  <th>Type</th>
+                  <th style="text-align:right;">Quantité</th>
+                  <th>Dépôt</th>
+                  <th>Opérateur</th>
+                  <th>Motif / Référence</th>
+                </tr>
+              </thead>
+              <tbody id="tbodyPageProductMovements"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Historique des Ventes contenant cet Article -->
+        <div class="card">
+          <div class="card-header" style="display:flex; justify-content:space-between; align-items:center;">
+            <div class="card-title"><i class="fa-solid fa-receipt text-success"></i> Historique des Ventes de cet Article</div>
+            <span style="font-size:11px; color:#64748b;" id="pageProductSalesCount">0 vente(s)</span>
+          </div>
+          <div class="table-responsive" style="max-height:280px; overflow-y:auto;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>N° Facture</th>
+                  <th>Date</th>
+                  <th>Client</th>
+                  <th style="text-align:center;">Quantité</th>
+                  <th style="text-align:right;">Prix Unitaire Vendu</th>
+                  <th style="text-align:right;">Total Ligne</th>
+                </tr>
+              </thead>
+              <tbody id="tbodyPageProductSales"></tbody>
+            </table>
+          </div>
         </div>
       </div>
     </section>
@@ -1634,6 +1755,7 @@
           <div class="detail-meta-card">
             <div class="detail-meta-label">Numéro Téléphone / WhatsApp</div>
             <div class="detail-meta-value" id="pageClientPhoneDisplay">---</div>
+            <div style="font-size:11.5px; color:#2563eb; margin-top:3px;" id="pageClientEmailDisplay"></div>
           </div>
           <div class="detail-meta-card">
             <div class="detail-meta-label">Ville & Localisation</div>
@@ -1847,6 +1969,269 @@
               </thead>
               <tbody id="tbodyPageSupplierOrders"></tbody>
             </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         ÉCRAN DÉDIÉ : WHATSAPP, ENVOI CATALOGUE & CAMPAGNES PUB / E-MAIL
+         ==================================================================== -->
+    <section id="tab-whatsapp" class="tab-pane">
+      <div class="screen-header">
+        <div>
+          <h2><i class="fa-brands fa-whatsapp" style="color:#16a34a;"></i> WhatsApp & Campagnes Commerciales</h2>
+          <p>Envoyez vos catalogues produits (carreaux, tôles, accessoires), messages préconfigurés et campagnes promo WhatsApp / E-mail en 1 à 2 clics.</p>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <button type="button" class="btn btn-sm btn-outline-primary" onclick="refreshWhatsappHub()">
+            <i class="fa-solid fa-arrows-rotate"></i> Actualiser
+          </button>
+        </div>
+      </div>
+
+      <!-- Sous-onglets WhatsApp -->
+      <div class="wa-subtabs">
+        <button type="button" id="btnWaSubtabCatalog" class="btn btn-sm btn-primary" onclick="switchWhatsappSubtab('catalog')">
+          <i class="fa-solid fa-boxes-stacked"></i> Envoi Catalogue Produits
+        </button>
+        <button type="button" id="btnWaSubtabQuick" class="btn btn-sm btn-outline-primary" onclick="switchWhatsappSubtab('quick')">
+          <i class="fa-solid fa-bolt"></i> Messages Préconfigurés & Rapides
+        </button>
+        <button type="button" id="btnWaSubtabCampaign" class="btn btn-sm btn-outline-primary" onclick="switchWhatsappSubtab('campaign')">
+          <i class="fa-solid fa-bullhorn"></i> Campagnes Pub & Promo (WhatsApp / Mail)
+        </button>
+      </div>
+
+      <!-- VUE 1 : ENVOI CATALOGUE PRODUITS PAR SÉLECTION -->
+      <div id="viewWaCatalog">
+        <div class="wa-split-grid">
+          <!-- Colonne Gauche : Sélection rapide des articles -->
+          <div class="card">
+            <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <div class="card-title"><i class="fa-solid fa-list-check text-primary"></i> Sélectionner les articles à envoyer</div>
+              <span class="status-pill blue" id="waSelectedProductsBadge">0 sélectionné(s)</span>
+            </div>
+
+            <!-- Boutons 1-clic par famille -->
+            <div class="wa-quick-select-bar">
+              <button type="button" class="btn btn-sm btn-outline-primary" onclick="waQuickSelectProducts('all')">Tout</button>
+              <button type="button" class="btn btn-sm btn-outline-primary" onclick="waQuickSelectProducts('carreaux')">🧱 Tous les Carreaux</button>
+              <button type="button" class="btn btn-sm btn-outline-primary" onclick="waQuickSelectProducts('toles')">🏗️ Toutes les Tôles</button>
+              <button type="button" class="btn btn-sm btn-outline-primary" onclick="waQuickSelectProducts('accessoires')">🔧 Tous Accessoires</button>
+              <button type="button" class="btn btn-sm btn-outline-success" onclick="waQuickSelectProducts('instock')">✓ En stock</button>
+              <button type="button" class="btn btn-sm btn-outline-danger" onclick="waQuickSelectProducts('none')">Tout décocher</button>
+            </div>
+
+            <!-- Filtres fins : Recherche, Catégorie, Provenance Carreaux -->
+            <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap:8px; margin-bottom:10px;">
+              <input type="text" id="waProductSearchInput" class="form-control" placeholder="🔍 Filtrer article, code..." oninput="renderWaProductsPicker()">
+              <select id="waProductCatFilter" class="form-control" onchange="renderWaProductsPicker()">
+                <option value="all">Toutes catégories</option>
+              </select>
+              <select id="waProductOriginFilter" class="form-control" onchange="renderWaProductsPicker()">
+                <option value="all">Toutes provenances (carreaux)</option>
+                <option value="Camerounais">🇨🇲 Camerounais</option>
+                <option value="Italien">🇮🇹 Italiens</option>
+                <option value="Chinois">🇨🇳 Chinois</option>
+                <option value="Espagnol">🇪🇸 Espagnols</option>
+                <option value="Indien">🇮🇳 Indiens</option>
+                <option value="Turc">🇹🇷 Turcs</option>
+              </select>
+            </div>
+
+            <!-- Liste cochable des articles -->
+            <div id="waProductsPickerList" class="wa-picker-list">
+              <!-- Rempli dynamiquement -->
+            </div>
+          </div>
+
+          <!-- Colonne Droite : Destinataire + Aperçu message + Envoi 1-clic -->
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title"><i class="fa-brands fa-whatsapp" style="color:#16a34a;"></i> Destinataire & Aperçu du Catalogue</div>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">Client / Contact destinataire (recherche nom ou tél) :</label>
+              <select id="waCatalogContactSelect" class="form-control" onchange="onWaCatalogContactChange()">
+                <option value="">-- Numéro libre / Saisie manuelle ci-dessous --</option>
+              </select>
+            </div>
+
+            <div class="form-row" style="margin-bottom:10px;">
+              <div>
+                <label class="form-label">N° WhatsApp (ex: 699 12 34 56) :</label>
+                <input type="text" id="waCatalogPhoneInput" class="form-control" placeholder="+237 6XX XX XX XX">
+              </div>
+              <div>
+                <label class="form-label">E-mail (si envoi par mail) :</label>
+                <input type="email" id="waCatalogEmailInput" class="form-control" placeholder="client@exemple.com">
+              </div>
+            </div>
+
+            <!-- Options contenu du message -->
+            <div style="display:flex; flex-wrap:wrap; gap:12px; margin-bottom:10px; background:#f8fafc; border:1px solid #e2e8f0; padding:8px 10px; border-radius:8px; font-size:12px;">
+              <label style="display:inline-flex; align-items:center; gap:5px; cursor:pointer; font-weight:600;">
+                <input type="checkbox" id="waOptIncludeDetail" checked onchange="rebuildWaCatalogMessage()"> Prix Détail
+              </label>
+              <label style="display:inline-flex; align-items:center; gap:5px; cursor:pointer; font-weight:600;">
+                <input type="checkbox" id="waOptIncludeGros" checked onchange="rebuildWaCatalogMessage()"> Prix Gros
+              </label>
+              <label style="display:inline-flex; align-items:center; gap:5px; cursor:pointer; font-weight:600;">
+                <input type="checkbox" id="waOptIncludeStock" checked onchange="rebuildWaCatalogMessage()"> Disponibilité Stock
+              </label>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">Message prêt à envoyer (modifiable librement) :</label>
+              <textarea id="waCatalogMessageBox" class="form-control wa-preview-textarea" rows="10" placeholder="Cochez des articles à gauche pour générer automatiquement le catalogue WhatsApp..."></textarea>
+            </div>
+
+            <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:10px;">
+              <button type="button" class="btn btn-success" style="flex:1 1 170px;" onclick="sendWaCatalogViaWhatsapp()">
+                <i class="fa-brands fa-whatsapp"></i> Envoyer sur WhatsApp
+              </button>
+              <button type="button" class="btn btn-primary" style="flex:1 1 170px;" onclick="shareWaCatalogWithPhotos()" title="Partager le texte + les photos des articles sélectionnés (mobile ou téléchargement PC)">
+                <i class="fa-solid fa-images"></i> Partager + Photos (<span id="waSelectedPhotosCount">0</span>)
+              </button>
+              <button type="button" class="btn btn-outline-primary" onclick="copyTextToClipboard(document.getElementById('waCatalogMessageBox').value, 'Catalogue copié !')">
+                <i class="fa-solid fa-copy"></i> Copier
+              </button>
+              <button type="button" class="btn btn-secondary" onclick="sendWaCatalogViaEmail()">
+                <i class="fa-solid fa-envelope"></i> Envoyer par Mail
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- VUE 2 : MESSAGES PRÉCONFIGURÉS & PERSONNALISÉS EN 1 CLIC -->
+      <div id="viewWaQuick" style="display:none;">
+        <div class="wa-split-grid">
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title"><i class="fa-solid fa-bolt text-warning"></i> Modèles préconfigurés (1 clic)</div>
+            </div>
+            <div id="waTemplatesGrid" class="wa-templates-grid">
+              <!-- Rempli dynamiquement -->
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title"><i class="fa-solid fa-paper-plane text-primary"></i> Envoi Direct Client (WhatsApp / Mail)</div>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">Destinataire (Client, Fournisseur ou Commercial) :</label>
+              <select id="waQuickContactSelect" class="form-control" onchange="onWaQuickContactChange()">
+                <option value="">-- Numéro / E-mail libre ci-dessous --</option>
+              </select>
+            </div>
+
+            <div class="form-row" style="margin-bottom:10px;">
+              <div>
+                <label class="form-label">N° WhatsApp :</label>
+                <input type="text" id="waQuickPhoneInput" class="form-control" placeholder="+237 6XX XX XX XX">
+              </div>
+              <div>
+                <label class="form-label">Adresse E-mail :</label>
+                <input type="email" id="waQuickEmailInput" class="form-control" placeholder="client@exemple.com">
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">Objet (pour E-mail) :</label>
+              <input type="text" id="waQuickSubjectInput" class="form-control" value="Information — GRUND MATERIALS">
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">Message personnalisé :</label>
+              <textarea id="waQuickMessageBox" class="form-control wa-preview-textarea" rows="8" placeholder="Choisissez un modèle à gauche ou rédigez votre message libre..."></textarea>
+            </div>
+
+            <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:10px;">
+              <button type="button" class="btn btn-success" style="flex:1 1 160px;" onclick="sendWaQuickViaWhatsapp()">
+                <i class="fa-brands fa-whatsapp"></i> Envoyer sur WhatsApp
+              </button>
+              <button type="button" class="btn btn-primary" style="flex:1 1 160px;" onclick="sendWaQuickViaEmail()">
+                <i class="fa-solid fa-envelope"></i> Envoyer par E-mail
+              </button>
+              <button type="button" class="btn btn-outline-primary" onclick="copyTextToClipboard(document.getElementById('waQuickMessageBox').value, 'Message copié !')">
+                <i class="fa-solid fa-copy"></i> Copier
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- VUE 3 : CAMPAGNES PUBLICITÉ & PROMOTION (WHATSAPP & E-MAIL) -->
+      <div id="viewWaCampaign" style="display:none;">
+        <div class="wa-split-grid">
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title"><i class="fa-solid fa-bullhorn text-primary"></i> Composer une Campagne Pub / Promo</div>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">Audience cible :</label>
+              <select id="waCampaignAudienceSelect" class="form-control" onchange="renderWaCampaignRecipients()">
+                <option value="clients_all">👥 Tous les clients enregistrés</option>
+                <option value="clients_wa">💬 Clients avec numéro WhatsApp</option>
+                <option value="clients_email">✉️ Clients avec adresse E-mail</option>
+                <option value="clients_credit">💳 Clients ayant un crédit en cours</option>
+                <option value="commerciaux">🤝 Tous les Commerciaux & Apporteurs</option>
+                <option value="suppliers">🏭 Tous les Fournisseurs & Usines</option>
+                <option value="all_contacts">🌍 Tous les contacts (Clients + Commerciaux + Fournisseurs)</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">Titre / Objet de la campagne :</label>
+              <input type="text" id="waCampaignSubjectInput" class="form-control" value="🔥 Offre Spéciale Matériaux de Construction — GRUND MATERIALS">
+            </div>
+
+            <div class="form-group">
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:4px;">
+                <label class="form-label" style="margin:0;">Texte promotionnel <small style="color:#64748b;">(utilisez {CLIENT} pour personnaliser)</small> :</label>
+                <button type="button" class="btn btn-sm btn-outline-primary" style="padding:2px 8px; font-size:11px;" onclick="appendSelectedCatalogToCampaign()">
+                  <i class="fa-solid fa-plus"></i> Insérer les articles cochés
+                </button>
+              </div>
+              <textarea id="waCampaignMessageBox" class="form-control wa-preview-textarea" rows="8">Bonjour {CLIENT} 👋,
+
+🔥 NOUVEL ARRIVAGE & PROMOTION chez {ENTREPRISE} !
+Profitez de nos meilleurs tarifs sur nos Carreaux (Camerounais, Italiens, Chinois), Tôles Bac Alu et Accessoires de toiture.
+
+📍 Passez en boutique ou répondez directement à ce message pour votre devis personnalisé.
+À très vite !</textarea>
+            </div>
+
+            <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:10px;">
+              <button type="button" class="btn btn-primary" style="flex:1 1 180px;" onclick="launchWaCampaignBulkEmail()">
+                <i class="fa-solid fa-envelope-open-text"></i> Envoyer E-mail Groupé (CCI)
+              </button>
+              <button type="button" class="btn btn-outline-primary" onclick="copyWaCampaignEmails()">
+                <i class="fa-solid fa-at"></i> Copier tous les E-mails
+              </button>
+              <button type="button" class="btn btn-outline-success" onclick="copyTextToClipboard(document.getElementById('waCampaignMessageBox').value, 'Texte de campagne copié pour liste de diffusion WhatsApp !')">
+                <i class="fa-solid fa-copy"></i> Copier pour Diffusion WA
+              </button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <div class="card-title"><i class="fa-solid fa-users-line text-success"></i> Destinataires & Envoi Rapide 1-Clic</div>
+              <span class="status-pill green" id="waCampaignStatsBadge">0 destinataire(s)</span>
+            </div>
+            <div style="font-size:11.5px; color:#64748b; margin-bottom:10px;">
+              Cliquez sur <strong>WhatsApp</strong> ou <strong>Mail</strong> sur chaque ligne pour envoyer instantanément le message personnalisé avec le nom du client.
+            </div>
+            <div id="waCampaignRecipientsList" class="wa-picker-list" style="max-height:430px;">
+              <!-- Rempli dynamiquement -->
+            </div>
           </div>
         </div>
       </div>
@@ -2430,7 +2815,22 @@
           </div>
         </a>
 
-        <!-- Carte 2 -> Page dédiée Catégories de Matériaux -->
+        <!-- Carte 2 -> Page dédiée Listes, Dépôts & Référentiels -->
+        <a href="#parametres-listes" id="hubCardReferentielsLink" class="settings-hub-card teal" onclick="event.preventDefault(); navigateTo('parametres-listes');">
+          <div class="settings-hub-icon teal">
+            <i class="fa-solid fa-sliders"></i>
+          </div>
+          <div class="settings-hub-body">
+            <h3>Listes, Dépôts & Référentiels</h3>
+            <p>Personnaliser toutes les listes déroulantes de l'application : lieux de stockage, provenances des carreaux, unités, modes de règlement, comptes, motifs & catégories.</p>
+            <div class="settings-hub-footer">
+              <span class="status-pill teal" id="hubReferentielsCountBadge">12 listes configurables</span>
+              <span class="settings-hub-link">Configurer <i class="fa-solid fa-arrow-right"></i></span>
+            </div>
+          </div>
+        </a>
+
+        <!-- Carte 3 -> Page dédiée Catégories de Matériaux -->
         <a href="#parametres-categories" class="settings-hub-card purple" onclick="event.preventDefault(); navigateTo('parametres-categories');">
           <div class="settings-hub-icon purple">
             <i class="fa-solid fa-shapes"></i>
@@ -2538,12 +2938,31 @@
             <div><label class="form-label">Devise officielle :</label><input type="text" class="form-control" value="FCFA (Franc CFA — XAF)" readonly style="background:#f1f5f9; font-weight:700; color:#1e3a8a;"></div>
           </div>
           <div class="form-row" style="margin-top:12px;">
-            <div><label class="form-label">Téléphones Boutique :</label><input type="text" id="setCompanyPhone" class="form-control"></div>
-            <div><label class="form-label">Adresse Boutique :</label><input type="text" id="setCompanyAddress" class="form-control"></div>
+            <div><label class="form-label">Téléphones Boutique :</label><input type="text" id="setCompanyPhone" class="form-control" placeholder="Ex: +237 6XX XX XX XX"></div>
+            <div><label class="form-label">Adresse E-mail Boutique :</label><input type="email" id="setCompanyEmail" class="form-control" placeholder="Ex: contact@grundmaterials.com"></div>
+          </div>
+          <div class="form-row" style="margin-top:12px;">
+            <div>
+              <label class="form-label"><i class="fa-solid fa-location-dot text-primary"></i> Site Physique de la Boutique (Lieu de Stockage Principal) :</label>
+              <input type="text" id="setCompanyPhysicalSite" class="form-control" placeholder="Commissariat Barrière avant station Green Oil">
+              <small style="color:#475569; font-size:11px; display:block; margin-top:4px;">Utilisé automatiquement comme lieu par défaut pour les nouveaux articles et mouvements de stock.</small>
+            </div>
+            <div>
+              <label class="form-label">Adresse Postale / Ville (Factures & Devis) :</label>
+              <input type="text" id="setCompanyAddress" class="form-control" placeholder="Ex: Douala, Cameroun">
+            </div>
           </div>
           <div class="form-row" style="margin-top:12px;">
             <div><label class="form-label">Compte MTN MoMo :</label><input type="text" id="setCompanyMomo" class="form-control"></div>
             <div><label class="form-label">Compte Orange Money :</label><input type="text" id="setCompanyOm" class="form-control"></div>
+          </div>
+          <div style="margin-top:14px; padding:10px 14px; background:#f0f9ff; border:1px solid #bae6fd; border-radius:8px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+            <div style="font-size:12px; color:#0c4a6e;">
+              <i class="fa-solid fa-warehouse"></i> Besoin d'ajouter d'autres <strong>lieux de stockage / dépôts</strong> ou de modifier les listes déroulantes (provenances carreaux, unités, comptes...) ?
+            </div>
+            <button type="button" class="btn btn-sm btn-outline-primary" onclick="navigateTo('parametres-listes')">
+              <i class="fa-solid fa-sliders"></i> Ouvrir Listes & Lieux de Stockage
+            </button>
           </div>
           <div style="display:flex; justify-content:flex-end; margin-top:18px;">
             <button type="submit" class="btn btn-primary">
@@ -2551,6 +2970,52 @@
             </button>
           </div>
         </form>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         PAGE DÉDIÉE 1 BIS : LISTES DÉROULANTES, DÉPÔTS & RÉFÉRENTIELS (#parametres-listes)
+         ==================================================================== -->
+    <section id="tab-settings-referentiels" class="tab-pane">
+      <div class="settings-back-bar">
+        <a href="#parametres" class="btn btn-sm btn-outline-primary" onclick="event.preventDefault(); navigateTo('parametres');">
+          <i class="fa-solid fa-arrow-left"></i> Retour aux Paramètres
+        </a>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-sm btn-outline-warning" onclick="resetReferentielsToDefaults()">
+            <i class="fa-solid fa-rotate-left"></i> Réinitialiser par défaut
+          </button>
+          <button type="button" class="btn btn-primary" onclick="saveReferentielsToServer()">
+            <i class="fa-solid fa-save"></i> Enregistrer toutes les listes
+          </button>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:16px;">
+        <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          <div>
+            <div class="card-title"><i class="fa-solid fa-sliders text-primary"></i> Listes Déroulantes, Lieux de Stockage & Référentiels Centralisés</div>
+            <p style="margin:4px 0 0; font-size:12px; color:#64748b;">Modifiez, ajoutez ou supprimez librement les options de chaque menu déroulant de l'application. Tous les formulaires et filtres se mettent à jour automatiquement dès l'enregistrement.</p>
+          </div>
+          <div class="ref-domain-pills" id="refDomainFilterBar">
+            <button type="button" class="btn btn-sm btn-primary ref-domain-btn active" data-domain="all" onclick="filterReferentielsDomain('all', this)">Tout afficher</button>
+            <button type="button" class="btn btn-sm btn-outline-primary ref-domain-btn" data-domain="stock" onclick="filterReferentielsDomain('stock', this)">📦 Produits & Stock</button>
+            <button type="button" class="btn btn-sm btn-outline-primary ref-domain-btn" data-domain="finance" onclick="filterReferentielsDomain('finance', this)">💵 Caisse & Comptabilité</button>
+            <button type="button" class="btn btn-sm btn-outline-primary ref-domain-btn" data-domain="sales" onclick="filterReferentielsDomain('sales', this)">📜 Ventes & Devis</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="referentielsEditorContainer" class="ref-groups-container">
+        <div style="text-align:center; padding:24px; color:#64748b;">
+          <i class="fa-solid fa-spinner fa-spin"></i> Chargement des listes configurables...
+        </div>
+      </div>
+
+      <div style="display:flex; justify-content:flex-end; margin-top:16px; gap:10px;">
+        <button type="button" class="btn btn-primary" onclick="saveReferentielsToServer()">
+          <i class="fa-solid fa-save"></i> Enregistrer toutes les listes
+        </button>
       </div>
     </section>
 
@@ -2842,9 +3307,15 @@
             <input type="text" id="entryBlNumberInput" class="form-control" placeholder="Ex: BL-SOCATRAL-2026-88">
           </div>
         </div>
-        <div class="form-group" style="margin-top:10px;">
-          <label class="form-label">Observations (N° conteneur, lot nuance, état du colisage) :</label>
-          <input type="text" id="entryObservationsInput" class="form-control" placeholder="Ex: Déchargé par les dockers au magasin, carreaux intacts">
+        <div class="form-row" style="margin-top:10px;">
+          <div>
+            <label class="form-label"><i class="fa-solid fa-warehouse text-primary"></i> Lieu de stockage / Réception :</label>
+            <select id="entryDepotSelect" class="form-control"></select>
+          </div>
+          <div>
+            <label class="form-label">Observations (N° conteneur, lot nuance, état du colisage) :</label>
+            <input type="text" id="entryObservationsInput" class="form-control" placeholder="Ex: Déchargé par les dockers au magasin, carreaux intacts">
+          </div>
         </div>
       </div>
       <div class="modal-footer">
@@ -2927,6 +3398,11 @@
           </div>
         </div>
 
+        <div class="form-group" style="margin-top:10px;">
+          <label class="form-label"><i class="fa-solid fa-warehouse text-primary"></i> Lieu de stockage :</label>
+          <select id="prodDepotSelect" class="form-control"></select>
+        </div>
+
         <!-- Spécificités Carreaux / Tôles -->
         <div class="form-row" style="margin-top:10px;">
           <div>
@@ -2940,6 +3416,44 @@
           <div id="fieldPiecesCarton">
             <label class="form-label">Pièces par carton :</label>
             <input type="number" id="prodPiecesInput" class="form-control" value="4">
+          </div>
+        </div>
+
+        <!-- Provenance spécifique aux Carreaux (visible uniquement si catégorie Carreaux/Faïence) -->
+        <div id="fieldTileOriginWrap" class="form-group" style="margin-top:10px; background:#eff6ff; border:1px solid #bfdbfe; padding:10px 12px; border-radius:8px;">
+          <label class="form-label" style="color:#1e40af; font-weight:700; margin-bottom:4px;">
+            <i class="fa-solid fa-earth-africa"></i> Provenance / Dénomination des Carreaux :
+          </label>
+          <select id="prodTileOriginSelect" class="form-control">
+            <option value="">-- Non précisée --</option>
+            <option value="Camerounais">🇨🇲 Carreaux Camerounais</option>
+            <option value="Italien">🇮🇹 Carreaux Italiens</option>
+            <option value="Chinois">🇨🇳 Carreaux Chinois</option>
+            <option value="Espagnol">🇪🇸 Carreaux Espagnols</option>
+            <option value="Indien">🇮🇳 Carreaux Indiens</option>
+            <option value="Turc">🇹🇷 Carreaux Turcs</option>
+            <option value="Autre">Autre provenance</option>
+          </select>
+          <small style="color:#475569; font-size:11px; display:block; margin-top:4px;">Affiché uniquement pour les catégories de carreaux/faïence — utile aussi pour filtrer vos catalogues WhatsApp.</small>
+        </div>
+
+        <!-- Photo Produit compressée automatiquement (WebP / JPEG ultra-léger) -->
+        <div class="prod-photo-dropzone" style="margin-top:10px;">
+          <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+            <img id="prodPhotoPreviewImg" class="prod-thumb-lg" src="" alt="Aperçu photo article" style="display:none;">
+            <div style="flex:1; min-width:180px;">
+              <label class="form-label" style="margin-bottom:4px; font-weight:700; color:#1e293b;">
+                <i class="fa-solid fa-camera text-primary"></i> Photo de l'article <small style="font-weight:500; color:#64748b;">(compression auto ultra-légère ~15–35 Ko)</small>
+              </label>
+              <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                <input type="file" id="prodPhotoFileInput" accept="image/*" class="form-control" style="flex:1; min-width:160px; padding:6px 8px; font-size:12px;" onchange="handleProductPhotoSelected(this)">
+                <button type="button" id="btnRemoveProdPhoto" class="btn btn-sm btn-outline-danger" style="display:none;" onclick="clearProductPhotoInput()" title="Retirer la photo">
+                  <i class="fa-solid fa-trash"></i> Retirer
+                </button>
+              </div>
+              <div id="prodPhotoSizeHint" style="font-size:11px; color:#059669; font-weight:600; margin-top:4px;"></div>
+              <input type="hidden" id="prodPhotoDataUrlInput" value="">
+            </div>
           </div>
         </div>
 
@@ -3964,20 +4478,25 @@
             <input type="text" id="quickClientPhone" class="form-control" placeholder="Ex: 699 12 34 56">
           </div>
           <div>
-            <label class="form-label">Ville / Quartier :</label>
-            <input type="text" id="quickClientCity" class="form-control" value="Douala" placeholder="Ex: Douala - Bonabéri, Yaoundé...">
+            <label class="form-label">Adresse E-mail (Optionnel) :</label>
+            <input type="email" id="quickClientEmail" class="form-control" placeholder="Ex: client@exemple.com">
           </div>
         </div>
 
         <div class="form-row" style="margin-bottom:12px;">
           <div>
+            <label class="form-label">Ville / Quartier :</label>
+            <input type="text" id="quickClientCity" class="form-control" value="Douala" placeholder="Ex: Douala - Bonabéri, Yaoundé...">
+          </div>
+          <div>
             <label class="form-label">Adresse / Chantier :</label>
             <input type="text" id="quickClientAddress" class="form-control" placeholder="Ex: Face Total Bonabéri">
           </div>
-          <div>
-            <label class="form-label">N° Contribuable / NIU (Facultatif) :</label>
-            <input type="text" id="quickClientNiu" class="form-control" placeholder="Ex: M0123456789X">
-          </div>
+        </div>
+
+        <div class="form-group" style="margin-bottom:8px;">
+          <label class="form-label">N° Contribuable / NIU (Facultatif) :</label>
+          <input type="text" id="quickClientNiu" class="form-control" placeholder="Ex: M0123456789X">
         </div>
       </div>
       <div class="modal-footer">

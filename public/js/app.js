@@ -1571,6 +1571,7 @@ function initFormDrafts() {
     fields: [
       { id: 'quickClientName', meaningful: true, preview: true },
       { id: 'quickClientPhone', meaningful: true },
+      { id: 'quickClientEmail', meaningful: true },
       { id: 'quickClientCity', defaultVal: 'Douala' },
       { id: 'quickClientAddress', meaningful: true },
       { id: 'quickClientNiu', meaningful: true }
@@ -1986,6 +1987,288 @@ function onStockOriginFilterChange() {
   applyStockOriginFilter();
 }
 
+/* ==========================================================================
+   LIENS CLIQUABLES UNIVERSELS VERS FICHES DÉDIÉES (CLIENT, FOURNISSEUR, ARTICLE, COMMERCIAL)
+   ========================================================================== */
+function normalizeEntityLookup(val) {
+  return String(val || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().trim();
+}
+
+function findClientRecord(clientIdOrObj, fallbackName = '') {
+  const list = Array.isArray(clientsList) ? clientsList : [];
+  let id = '';
+  let name = fallbackName || '';
+  if (clientIdOrObj && typeof clientIdOrObj === 'object') {
+    id = clientIdOrObj.id || '';
+    name = clientIdOrObj.name || name;
+  } else if (clientIdOrObj) {
+    id = String(clientIdOrObj);
+  }
+  if (id && id !== 'CLI-001' && id !== 'CLI-COMPTOIR') {
+    const byId = list.find(c => c.id === id);
+    if (byId) return byId;
+  }
+  const nKey = normalizeEntityLookup(name);
+  if (nKey && nKey !== 'client comptoir particulier' && nKey !== 'client comptoir') {
+    const byName = list.find(c => !c.is_default && c.id !== 'CLI-001' && normalizeEntityLookup(c.name) === nKey);
+    if (byName) return byName;
+  }
+  return null;
+}
+
+function renderClientLink(clientIdOrObj, fallbackName = 'Client Comptoir') {
+  const displayName = (clientIdOrObj && typeof clientIdOrObj === 'object' ? clientIdOrObj.name : '') || fallbackName || 'Client Comptoir';
+  const found = findClientRecord(clientIdOrObj, displayName);
+  if (!found) return `<strong>${escapeDialogHtml(displayName)}</strong>`;
+  return `<a href="#client-detail?id=${encodeURIComponent(found.id)}" class="entity-inline-link" onclick="event.stopPropagation(); navigateTo('client-detail', { id: '${found.id}' }); return false;" title="Ouvrir la fiche client de ${escapeDialogHtml(found.name)}">${escapeDialogHtml(displayName)}</a>`;
+}
+
+function findSupplierRecord(supplierIdOrObj, fallbackName = '') {
+  const list = Array.isArray(suppliersList) ? suppliersList : [];
+  let id = '';
+  let name = fallbackName || '';
+  if (supplierIdOrObj && typeof supplierIdOrObj === 'object') {
+    id = supplierIdOrObj.id || '';
+    name = supplierIdOrObj.name || name;
+  } else if (supplierIdOrObj) {
+    id = String(supplierIdOrObj);
+  }
+  if (id) {
+    const byId = list.find(s => s.id === id);
+    if (byId) return byId;
+  }
+  const nKey = normalizeEntityLookup(name || id);
+  if (nKey) {
+    const byName = list.find(s => normalizeEntityLookup(s.name) === nKey);
+    if (byName) return byName;
+  }
+  return null;
+}
+
+function renderSupplierLink(supplierIdOrObj, fallbackName = '-') {
+  const displayName = (supplierIdOrObj && typeof supplierIdOrObj === 'object' ? supplierIdOrObj.name : '') || fallbackName || '-';
+  const found = findSupplierRecord(supplierIdOrObj, displayName);
+  if (!found) return `<strong>${escapeDialogHtml(displayName)}</strong>`;
+  return `<a href="#fournisseur-detail?id=${encodeURIComponent(found.id)}" class="entity-inline-link" onclick="event.stopPropagation(); navigateTo('fournisseur-detail', { id: '${found.id}' }); return false;" title="Ouvrir la fiche fournisseur de ${escapeDialogHtml(found.name)}">${escapeDialogHtml(displayName)}</a>`;
+}
+
+function findProductRecord(productIdOrObj, fallbackName = '') {
+  const list = Array.isArray(productsList) ? productsList : [];
+  let id = '';
+  let name = fallbackName || '';
+  if (productIdOrObj && typeof productIdOrObj === 'object') {
+    id = productIdOrObj.id || productIdOrObj.product_id || '';
+    name = productIdOrObj.name || name;
+  } else if (productIdOrObj) {
+    id = String(productIdOrObj);
+  }
+  if (id) {
+    const byId = list.find(p => p.id === id);
+    if (byId) return byId;
+  }
+  const nKey = normalizeEntityLookup(name);
+  if (nKey) {
+    const byName = list.find(p => normalizeEntityLookup(p.name) === nKey);
+    if (byName) return byName;
+  }
+  return null;
+}
+
+function renderProductLink(productIdOrObj, fallbackName = '-') {
+  const displayName = (productIdOrObj && typeof productIdOrObj === 'object' ? productIdOrObj.name : '') || fallbackName || '-';
+  const found = findProductRecord(productIdOrObj, displayName);
+  if (!found) return `<strong>${escapeDialogHtml(displayName)}</strong>`;
+  return `<a href="#article-detail?id=${encodeURIComponent(found.id)}" class="entity-inline-link" onclick="event.stopPropagation(); navigateTo('article-detail', { id: '${found.id}' }); return false;" title="Ouvrir la fiche article de ${escapeDialogHtml(found.name)}">${escapeDialogHtml(displayName)}</a>`;
+}
+
+function renderCommercialLink(commIdOrObj, fallbackName = '-') {
+  const list = Array.isArray(commerciauxList) ? commerciauxList : [];
+  const id = (commIdOrObj && typeof commIdOrObj === 'object') ? commIdOrObj.id : String(commIdOrObj || '');
+  const displayName = (commIdOrObj && typeof commIdOrObj === 'object' ? commIdOrObj.name : '') || fallbackName || '-';
+  const found = list.find(c => c.id === id) || list.find(c => normalizeEntityLookup(c.name) === normalizeEntityLookup(displayName));
+  if (!found) return `<strong>${escapeDialogHtml(displayName)}</strong>`;
+  return `<a href="#commercial-detail?id=${encodeURIComponent(found.id)}" class="entity-inline-link" onclick="event.stopPropagation(); navigateTo('commercial-detail', { id: '${found.id}' }); return false;" title="Ouvrir la fiche du commercial ${escapeDialogHtml(found.name)}">${escapeDialogHtml(displayName)}</a>`;
+}
+
+function renderEntityTiersLink(tiersName) {
+  const raw = String(tiersName || '').trim();
+  if (!raw || raw === '-') return '-';
+  const cli = findClientRecord(null, raw);
+  if (cli) return renderClientLink(cli, raw);
+  const sup = findSupplierRecord(null, raw);
+  if (sup) return renderSupplierLink(sup, raw);
+  const comm = (commerciauxList || []).find(c => normalizeEntityLookup(c.name) === normalizeEntityLookup(raw));
+  if (comm) return renderCommercialLink(comm, raw);
+  return escapeDialogHtml(raw);
+}
+
+let activeDetailProductId = null;
+
+function openProductDetailPage(productId, pushHash = true) {
+  const prod = (productsList || []).find(p => p.id === productId);
+  if (!prod) {
+    showAppToast("Article introuvable", "Impossible de charger la fiche de cet article.", "warning");
+    return;
+  }
+  activeDetailProductId = prod.id;
+
+  // Afficher l'onglet Gestion des stocks sans masquer la vue détail
+  switchTab('tab-stock', true);
+
+  const listWrap = document.getElementById('viewStockListContainer');
+  const detailView = document.getElementById('viewStockProductDetail');
+  if (listWrap) listWrap.style.display = 'none';
+  if (detailView) detailView.style.display = 'flex';
+
+  const catObj = (categoriesList || []).find(c => c.id === prod.category_id);
+  const isManual = isManualProduct(prod);
+  const buyPrice = Number(prod.prix_achat_ht) || 0;
+  const stockQty = Number(prod.stock_actuel) || 0;
+  const stockMin = Number(prod.stock_mini) || 0;
+  const detailTtc = Number(prod.prix_vente_detail_ttc || prod.prix_vente_ttc) || 0;
+  const grosTtc = Number(prod.prix_vente_gros_ttc) || (detailTtc > 0 ? Math.round((detailTtc * 0.88) / 25) * 25 : 0);
+  const stockVal = stockQty * buyPrice;
+
+  document.getElementById('pageProductDetailName').innerText = prod.name || '-';
+  const photoEl = document.getElementById('pageProductDetailPhoto');
+  if (photoEl) {
+    if (prod.photo_url) {
+      photoEl.src = prod.photo_url;
+      photoEl.style.display = 'block';
+    } else {
+      photoEl.src = '';
+      photoEl.style.display = 'none';
+    }
+  }
+  document.getElementById('pageProductDetailCategory').innerText = catObj ? catObj.name : (prod.category_id || '-');
+  const originBadge = document.getElementById('pageProductDetailOriginBadge');
+  if (originBadge) {
+    originBadge.innerText = isManual ? 'Manuel' : 'Initial';
+    originBadge.style.background = isManual ? '#ecfdf5' : '#f1f5f9';
+    originBadge.style.color = isManual ? '#047857' : '#64748b';
+    originBadge.style.border = isManual ? '1px solid #a7f3d0' : '1px solid #e2e8f0';
+  }
+  document.getElementById('pageProductDetailCode').innerText = prod.code || prod.id;
+  document.getElementById('pageProductDetailBarcode').innerText = prod.barcode || prod.code || '-';
+  document.getElementById('pageProductDetailFormat').innerText = prod.format || prod.epaisseur || 'Standard';
+  const originEl = document.getElementById('pageProductDetailOrigin');
+  if (originEl) {
+    originEl.innerHTML = prod.origine ? renderSupplierLink(null, prod.origine) : (prod.nuance || 'Non renseignée');
+  }
+
+  const stockEl = document.getElementById('pageProductStockDisplay');
+  if (stockEl) {
+    stockEl.innerText = (stockQty > 0 || stockMin > 0) ? `${stockQty} ${prod.unite_stock || ''}`.trim() : 'À renseigner';
+    stockEl.style.color = (stockMin > 0 && stockQty <= stockMin) ? '#dc2626' : '#059669';
+  }
+  document.getElementById('pageProductMinStockDisplay').innerText = stockMin > 0 ? `${stockMin} ${prod.unite_stock || ''}`.trim() : '—';
+  document.getElementById('pageProductBuyPriceDisplay').innerText = buyPrice > 0 ? `${buyPrice.toLocaleString()} FCFA` : '—';
+
+  const marginDetail = detailTtc > 0 ? Math.round(detailTtc - buyPrice) : 0;
+  const pctDetail = (buyPrice > 0 && detailTtc > 0) ? Math.round((marginDetail / buyPrice) * 100) : 0;
+  document.getElementById('pageProductDetailPriceDisplay').innerText = detailTtc > 0
+    ? `${detailTtc.toLocaleString()} F${buyPrice > 0 ? ` (+${marginDetail.toLocaleString()} F / ${pctDetail}%)` : ''}`
+    : '—';
+
+  const marginGros = grosTtc > 0 ? Math.round(grosTtc - buyPrice) : 0;
+  const pctGros = (buyPrice > 0 && grosTtc > 0) ? Math.round((marginGros / buyPrice) * 100) : 0;
+  document.getElementById('pageProductGrosPriceDisplay').innerText = grosTtc > 0
+    ? `${grosTtc.toLocaleString()} F${buyPrice > 0 ? ` (+${marginGros.toLocaleString()} F / ${pctGros}%)` : ''}`
+    : '—';
+
+  document.getElementById('pageProductValueDisplay').innerText = stockVal > 0 ? `${stockVal.toLocaleString()} FCFA` : '—';
+
+  // Mouvements de stock de cet article
+  const mvtBody = document.getElementById('tbodyPageProductMovements');
+  const mvtCount = document.getElementById('pageProductMovementsCount');
+  const prodMovements = (stockMovementsList || [])
+    .filter(m => m.product_id === prod.id || (m.product_name && m.product_name === prod.name))
+    .sort((a, b) => new Date(b.date) - new Date(a.date));
+  if (mvtCount) mvtCount.innerText = `${prodMovements.length} mouvement(s)`;
+  if (mvtBody) {
+    if (prodMovements.length === 0) {
+      mvtBody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:16px; color:#64748b;">Aucun mouvement enregistré pour cet article.</td></tr>';
+    } else {
+      mvtBody.innerHTML = prodMovements.slice(0, 50).map(m => {
+        const isPos = Number(m.quantite) > 0;
+        return `
+          <tr>
+            <td><small>${new Date(m.date).toLocaleString('fr-FR')}</small></td>
+            <td><span class="status-pill ${isPos ? 'green' : 'amber'}">${m.type}</span></td>
+            <td style="text-align:right; font-weight:800; color:${isPos ? '#059669' : '#dc2626'};">${isPos ? '+' : ''}${m.quantite}</td>
+            <td><span class="status-pill gray">${escapeHtml(formatDepotLabel(m.depot_id))}</span></td>
+            <td>${escapeDialogHtml(m.user_name || '-')}</td>
+            <td><small>${escapeDialogHtml(m.motif || m.reference_document || '-')}</small></td>
+          </tr>
+        `;
+      }).join('');
+    }
+  }
+
+  // Historique des ventes contenant cet article
+  const salesBody = document.getElementById('tbodyPageProductSales');
+  const salesCount = document.getElementById('pageProductSalesCount');
+  const prodSalesLines = [];
+  (completedSalesList || []).forEach(s => {
+    (s.items || []).forEach(it => {
+      if (it.product_id === prod.id || (it.code && it.code === prod.code)) {
+        prodSalesLines.push({ sale: s, item: it });
+      }
+    });
+  });
+  prodSalesLines.sort((a, b) => new Date(b.sale.date) - new Date(a.sale.date));
+  if (salesCount) salesCount.innerText = `${prodSalesLines.length} vente(s)`;
+  if (salesBody) {
+    if (prodSalesLines.length === 0) {
+      salesBody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:16px; color:#64748b;">Aucune vente enregistrée pour cet article.</td></tr>';
+    } else {
+      salesBody.innerHTML = prodSalesLines.slice(0, 50).map(({ sale, item }) => {
+        const unitP = Number(item.prix_unitaire_ttc || item.prix_unitaire_ht || 0);
+        const lineT = Number(item.total_ttc || (unitP * (Number(item.quantite) || 0)));
+        return `
+          <tr class="clickable-detail-row" ondblclick="printSaleById('${sale.id}')" title="Double-cliquer pour afficher la facture">
+            <td><strong style="color:#1e3a8a;">${sale.invoice_number}</strong></td>
+            <td><small>${new Date(sale.date).toLocaleDateString('fr-FR')}</small></td>
+            <td>${renderClientLink(sale.client, sale.client ? sale.client.name : 'Client Comptoir')}</td>
+            <td style="text-align:center;"><strong>${item.quantite}</strong></td>
+            <td style="text-align:right;">${unitP.toLocaleString()} F</td>
+            <td style="text-align:right;"><strong style="color:#059669;">${Math.round(lineT).toLocaleString()} F</strong></td>
+          </tr>
+        `;
+      }).join('');
+    }
+  }
+
+  if (pushHash) {
+    const newHash = `#article-detail?id=${prod.id}`;
+    if (window.location.hash !== newHash) {
+      if (history.pushState) history.pushState(null, null, newHash);
+      else window.location.hash = newHash;
+    }
+  }
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function sellActiveProductFromDetail() {
+  if (!activeDetailProductId) return;
+  switchTab('tab-pos');
+  addToPosCart(activeDetailProductId);
+}
+function entryActiveProductFromDetail() {
+  if (!activeDetailProductId) return;
+  openStockEntryForProduct(activeDetailProductId);
+}
+function editActiveProductFromDetail() {
+  if (!activeDetailProductId) return;
+  openNewProductModal(activeDetailProductId);
+}
+function barcodeActiveProductFromDetail() {
+  if (!activeDetailProductId) return;
+  openBarcodePrintModal(activeDetailProductId);
+}
+
 const stockTableCtrl = createTableController({
   tableId: 'tableStockInventory',
   tbodyId: 'tbodyStockInventory',
@@ -2006,14 +2289,20 @@ const stockTableCtrl = createTableController({
     const isManual = isManualProduct(p);
     const emptyDash = '<span style="color:#94a3b8;">—</span>';
     return `
-      <tr>
+      <tr class="clickable-detail-row" ondblclick="navigateTo('article-detail', { id: '${p.id}' })" title="Double-cliquer pour ouvrir la fiche détaillée de l'article">
         <td>
           <strong>${p.code}</strong>
           <div style="font-size:10px; color:#0284c7; font-family:monospace;" title="Code-barres fixe Code 128"><i class="fa-solid fa-barcode"></i> ${p.barcode || p.code}</div>
         </td>
         <td>
-          <strong>${p.name}</strong>
-          <span style="display:inline-block; margin-left:6px; font-size:9.5px; font-weight:600; padding:1px 6px; border-radius:999px; vertical-align:middle; ${isManual ? 'background:#ecfdf5; color:#047857; border:1px solid #a7f3d0;' : 'background:#f1f5f9; color:#64748b; border:1px solid #e2e8f0;'}" title="${isManual ? 'Article ajouté manuellement' : 'Article issu du catalogue initial'}">${isManual ? 'Manuel' : 'Initial'}</span>
+          <div style="display:flex; align-items:center; gap:8px;">
+            ${p.photo_url ? `<img src="${p.photo_url}" class="prod-thumb-sm" alt="" onclick="event.stopPropagation(); openProductPhotoLightbox('${p.photo_url}', '${String(p.name || '').replace(/'/g, "\\'")}')" title="Agrandir la photo" style="cursor:zoom-in;">` : ''}
+            <div>
+              ${renderProductLink(p, p.name)}
+              <span style="display:inline-block; margin-left:6px; font-size:9.5px; font-weight:600; padding:1px 6px; border-radius:999px; vertical-align:middle; ${isManual ? 'background:#ecfdf5; color:#047857; border:1px solid #a7f3d0;' : 'background:#f1f5f9; color:#64748b; border:1px solid #e2e8f0;'}" title="${isManual ? 'Article ajouté manuellement' : 'Article issu du catalogue initial'}">${isManual ? 'Manuel' : 'Initial'}</span>
+              ${p.tile_origin ? `<span style="display:inline-block; margin-left:4px; font-size:9.5px; font-weight:700; padding:1px 6px; border-radius:999px; background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe;">${escapeDialogHtml(p.tile_origin)}</span>` : ''}
+            </div>
+          </div>
         </td>
         <td><span class="status-pill blue">${p.category_id}</span></td>
         <td><small>${p.format || p.epaisseur || '-'}</small></td>
@@ -2067,10 +2356,10 @@ const salesTableCtrl = createTableController({
   defaultSortAsc: false,
   emptyMessage: 'Aucune vente enregistrée pour le moment.',
   renderRow: (s) => `
-    <tr>
+    <tr class="clickable-detail-row" ondblclick="printSaleById('${s.id}')" title="Double-cliquer pour afficher le détail de la facture">
       <td><strong style="color:#1e3a8a;">${s.invoice_number}</strong></td>
       <td><small>${new Date(s.date).toLocaleString('fr-FR')}</small></td>
-      <td><strong>${s.client ? s.client.name : 'Client Comptoir'}</strong></td>
+      <td>${renderClientLink(s.client, s.client ? s.client.name : 'Client Comptoir')}</td>
       <td><small>${s.vendeur_name || '-'}</small></td>
       <td><span class="status-pill gray">${(s.reglement && s.reglement.mode ? s.reglement.mode : 'especes').toUpperCase()}</span></td>
       <td style="text-align:right;"><strong style="color:#0f766e;">${Number(s.total_ttc).toLocaleString()} FCFA</strong></td>
@@ -2096,15 +2385,17 @@ const movementsTableCtrl = createTableController({
   emptyMessage: 'Aucun mouvement de stock enregistré.',
   renderRow: (m) => {
     const isPositive = m.quantite > 0;
+    const prodMatch = findProductRecord(m.product_id, m.product_name);
+    const dblAttr = prodMatch ? `class="clickable-detail-row" ondblclick="navigateTo('article-detail', { id: '${prodMatch.id}' })" title="Double-cliquer pour ouvrir la fiche de l'article"` : '';
     return `
-      <tr>
+      <tr ${dblAttr}>
         <td><small>${new Date(m.date).toLocaleString('fr-FR')}</small></td>
         <td><span class="status-pill ${isPositive ? 'green' : (m.type === 'SORTIE_EXCEPTIONNELLE_CASSE' ? 'red' : 'amber')}">${m.type}</span></td>
-        <td><strong>${m.product_name}</strong></td>
+        <td>${renderProductLink(m.product_id, m.product_name)}</td>
         <td style="text-align:right; font-weight:800; color:${isPositive ? '#059669' : '#dc2626'};">
           ${isPositive ? '+' : ''}${m.quantite}
         </td>
-        <td><span class="status-pill gray">${m.depot_id || 'BOUTIQUE'}</span></td>
+        <td><span class="status-pill gray">${escapeHtml(formatDepotLabel(m.depot_id))}</span></td>
         <td>${m.user_name || '-'}</td>
         <td><small><strong>${m.reference_document || '-'}</strong></small></td>
         <td><small>${m.motif || '-'}</small></td>
@@ -2127,12 +2418,12 @@ const quotesTableCtrl = createTableController({
     const itemsSummary = q.items ? q.items.map(it => `${it.quantite}x ${it.name || it.designation}`).join(', ') : '-';
     const truncatedSummary = itemsSummary.length > 45 ? itemsSummary.slice(0, 42) + '...' : itemsSummary;
     return `
-      <tr>
+      <tr class="clickable-detail-row" ondblclick="viewPrintReceipt('quote', '${q.id}')" title="Double-cliquer pour afficher le devis proforma">
         <td><strong style="color:#1e3a8a;">${q.quote_number}</strong></td>
         <td>${new Date(q.date).toLocaleDateString('fr-FR')}</td>
         <td><span class="status-pill gray">${q.validite_jours || 15} jours</span></td>
         <td>
-          <strong>${q.client ? q.client.name : 'Client'}</strong>
+          ${renderClientLink(q.client, q.client ? q.client.name : 'Client')}
           ${q.client && q.client.phone ? `<br><small style="color:#64748b;">📞 ${q.client.phone}</small>` : ''}
         </td>
         <td title="${itemsSummary}"><small>${truncatedSummary}</small></td>
@@ -2187,7 +2478,7 @@ const accountingTableCtrl = createTableController({
           <strong style="${isAnnule ? 'text-decoration:line-through; color:#94a3b8;' : ''}">${e.libelle}</strong>
           ${e.notes ? `<br><small style="color:#64748b;">${e.notes}</small>` : ''}
         </td>
-        <td>${e.tiers || '-'}</td>
+        <td>${renderEntityTiersLink(e.tiers)}</td>
         <td><span class="status-pill gray">${e.categorie_label || e.categorie}</span></td>
         <td>
           <small><strong>${e.compte_label || e.compte}</strong></small>
@@ -2468,6 +2759,7 @@ function canAccessTab(tabId) {
       'tab-suppliers': hasPermission('clients.manage') || hasPermission('orders.manage') || hasPermission('stock.entry'),
       'tab-stock': hasPermission('stock.entry') || hasPermission('products.create_edit'),
       'tab-quotes': hasPermission('quotes.manage'),
+      'tab-whatsapp': hasPermission('pos.sell') || hasPermission('clients.manage') || hasPermission('quotes.manage'),
       'tab-sales-history': hasPermission('pos.sell'),
       'tab-stock-history': hasPermission('stock.history'),
       'tab-actionnariat': hasPermission('actionnariat.view'),
@@ -2477,6 +2769,7 @@ function canAccessTab(tabId) {
       'tab-audit': hasPermission('audit.view'),
       'tab-settings': hasPermission('settings.company') || hasPermission('categories.manage') || hasPermission('users.manage'),
       'tab-settings-company': hasPermission('settings.company'),
+      'tab-settings-referentiels': hasPermission('settings.company'),
       'tab-settings-categories': hasPermission('categories.manage'),
       'tab-settings-users': hasPermission('users.manage')
     };
@@ -2491,6 +2784,7 @@ function canAccessTab(tabId) {
     case 'tab-suppliers': return hasPermission('clients.manage') || hasPermission('orders.manage') || hasPermission('stock.entry');
     case 'tab-stock': return true;
     case 'tab-quotes': return hasPermission('quotes.manage');
+    case 'tab-whatsapp': return hasPermission('pos.sell') || hasPermission('clients.manage') || hasPermission('quotes.manage');
     case 'tab-sales-history': return hasPermission('pos.sell') || hasPermission('caisse.manage') || hasPermission('dashboard.view');
     case 'tab-stock-history': return hasPermission('stock.history');
     case 'tab-actionnariat': return hasPermission('actionnariat.view');
@@ -2500,6 +2794,7 @@ function canAccessTab(tabId) {
     case 'tab-audit': return hasPermission('audit.view');
     case 'tab-settings': return hasPermission('settings.company') || hasPermission('categories.manage') || hasPermission('users.manage');
     case 'tab-settings-company': return hasPermission('settings.company');
+    case 'tab-settings-referentiels': return hasPermission('settings.company');
     case 'tab-settings-categories': return hasPermission('categories.manage');
     case 'tab-settings-users': return hasPermission('users.manage');
     default: return true;
@@ -2533,7 +2828,7 @@ function getRoleDisplayMeta(role) {
   }
 }
 
-function switchTab(tabId) {
+function switchTab(tabId, preserveSubView = false) {
   closeMobileSidebar();
 
   // Garde-fous d'accès dynamiques selon la matrice des droits d'accès (respecte l'aperçu de rôle)
@@ -2562,6 +2857,7 @@ function switchTab(tabId) {
     'tab-orders': '🚚 Commandes Fournisseurs & Approvisionnements',
     'tab-commerciaux': isComm ? '🤝 Mon Espace Commercial & Commissions' : '🤝 Commerciaux & Apporteurs d\'Affaires',
     'tab-quotes': '📜 Devis & Factures Proformas',
+    'tab-whatsapp': '💬 WhatsApp & Campagnes Commerciales',
     'tab-stock': '📦 Gestion des stocks',
     'tab-sales-history': '🧾 Historique des Ventes & Encaissements',
     'tab-stock-history': '📦 Mouvements & Historique de Stock',
@@ -2575,6 +2871,7 @@ function switchTab(tabId) {
     'tab-audit': '🛡️ Journal d\'Audit & Contrôle',
     'tab-settings': '⚙️ Paramètres & Administration',
     'tab-settings-company': '🏢 Identité Société & Fiscalité',
+    'tab-settings-referentiels': '📋 Listes, Dépôts & Référentiels',
     'tab-settings-categories': '📦 Catégories de Matériaux',
     'tab-settings-users': '👥 Comptes Utilisateurs & Rôles',
     'tab-settings-permissions': '🔐 Droits d\'Accès par Rôle'
@@ -2585,7 +2882,17 @@ function switchTab(tabId) {
   if (tabId === 'tab-orders') loadSupplierOrders();
   if (tabId === 'tab-commerciaux') loadCommerciaux();
   if (tabId === 'tab-quotes') loadQuotes();
-  if (tabId === 'tab-stock') loadStockInventory();
+  if (tabId === 'tab-whatsapp') refreshWhatsappHub();
+  if (tabId === 'tab-stock') {
+    if (!preserveSubView) {
+      const listWrap = document.getElementById('viewStockListContainer');
+      const detailView = document.getElementById('viewStockProductDetail');
+      if (listWrap) listWrap.style.display = 'block';
+      if (detailView) detailView.style.display = 'none';
+    }
+    loadStockInventory();
+    loadStockMovements();
+  }
   if (tabId === 'tab-sales-history') loadSalesHistory();
   if (tabId === 'tab-stock-history') loadStockMovements();
   if (tabId === 'tab-caisse') loadDailyCash();
@@ -2604,6 +2911,7 @@ function switchTab(tabId) {
   if (tabId === 'tab-audit') loadAuditLogs();
   if (tabId === 'tab-settings') renderSettingsHub();
   if (tabId === 'tab-settings-company') populateSettingsForm();
+  if (tabId === 'tab-settings-referentiels') renderReferentielsSettingsPage();
   if (tabId === 'tab-settings-categories') loadCategoriesSettings();
   if (tabId === 'tab-settings-users') { cancelEditUser(); renderUsersManagementSection(); }
   if (tabId === 'tab-settings-permissions') renderPermissionsMatrixPage();
@@ -2615,6 +2923,7 @@ function switchTab(tabId) {
     'tab-orders': 'commandes',
     'tab-commerciaux': 'commerciaux',
     'tab-quotes': 'devis',
+    'tab-whatsapp': 'whatsapp',
     'tab-stock': 'stock',
     'tab-sales-history': 'historique-ventes',
     'tab-stock-history': 'historique-stock',
@@ -2627,12 +2936,13 @@ function switchTab(tabId) {
     'tab-audit': 'audit',
     'tab-settings': 'parametres',
     'tab-settings-company': 'parametres-societe',
+    'tab-settings-referentiels': 'parametres-listes',
     'tab-settings-categories': 'parametres-categories',
     'tab-settings-users': 'parametres-utilisateurs',
     'tab-settings-permissions': 'parametres-droits'
   };
   const targetHash = '#' + (routeAliases[tabId] || tabId);
-  if (window.location.hash !== targetHash && !window.location.hash.startsWith('#client-detail') && !window.location.hash.startsWith('#fournisseur-detail') && !window.location.hash.startsWith('#commercial-detail')) {
+  if (window.location.hash !== targetHash && !window.location.hash.startsWith('#client-detail') && !window.location.hash.startsWith('#fournisseur-detail') && !window.location.hash.startsWith('#commercial-detail') && !window.location.hash.startsWith('#article-detail')) {
     if (history.pushState) {
       history.pushState(null, null, targetHash);
     } else {
@@ -2677,8 +2987,10 @@ async function loadCompany() {
   if (res.success && res.company) {
     companySettings = res.company;
     syncRolePermissionsFromCompany();
+    syncReferentielsFromCompany();
     applyCompanyBranding(companySettings);
     populateSettingsForm();
+    applyReferentielsToAllDropdowns();
   }
 }
 
@@ -3139,6 +3451,14 @@ function renderSettingsHub() {
 
   const hubUsers = document.getElementById('hubCardUsersLink');
   if (hubUsers) hubUsers.style.display = hasPermission('users.manage') ? 'flex' : 'none';
+
+  const hubRefs = document.getElementById('hubCardReferentielsLink');
+  if (hubRefs) hubRefs.style.display = hasPermission('settings.company') ? 'flex' : 'none';
+  const elRefsCount = document.getElementById('hubReferentielsCountBadge');
+  if (elRefsCount) {
+    const locCount = getAppReferentielList('storage_locations').length;
+    elRefsCount.innerText = `${REFERENTIELS_SCHEMA.length} listes • ${locCount} dépôt(s)`;
+  }
 
   const hubPerms = document.getElementById('hubCardPermissionsLink');
   if (hubPerms) hubPerms.style.display = isPlatformAdminUser() ? 'flex' : 'none';
@@ -3834,7 +4154,8 @@ async function loadInitialData() {
     loadSupplierOrders(),
     loadCommerciaux(),
     loadClientCredits(),
-    loadSalesHistory()
+    loadSalesHistory(),
+    loadStockMovements()
   ]);
 
   // Vérifier et afficher les alertes de stock (pour employés et direction)
@@ -3874,8 +4195,12 @@ function navigateTo(route, params = {}) {
     newHash = `#commercial-detail?id=${params.id || activeDetailCommercialId || ''}`;
   } else if (route === 'stock' || route === 'tab-stock') {
     newHash = '#stock';
+  } else if (route === 'article-detail') {
+    newHash = `#article-detail?id=${params.id || activeDetailProductId || ''}`;
   } else if (route === 'quotes' || route === 'devis' || route === 'tab-quotes') {
     newHash = '#devis';
+  } else if (route === 'whatsapp' || route === 'tab-whatsapp') {
+    newHash = '#whatsapp';
   } else if (route === 'sales-history' || route === 'tab-sales-history') {
     newHash = '#historique-ventes';
   } else if (route === 'stock-history' || route === 'tab-stock-history') {
@@ -3894,6 +4219,8 @@ function navigateTo(route, params = {}) {
     newHash = '#parametres';
   } else if (route === 'parametres-societe' || route === 'tab-settings-company') {
     newHash = '#parametres-societe';
+  } else if (route === 'parametres-listes' || route === 'tab-settings-referentiels') {
+    newHash = '#parametres-listes';
   } else if (route === 'parametres-categories' || route === 'tab-settings-categories') {
     newHash = '#parametres-categories';
   } else if (route === 'parametres-utilisateurs' || route === 'tab-settings-users') {
@@ -3919,11 +4246,15 @@ function navigateTo(route, params = {}) {
 function handleAppRouting() {
   const fullHash = (window.location.hash || '').replace('#', '').trim();
   if (!fullHash) {
-    // Par défaut : la vendeuse arrive directement sur la caisse du jour, le commercial sur son espace
+    // Par défaut : page d'accueil = Vendre (ou Espace Commercial pour un commercial)
     if (currentUser && getEffectiveViewRole() === 'commercial') {
       navigateTo('commerciaux');
-    } else {
+    } else if (canAccessTab('tab-pos')) {
+      navigateTo('ventes');
+    } else if (canAccessTab('tab-caisse')) {
       navigateTo('caisse');
+    } else {
+      navigateTo('stock');
     }
     return;
   }
@@ -4013,10 +4344,23 @@ function handleAppRouting() {
       switchTab('tab-stock');
       break;
 
+    case 'article-detail':
+      if (params.id) {
+        openProductDetailPage(params.id, false);
+      } else {
+        navigateTo('stock');
+      }
+      break;
+
     case 'devis':
     case 'quotes':
     case 'tab-quotes':
       switchTab('tab-quotes');
+      break;
+
+    case 'whatsapp':
+    case 'tab-whatsapp':
+      switchTab('tab-whatsapp');
       break;
 
     case 'historique-ventes':
@@ -4067,6 +4411,11 @@ function handleAppRouting() {
       switchTab('tab-settings-company');
       break;
 
+    case 'parametres-listes':
+    case 'tab-settings-referentiels':
+      switchTab('tab-settings-referentiels');
+      break;
+
     case 'parametres-categories':
     case 'tab-settings-categories':
       switchTab('tab-settings-categories');
@@ -4086,7 +4435,7 @@ function handleAppRouting() {
       if (document.getElementById(routePart)) {
         switchTab(routePart);
       } else {
-        switchTab('tab-caisse');
+        switchTab(canAccessTab('tab-pos') ? 'tab-pos' : 'tab-caisse');
       }
       break;
   }
@@ -4258,9 +4607,12 @@ function renderClientsTable(list) {
     const avoir = Number(c.avoir_disponible) || 0;
 
     const tr = document.createElement('tr');
+    tr.className = 'clickable-detail-row';
+    tr.title = 'Double-cliquer pour ouvrir la fiche détaillée du client';
+    tr.ondblclick = () => navigateTo('client-detail', { id: c.id });
     tr.innerHTML = `
       <td>
-        <strong>${c.name}</strong>
+        ${renderClientLink(c, c.name)}
         ${promoCode ? `<span class="badge" style="background:#fef3c7; color:#b45309; border:1px solid #f59e0b; font-size:10px; font-weight:800; margin-left:6px; font-family:monospace;">⭐ Parrain: ${promoCode}</span>` : ''}
         <br>
         <small style="color:#64748b;">
@@ -4268,7 +4620,10 @@ function renderClientsTable(list) {
           ${avoir > 0 ? ` • <strong style="color:#059669;">Avoir: ${avoir.toLocaleString()} F</strong>` : ''}
         </small>
       </td>
-      <td><i class="fa-solid fa-phone text-muted"></i> ${c.phone || '-'}</td>
+      <td>
+        <i class="fa-solid fa-phone text-muted"></i> ${c.phone || '-'}
+        ${c.email ? `<div style="font-size:11px; color:#2563eb;"><i class="fa-solid fa-envelope"></i> ${escapeDialogHtml(c.email)}</div>` : ''}
+      </td>
       <td>${c.city || 'Douala'}${c.address ? ' — ' + c.address : ''}</td>
       <td style="text-align:right; font-weight:700; color:${creditRemaining > 0 ? '#dc2626' : '#059669'};">
         ${creditRemaining > 0 ? Number(creditRemaining).toLocaleString() + ' FCFA' : '<span style="color:#64748b; font-weight:normal;">Aucun</span>'}
@@ -4357,8 +4712,11 @@ function renderSuppliersTable(list) {
   }
   list.forEach(s => {
     const tr = document.createElement('tr');
+    tr.className = 'clickable-detail-row';
+    tr.title = 'Double-cliquer pour ouvrir la fiche détaillée du fournisseur';
+    tr.ondblclick = () => navigateTo('fournisseur-detail', { id: s.id });
     tr.innerHTML = `
-      <td><strong>${s.name}</strong></td>
+      <td>${renderSupplierLink(s, s.name)}</td>
       <td><span class="status-pill blue">${s.category || 'Matériaux'}</span></td>
       <td><i class="fa-solid fa-phone text-muted"></i> ${s.phone || '-'} <br><small style="color:#64748b;">${s.city || 'Douala'}</small></td>
       <td><small>${s.contribuable || '-'}</small></td>
@@ -4406,6 +4764,8 @@ function openQuickClientModal(targetSelectId = null) {
   quickClientTargetSelectId = targetSelectId;
   document.getElementById('quickClientName').value = '';
   document.getElementById('quickClientPhone').value = '';
+  const qcEmail = document.getElementById('quickClientEmail');
+  if (qcEmail) qcEmail.value = '';
   document.getElementById('quickClientCity').value = 'Douala';
   document.getElementById('quickClientAddress').value = '';
   document.getElementById('quickClientNiu').value = '';
@@ -4428,6 +4788,7 @@ function closeQuickClientModal() {
 async function submitQuickClient() {
   const name = document.getElementById('quickClientName').value.trim();
   const phone = document.getElementById('quickClientPhone').value.trim();
+  const email = (document.getElementById('quickClientEmail')?.value || '').trim().toLowerCase();
   const city = document.getElementById('quickClientCity').value.trim() || 'Douala';
   const address = document.getElementById('quickClientAddress').value.trim();
   const niu = document.getElementById('quickClientNiu').value.trim();
@@ -4438,7 +4799,7 @@ async function submitQuickClient() {
     return;
   }
 
-  const payload = { name, phone, city, address, niu };
+  const payload = { name, phone, email, city, address, niu };
   const res = await apiWithDuplicateConfirm('/api/clients', 'POST', payload, `le client « ${name} »`);
   if (res.cancelled) return;
 
@@ -4694,8 +5055,13 @@ function renderPosCatalog(products) {
     const tr = document.createElement('tr');
     tr.innerHTML = `
       <td class="pos-name-cell">
-        <strong style="display:block; line-height:1.25;">${escapeDialogHtml(p.name)}</strong>
-        <small style="color:#64748b; font-size:11px;">${escapeDialogHtml(p.code)}${specTxt ? ' • ' + escapeDialogHtml(specTxt) : ''}</small>
+        <div style="display:flex; align-items:center; gap:8px;">
+          ${p.photo_url ? `<img src="${p.photo_url}" class="prod-thumb-sm" alt="" onclick="event.stopPropagation(); openProductPhotoLightbox('${p.photo_url}', '${String(p.name || '').replace(/'/g, "\\'")}')" style="cursor:zoom-in;">` : ''}
+          <div style="min-width:0;">
+            <strong style="display:block; line-height:1.25;">${escapeDialogHtml(p.name)}</strong>
+            <small style="color:#64748b; font-size:11px;">${escapeDialogHtml(p.code)}${specTxt ? ' • ' + escapeDialogHtml(specTxt) : ''}${p.tile_origin ? ' • ' + escapeDialogHtml(p.tile_origin) : ''}</small>
+          </div>
+        </div>
       </td>
       <td data-label="Stock">${stockBadge}</td>
       <td data-label="Prix Réf. (FCFA)" style="text-align:right; line-height:1.35;">${priceHtml}</td>
@@ -6202,6 +6568,17 @@ function autoFillEntryPrice() {
   const prod = productsList.find(p => p.id === pId);
   if (prod) {
     document.getElementById('entryPriceInput').value = prod.dernier_prix_achat || prod.prix_achat_ht || '';
+    const depotSel = document.getElementById('entryDepotSelect');
+    if (depotSel) {
+      const resolvedDepot = (prod.depot_id && prod.depot_id !== 'DEP-BONABERI' && prod.depot_id !== 'DEP-NDOKOTI')
+        ? prod.depot_id
+        : getDefaultPhysicalSite();
+      if ([...depotSel.options].some(o => o.value === resolvedDepot)) {
+        depotSel.value = resolvedDepot;
+      } else if (depotSel.options.length > 0) {
+        depotSel.selectedIndex = 0;
+      }
+    }
     updatePumpPreview();
   }
 }
@@ -6253,6 +6630,7 @@ async function submitStockEntryForm() {
   const price = parseFloat(document.getElementById('entryPriceInput').value) || 0;
   const supplierId = document.getElementById('entrySupplierSelect').value;
   const blNumber = document.getElementById('entryBlNumberInput').value.trim();
+  const depotId = (document.getElementById('entryDepotSelect')?.value || '').trim() || getDefaultPhysicalSite();
   const obs = document.getElementById('entryObservationsInput').value.trim();
 
   if (!pId || qty <= 0) {
@@ -6266,6 +6644,7 @@ async function submitStockEntryForm() {
     prix_achat_ht: price,
     supplier_id: supplierId,
     num_bl_fournisseur: blNumber,
+    depot_id: depotId,
     observations: obs
   };
 
@@ -6332,6 +6711,20 @@ function openNewProductModal(prodId = null) {
     document.getElementById('prodInitialStockInput').value = Number(p.stock_actuel) > 0 ? p.stock_actuel : '';
     document.getElementById('prodMinStockInput').value = Number(p.stock_mini) > 0 ? p.stock_mini : '';
     document.getElementById('prodNuanceInput').value = p.nuance || '';
+    const originSel = document.getElementById('prodTileOriginSelect');
+    if (originSel) originSel.value = p.tile_origin || '';
+    const depotSel = document.getElementById('prodDepotSelect');
+    if (depotSel) {
+      const targetDepot = (p.depot_id && p.depot_id !== 'DEP-BONABERI' && p.depot_id !== 'DEP-NDOKOTI')
+        ? p.depot_id
+        : getDefaultPhysicalSite();
+      if ([...depotSel.options].some(o => o.value === targetDepot)) {
+        depotSel.value = targetDepot;
+      } else if (depotSel.options.length > 0) {
+        depotSel.selectedIndex = 0;
+      }
+    }
+    setProductPhotoPreview(p.photo_url || '');
   } else {
     document.getElementById('prodNameInput').value = '';
     const nextCode = 'ART-' + String(productsList.length + 1).padStart(3, '0');
@@ -6352,6 +6745,11 @@ function openNewProductModal(prodId = null) {
     document.getElementById('prodInitialStockInput').value = '0';
     document.getElementById('prodMinStockInput').value = '10';
     document.getElementById('prodNuanceInput').value = '';
+    const originSel = document.getElementById('prodTileOriginSelect');
+    if (originSel) originSel.value = '';
+    const depotSel = document.getElementById('prodDepotSelect');
+    if (depotSel && depotSel.options.length > 0) depotSel.selectedIndex = 0;
+    setProductPhotoPreview('');
   }
 
   toggleProdTypeFields();
@@ -6371,13 +6769,152 @@ function closeNewProductModal() {
   editingProductId = null;
 }
 
+function isTileCategoryValue(catId) {
+  const c = String(catId || '').toLowerCase();
+  if (c.includes('carreau') || c.includes('faience') || c.includes('carrelage')) return true;
+  const obj = (categoriesList || []).find(item => item.id === catId);
+  if (obj) {
+    const t = String(obj.type || '').toLowerCase();
+    const n = String(obj.name || '').toLowerCase();
+    if (t === 'carreau' || n.includes('carreau') || n.includes('faïence') || n.includes('faience')) return true;
+  }
+  return false;
+}
+
 function toggleProdTypeFields() {
   const cat = document.getElementById('prodCategorySelect')?.value || '';
-  const isTile = cat.includes('carreaux') || cat.includes('faience');
+  const isTile = isTileCategoryValue(cat);
   const fSurf = document.getElementById('fieldSurfaceCarton');
   const fPieces = document.getElementById('fieldPiecesCarton');
+  const fOrigin = document.getElementById('fieldTileOriginWrap');
   if (fSurf) fSurf.style.display = isTile ? 'block' : 'none';
   if (fPieces) fPieces.style.display = isTile ? 'block' : 'none';
+  if (fOrigin) fOrigin.style.display = isTile ? 'block' : 'none';
+}
+
+/* Compression ultra-légère côté client (WebP / JPEG <= 35 Ko) pour photos produits */
+function setProductPhotoPreview(dataUrl, hintText = '') {
+  const hidden = document.getElementById('prodPhotoDataUrlInput');
+  const img = document.getElementById('prodPhotoPreviewImg');
+  const btnRem = document.getElementById('btnRemoveProdPhoto');
+  const hint = document.getElementById('prodPhotoSizeHint');
+  const fileIn = document.getElementById('prodPhotoFileInput');
+
+  if (hidden) hidden.value = dataUrl || '';
+  if (fileIn && !dataUrl) fileIn.value = '';
+  if (img) {
+    if (dataUrl) {
+      img.src = dataUrl;
+      img.style.display = 'block';
+    } else {
+      img.src = '';
+      img.style.display = 'none';
+    }
+  }
+  if (btnRem) btnRem.style.display = dataUrl ? 'inline-flex' : 'none';
+  if (hint) {
+    if (hintText) {
+      hint.innerText = hintText;
+    } else if (dataUrl) {
+      const kb = Math.max(1, Math.round((dataUrl.length * 0.75) / 1024));
+      hint.innerText = `✓ Photo optimisée (${kb} Ko)`;
+    } else {
+      hint.innerText = '';
+    }
+  }
+}
+
+function clearProductPhotoInput() {
+  setProductPhotoPreview('', '');
+}
+
+function compressProductImageFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Lecture image impossible'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Format image non supporté'));
+      img.onload = () => {
+        const tryEncode = (maxDim, quality) => {
+          let w = img.width;
+          let h = img.height;
+          if (w > maxDim || h > maxDim) {
+            if (w >= h) { h = Math.round((h * maxDim) / w); w = maxDim; }
+            else { w = Math.round((w * maxDim) / h); h = maxDim; }
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, w);
+          canvas.height = Math.max(1, h);
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+          let dataUrl = canvas.toDataURL('image/webp', quality);
+          if (!dataUrl.startsWith('data:image/webp')) {
+            dataUrl = canvas.toDataURL('image/jpeg', quality);
+          }
+          return dataUrl;
+        };
+
+        // Escalier d'optimisation : vise <= 35 Ko pour un stockage D1 ultra-léger
+        let out = tryEncode(480, 0.62);
+        if (out.length > 52000) out = tryEncode(420, 0.50);
+        if (out.length > 48000) out = tryEncode(360, 0.42);
+        if (out.length > 48000) out = tryEncode(320, 0.35);
+        resolve(out);
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+async function handleProductPhotoSelected(inputEl) {
+  const file = inputEl && inputEl.files && inputEl.files[0];
+  if (!file) return;
+  const origKb = Math.max(1, Math.round(file.size / 1024));
+  const hint = document.getElementById('prodPhotoSizeHint');
+  if (hint) hint.innerText = 'Compression en cours...';
+
+  try {
+    const dataUrl = await compressProductImageFile(file);
+    const finalKb = Math.max(1, Math.round((dataUrl.length * 0.75) / 1024));
+    const savedPct = origKb > finalKb ? Math.round(((origKb - finalKb) / origKb) * 100) : 0;
+    const fmt = dataUrl.startsWith('data:image/webp') ? 'WebP' : 'JPEG';
+    setProductPhotoPreview(dataUrl, `✓ ${fmt} optimisé : ${origKb >= 1024 ? (origKb/1024).toFixed(1) + ' Mo' : origKb + ' Ko'} → ${finalKb} Ko${savedPct > 0 ? ` (-${savedPct}%)` : ''}`);
+  } catch (err) {
+    showAppToast('Erreur photo', err.message || 'Impossible de compresser cette image.', 'error');
+    clearProductPhotoInput();
+  }
+}
+
+function openProductPhotoLightbox(src, title = 'Photo Article') {
+  if (!src) return;
+  let box = document.getElementById('modalProductPhotoLightbox');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'modalProductPhotoLightbox';
+    box.className = 'modal-backdrop';
+    box.style.zIndex = '99995';
+    box.onclick = (e) => { if (e.target === box) box.style.display = 'none'; };
+    box.innerHTML = `
+      <div class="modal-content" style="max-width:520px;">
+        <div class="modal-header">
+          <div class="modal-title" id="photoLightboxTitle">Photo</div>
+          <button type="button" class="btn btn-sm btn-secondary" onclick="document.getElementById('modalProductPhotoLightbox').style.display='none'"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <div class="modal-body" style="text-align:center; padding:16px;">
+          <img id="photoLightboxImg" src="" alt="" style="max-width:100%; max-height:65vh; border-radius:12px; box-shadow:0 8px 24px rgba(15,23,42,0.18);">
+        </div>
+      </div>
+    `;
+    document.body.appendChild(box);
+  }
+  document.getElementById('photoLightboxTitle').innerText = title || 'Photo Article';
+  document.getElementById('photoLightboxImg').src = src;
+  box.style.display = 'flex';
 }
 
 function calculateSellMargins() {
@@ -6421,8 +6958,12 @@ async function submitNewProductForm() {
   const sellGrosTtc = parseFloat(document.getElementById('prodSellGrosTtcInput').value) || Math.round((sellDetailTtc * 0.88) / 25) * 25;
   const sellHt = Math.round(sellDetailTtc / 1.1925);
   const stockInit = parseFloat(document.getElementById('prodInitialStockInput').value) || 0;
-  const stockMini = parseFloat(document.getElementById('prodMinStockInput').value) || 10;
+  const stockMiniRaw = document.getElementById('prodMinStockInput').value;
+  const stockMini = stockMiniRaw !== '' ? (parseFloat(stockMiniRaw) || 0) : 0;
   const nuance = document.getElementById('prodNuanceInput').value.trim();
+  const tileOrigin = isTileCategoryValue(cat) ? (document.getElementById('prodTileOriginSelect')?.value || '').trim() : '';
+  const photoUrl = (document.getElementById('prodPhotoDataUrlInput')?.value || '').trim();
+  const depotId = (document.getElementById('prodDepotSelect')?.value || '').trim() || getDefaultPhysicalSite();
 
   if (!name || sellDetailTtc <= 0) {
     showAppToast("Champs Incomplets", "Veuillez renseigner au moins la désignation et le prix de vente détail.", "warning");
@@ -6448,7 +6989,10 @@ async function submitNewProductForm() {
     prix_vente_gros_ttc: sellGrosTtc,
     stock_actuel: stockInit,
     stock_mini: stockMini,
-    nuance
+    depot_id: depotId,
+    nuance,
+    tile_origin: tileOrigin,
+    photo_url: photoUrl
   };
 
   let res;
@@ -6564,10 +7108,16 @@ async function loadDailyCash() {
                 : `<span class="status-pill purple">${r.mode_paiement}</span>`);
 
           const tr = document.createElement('tr');
+          const cliMatch = findClientRecord(r.client_id, r.client_name);
+          if (cliMatch) {
+            tr.className = 'clickable-detail-row';
+            tr.title = 'Double-cliquer pour ouvrir la fiche client';
+            tr.ondblclick = () => navigateTo('client-detail', { id: cliMatch.id });
+          }
           tr.innerHTML = `
             <td>${r.date ? new Date(r.date).toLocaleTimeString('fr-FR', {hour:'2-digit', minute:'2-digit'}) : '-'}</td>
             <td><strong>${r.invoice_number}</strong></td>
-            <td>${r.client_name || 'Client Comptoir'}</td>
+            <td>${renderClientLink(r.client_id, r.client_name || 'Client Comptoir')}</td>
             <td>${modeBadge}</td>
             <td style="text-align:right;"><strong style="color:#059669;">+${Number(r.montant_paye).toLocaleString()} FCFA</strong></td>
             <td style="text-align:center;"><span style="font-size:11px; color:#64748b;">${r.type_vente}</span></td>
@@ -7316,7 +7866,7 @@ async function loadExpensesTab() {
             <strong style="${isAnnule ? 'text-decoration:line-through; color:#94a3b8;' : ''}">${e.libelle || '-'}</strong>
             ${e.notes ? `<br><small style="color:#64748b;">${e.notes}</small>` : ''}
           </td>
-          <td>${e.tiers || '-'}</td>
+          <td>${renderEntityTiersLink(e.tiers)}</td>
           <td><small><strong>${e.compte_label || e.compte || '-'}</strong></small></td>
           <td style="text-align:right; font-weight:800; color:${isAnnule ? '#94a3b8' : '#dc2626'};">
             - ${montant.toLocaleString()} F
@@ -8357,15 +8907,10 @@ function onAccTypeChanged() {
     btnSubmit.className = 'btn btn-success';
     btnSubmit.innerHTML = `<i class="fa-solid fa-circle-check"></i> Enregistrer l'Entrée de Fonds`;
 
-    const entreesCategories = [
-      { id: 'VENTE_MARCHANDISES', label: 'Recette Vente Marchandises (Carreaux / Tôles)' },
-      { id: 'RECOUVREMENT_CREANCE', label: 'Recouvrement Créance / Règlement Client Antérieur' },
-      { id: 'REMBOURSEMENT_FOURNISSEUR', label: 'Remboursement ou Avoir Fournisseur' },
-      { id: 'AUTRE_RECETTE', label: 'Autre Recette d\'Exploitation' }
-    ];
+    const entreesCategories = getAppReferentielList('accounting_income_categories');
     entreesCategories.forEach(c => {
       const opt = document.createElement('option');
-      opt.value = c.id;
+      opt.value = c.value;
       opt.innerText = c.label;
       selCat.appendChild(opt);
     });
@@ -8374,24 +8919,10 @@ function onAccTypeChanged() {
     btnSubmit.className = 'btn btn-danger';
     btnSubmit.innerHTML = `<i class="fa-solid fa-circle-check"></i> Enregistrer la Dépense / Charge`;
 
-    const sortiesCategories = [
-      { id: 'ACHAT_STOCK', label: 'Achat Stock & Approvisionnement (ALUCAM, Usine, Import)' },
-      { id: 'LOYER_BOUTIQUE', label: 'Loyer Boutique & Magasin de stockage' },
-      { id: 'FONDS_COMMERCE', label: 'Rachat Fonds de Commerce & Droit au Bail' },
-      { id: 'ECHANTILLONS_FOURNISSEUR', label: 'Échantillons & Présentoirs Usine (King Steel)' },
-      { id: 'AMENAGEMENT_BOUTIQUE', label: 'Aménagement Showroom, Rayonnage & Peinture' },
-      { id: 'FRAIS_ETABLISSEMENT', label: 'Frais Notaire, Statuts, RCCM & Légalisation' },
-      { id: 'ENERGIE_EAU', label: 'Factures Eneo (Électricité) / Camwater' },
-      { id: 'TRANSPORT_LOGISTIQUE', label: 'Transport, Fret, Camion & Manutention Dockers' },
-      { id: 'SALAIRES_AVANCES', label: 'Salaires du Personnel & Avances' },
-      { id: 'COMMISSIONS_APPORTEURS', label: 'Commissions Commerciaux & Apporteurs' },
-      { id: 'IMPOTS_TAXES', label: 'Impôts, Patente, CDI & Taxes Municipales' },
-      { id: 'COMMUNICATION_INTERNET', label: 'Téléphone, Internet Boutique & Forfaits MoMo/OM' },
-      { id: 'FRAIS_DIVERS', label: 'Fournitures de Bureau & Frais Divers Boutique' }
-    ];
+    const sortiesCategories = getAppReferentielList('accounting_expense_categories');
     sortiesCategories.forEach(c => {
       const opt = document.createElement('option');
-      opt.value = c.id;
+      opt.value = c.value;
       opt.innerText = c.label;
       selCat.appendChild(opt);
     });
@@ -8831,6 +9362,578 @@ async function exportData(type) {
   }
 }
 
+const DEFAULT_PHYSICAL_SITE_CLIENT = "Commissariat Barrière avant station Green Oil";
+
+const DEFAULT_REFERENTIELS_CLIENT = {
+  storage_locations: [
+    { value: DEFAULT_PHYSICAL_SITE_CLIENT, label: DEFAULT_PHYSICAL_SITE_CLIENT }
+  ],
+  tile_origins: [
+    { value: "Camerounais", label: "🇨🇲 Carreaux Camerounais" },
+    { value: "Italien", label: "🇮🇹 Carreaux Italiens" },
+    { value: "Chinois", label: "🇨🇳 Carreaux Chinois" },
+    { value: "Espagnol", label: "🇪🇸 Carreaux Espagnols" },
+    { value: "Indien", label: "🇮🇳 Carreaux Indiens" },
+    { value: "Turc", label: "🇹🇷 Carreaux Turcs" },
+    { value: "Autre", label: "Autre provenance" }
+  ],
+  product_units: [
+    { value: "carton", label: "Carton" },
+    { value: "feuille", label: "Feuille (Tôle)" },
+    { value: "sac", label: "Sac (Colle/Joint)" },
+    { value: "paquet", label: "Paquet (Vis/Pointes)" },
+    { value: "piece", label: "Pièce" },
+    { value: "mètre linéaire", label: "Mètre Linéaire" }
+  ],
+  loss_types: [
+    { value: "CASSE_CARREAUX", label: "Casse / Bris de carreaux" },
+    { value: "AVARIE_TOLE", label: "Tôle pliée / rayée / déformée" },
+    { value: "USAGE_BOUTIQUE", label: "Échantillon showroom / Usage boutique" }
+  ],
+  tile_calc_formats: [
+    { value: "1.44", label: "60x60 cm (1.44 m²/ctn - 4 pcs)" },
+    { value: "1.60", label: "40x40 cm (1.60 m²/ctn - 10 pcs)" },
+    { value: "1.44_faience", label: "30x60 cm Faïence (1.44 m²/ctn)" },
+    { value: "1.00", label: "30x30 cm Sol (1.00 m²/ctn)" }
+  ],
+  payment_modes: [
+    { value: "especes", label: "Espèces (Caisse boutique)" },
+    { value: "momo", label: "MTN Mobile Money" },
+    { value: "orange_money", label: "Orange Money" },
+    { value: "virement", label: "Virement Bancaire" }
+  ],
+  treasury_accounts: [
+    { value: "caisse_especes", label: "💵 Caisse Espèces Boutique" },
+    { value: "momo", label: "📱 MTN Mobile Money" },
+    { value: "orange_money", label: "🟠 Orange Money" },
+    { value: "banque_afriland", label: "🏦 Afriland First Bank" },
+    { value: "banque_bicec", label: "🏦 Banque BICEC" }
+  ],
+  cash_expense_categories: [
+    { value: "Dockers / Manutention", label: "Dockers / Manutentionnaires" },
+    { value: "Carburant Groupe", label: "Carburant Groupe Électrogène" },
+    { value: "Transport / Logistique", label: "Transport & Déplacement" },
+    { value: "Divers Boutique", label: "Fournitures / Divers Boutique" }
+  ],
+  accounting_income_categories: [
+    { value: "VENTE_MARCHANDISES", label: "Recette Vente Marchandises (Carreaux / Tôles)" },
+    { value: "RECOUVREMENT_CREANCE", label: "Recouvrement Créance / Règlement Client Antérieur" },
+    { value: "REMBOURSEMENT_FOURNISSEUR", label: "Remboursement ou Avoir Fournisseur" },
+    { value: "AUTRE_RECETTE", label: "Autre Recette d'Exploitation" }
+  ],
+  accounting_expense_categories: [
+    { value: "ACHAT_STOCK", label: "📦 Achat Stock & Approvisionnement" },
+    { value: "LOYER_BOUTIQUE", label: "🏢 Loyer Boutique & Dépôt" },
+    { value: "FONDS_COMMERCE", label: "📜 Rachat Fonds de Commerce & Droit au Bail" },
+    { value: "ECHANTILLONS_FOURNISSEUR", label: "🏗️ Échantillons & Présentoirs Usine" },
+    { value: "AMENAGEMENT_BOUTIQUE", label: "🛠️ Aménagement Showroom, Rayonnage & Peinture" },
+    { value: "FRAIS_ETABLISSEMENT", label: "⚖️ Frais Notaire, Statuts, RCCM & Légalisation" },
+    { value: "ENERGIE_EAU", label: "⚡ Énergie / Eau (ENEO / Camwater)" },
+    { value: "TRANSPORT_LOGISTIQUE", label: "🚚 Transport, Fret & Dockers" },
+    { value: "SALAIRES_AVANCES", label: "👥 Salaires & Avances" },
+    { value: "COMMISSIONS_APPORTEURS", label: "🤝 Commissions Apporteurs" },
+    { value: "IMPOTS_TAXES", label: "🏛️ Impôts & Taxes" },
+    { value: "COMMUNICATION_INTERNET", label: "📶 Communication & Internet" },
+    { value: "FRAIS_DIVERS", label: "📌 Frais Divers Boutique" }
+  ],
+  partner_expense_categories: [
+    { value: "LOYER_BOUTIQUE", label: "🏢 Loyer Boutique / Dépôt & Caution" },
+    { value: "FONDS_COMMERCE", label: "📜 Rachat Fonds de Commerce & Droit au Bail" },
+    { value: "ECHANTILLONS_FOURNISSEUR", label: "🏗️ Échantillons & Présentoirs Usine" },
+    { value: "AMENAGEMENT_BOUTIQUE", label: "🛠️ Aménagement Showroom, Rayonnage & Peinture" },
+    { value: "FRAIS_ETABLISSEMENT", label: "⚖️ Frais Juridiques, Notaire & Statuts SARL" },
+    { value: "ACHAT_STOCK", label: "📦 Achat Stock & Approvisionnement Initial" },
+    { value: "TRANSPORT_LOGISTIQUE", label: "🚚 Fret, Transport Camion & Manutention" },
+    { value: "FRAIS_DIVERS", label: "📌 Autre Frais Partenaire" }
+  ],
+  quote_validities: [
+    { value: "15", label: "15 jours (Standard Cameroun)" },
+    { value: "30", label: "30 jours (Un mois)" },
+    { value: "7", label: "7 jours (Offre promotionnelle)" }
+  ]
+};
+
+const REFERENTIELS_SCHEMA = [
+  {
+    key: 'storage_locations',
+    domain: 'stock',
+    domainLabel: '📦 Produits, Stock & Lieux de Stockage',
+    title: 'Lieux de stockage / Dépôts',
+    desc: 'Le 1er lieu est le site physique principal utilisé par défaut dans toute l\'application.',
+    placeholder: 'Ex: Dépôt annexe Ndokoti...',
+    isPrimaryFirst: true,
+    valueMode: 'exact'
+  },
+  {
+    key: 'tile_origins',
+    domain: 'stock',
+    domainLabel: '📦 Produits, Stock & Lieux de Stockage',
+    title: 'Provenance / Dénomination des Carreaux',
+    desc: 'Affiché sur la fiche article (catégorie carreaux) et dans le filtre catalogue WhatsApp.',
+    placeholder: 'Ex: Brésilien, Portugais...',
+    valueMode: 'exact'
+  },
+  {
+    key: 'product_units',
+    domain: 'stock',
+    domainLabel: '📦 Produits, Stock & Lieux de Stockage',
+    title: 'Unités de vente & conditionnement',
+    desc: 'Unités proposées lors de la création ou modification d\'un article.',
+    placeholder: 'Ex: Rouleau, Pot, Palette...',
+    valueMode: 'exact'
+  },
+  {
+    key: 'loss_types',
+    domain: 'stock',
+    domainLabel: '📦 Produits, Stock & Lieux de Stockage',
+    title: 'Motifs de Casse / Avarie / Sortie exceptionnelle',
+    desc: 'Options du menu déroulant lors d\'une déclaration de casse ou déclassement.',
+    placeholder: 'Ex: Vol / Écart d\'inventaire...',
+    valueMode: 'slug_upper'
+  },
+  {
+    key: 'tile_calc_formats',
+    domain: 'stock',
+    domainLabel: '📦 Produits, Stock & Lieux de Stockage',
+    title: 'Formats Carreaux (Calculatrice m² → Cartons)',
+    desc: 'Indiquez la surface en m²/carton dans le libellé (ex: 80x80 cm (1.92 m²/ctn)).',
+    placeholder: 'Ex: 80x80 cm (1.92 m²/ctn)',
+    valueMode: 'numeric_m2'
+  },
+  {
+    key: 'payment_modes',
+    domain: 'finance',
+    domainLabel: '💵 Caisse, Trésorerie & Comptabilité',
+    title: 'Modes de règlement clients',
+    desc: 'Proposés à la caisse, sur les acomptes, livraisons et recouvrements de crédits.',
+    placeholder: 'Ex: Chèque Certifié, Carte Bancaire...',
+    valueMode: 'slug_lower'
+  },
+  {
+    key: 'treasury_accounts',
+    domain: 'finance',
+    domainLabel: '💵 Caisse, Trésorerie & Comptabilité',
+    title: 'Comptes de trésorerie & Banques',
+    desc: 'Comptes utilisés dans les dépenses, la comptabilité et les contributions partenaires.',
+    placeholder: 'Ex: 🏦 UBA Cameroun, 💵 Coffre Direction...',
+    valueMode: 'slug_lower'
+  },
+  {
+    key: 'cash_expense_categories',
+    domain: 'finance',
+    domainLabel: '💵 Caisse, Trésorerie & Comptabilité',
+    title: 'Catégories de petites dépenses de caisse',
+    desc: 'Proposées lors d\'une sortie de caisse journalière (dockers, carburant...).',
+    placeholder: 'Ex: Nettoyage & Entretien...',
+    valueMode: 'exact'
+  },
+  {
+    key: 'accounting_income_categories',
+    domain: 'finance',
+    domainLabel: '💵 Caisse, Trésorerie & Comptabilité',
+    title: 'Catégories de recettes comptables',
+    desc: 'Proposées en comptabilité lors d\'une saisie d\'entrée de trésorerie.',
+    placeholder: 'Ex: Subvention / Produit exceptionnel...',
+    valueMode: 'slug_upper'
+  },
+  {
+    key: 'accounting_expense_categories',
+    domain: 'finance',
+    domainLabel: '💵 Caisse, Trésorerie & Comptabilité',
+    title: 'Catégories de charges & dépenses d\'exploitation',
+    desc: 'Utilisées dans le journal des dépenses, les filtres et les écritures comptables.',
+    placeholder: 'Ex: 📣 Publicité & Marketing...',
+    valueMode: 'slug_upper'
+  },
+  {
+    key: 'partner_expense_categories',
+    domain: 'finance',
+    domainLabel: '💵 Caisse, Trésorerie & Comptabilité',
+    title: 'Catégories de frais & apports partenaires',
+    desc: 'Utilisées dans l\'onglet Actionnariat lors de l\'enregistrement d\'un frais partenaire.',
+    placeholder: 'Ex: 🚚 Dédouanement Conteneur...',
+    valueMode: 'slug_upper'
+  },
+  {
+    key: 'quote_validities',
+    domain: 'sales',
+    domainLabel: '📜 Ventes & Devis',
+    title: 'Durées de validité des devis (jours)',
+    desc: 'Saisissez un nombre de jours (ex: 45 jours — Chantier BTP).',
+    placeholder: 'Ex: 45 jours (Chantier BTP)',
+    valueMode: 'days'
+  }
+];
+
+let appReferentiels = JSON.parse(JSON.stringify(DEFAULT_REFERENTIELS_CLIENT));
+let activeRefDomainFilter = 'all';
+
+function escapeHtml(str) {
+  return String(str == null ? '' : str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function escapeHtmlAttr(str) {
+  return escapeHtml(str).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function formatDepotLabel(depotId) {
+  const raw = String(depotId || '').trim();
+  if (!raw || raw === 'BOUTIQUE' || raw === 'DEP-BONABERI' || raw === 'DEP-NDOKOTI') {
+    return getDefaultPhysicalSite();
+  }
+  return raw;
+}
+
+function getDefaultPhysicalSite() {
+  const fromComp = companySettings && companySettings.physical_site ? String(companySettings.physical_site).trim() : '';
+  if (fromComp) return fromComp;
+  const locs = getAppReferentielList('storage_locations');
+  if (locs.length > 0) return locs[0].label || locs[0].value || DEFAULT_PHYSICAL_SITE_CLIENT;
+  return DEFAULT_PHYSICAL_SITE_CLIENT;
+}
+
+function syncReferentielsFromCompany() {
+  const saved = (companySettings && companySettings.referentiels && typeof companySettings.referentiels === 'object')
+    ? companySettings.referentiels
+    : {};
+  const next = {};
+  Object.keys(DEFAULT_REFERENTIELS_CLIENT).forEach(key => {
+    if (Array.isArray(saved[key]) && saved[key].length > 0) {
+      next[key] = saved[key].map(it => ({
+        value: String(it.value !== undefined ? it.value : it.label || '').trim(),
+        label: String(it.label || it.value || '').trim()
+      })).filter(it => it.value && it.label);
+    }
+    if (!next[key] || next[key].length === 0) {
+      next[key] = JSON.parse(JSON.stringify(DEFAULT_REFERENTIELS_CLIENT[key]));
+    }
+  });
+  appReferentiels = next;
+}
+
+function getAppReferentielList(key) {
+  if (appReferentiels && Array.isArray(appReferentiels[key]) && appReferentiels[key].length > 0) {
+    return appReferentiels[key];
+  }
+  return DEFAULT_REFERENTIELS_CLIENT[key] || [];
+}
+
+function populateSelectFromList(selectId, items, opts = {}) {
+  const sel = document.getElementById(selectId);
+  if (!sel) return;
+  const prevValue = sel.value;
+  sel.innerHTML = '';
+
+  if (opts.prepend && Array.isArray(opts.prepend)) {
+    opts.prepend.forEach(p => {
+      const o = document.createElement('option');
+      o.value = p.value;
+      o.textContent = p.label;
+      sel.appendChild(o);
+    });
+  }
+
+  (items || []).forEach(it => {
+    const o = document.createElement('option');
+    o.value = it.value;
+    o.textContent = it.label;
+    sel.appendChild(o);
+  });
+
+  if (opts.append && Array.isArray(opts.append)) {
+    opts.append.forEach(a => {
+      const o = document.createElement('option');
+      o.value = a.value;
+      o.textContent = a.label;
+      sel.appendChild(o);
+    });
+  }
+
+  if (prevValue && [...sel.options].some(o => o.value === prevValue)) {
+    sel.value = prevValue;
+  } else if (sel.options.length > 0) {
+    sel.selectedIndex = 0;
+  }
+}
+
+function applyReferentielsToAllDropdowns() {
+  const locs = getAppReferentielList('storage_locations');
+  const tileOrigins = getAppReferentielList('tile_origins');
+  const units = getAppReferentielList('product_units');
+  const lossTypes = getAppReferentielList('loss_types');
+  const calcFormats = getAppReferentielList('tile_calc_formats');
+  const payModes = getAppReferentielList('payment_modes');
+  const accounts = getAppReferentielList('treasury_accounts');
+  const cashExpCats = getAppReferentielList('cash_expense_categories');
+  const accExpCats = getAppReferentielList('accounting_expense_categories');
+  const partnerExpCats = getAppReferentielList('partner_expense_categories');
+  const quoteValidities = getAppReferentielList('quote_validities');
+
+  // 1. Lieux de stockage
+  populateSelectFromList('prodDepotSelect', locs);
+  populateSelectFromList('entryDepotSelect', locs);
+
+  // 2. Provenances carreaux
+  populateSelectFromList('prodTileOriginSelect', tileOrigins, {
+    prepend: [{ value: '', label: '-- Non précisée --' }]
+  });
+  populateSelectFromList('waProductOriginFilter', tileOrigins, {
+    prepend: [{ value: 'all', label: 'Toutes provenances (carreaux)' }]
+  });
+
+  // 3. Unités de vente
+  populateSelectFromList('prodUniteSelect', units);
+
+  // 4. Motifs de casse / avarie
+  populateSelectFromList('lossTypeSelect', lossTypes);
+
+  // 5. Formats calculatrice carreaux
+  populateSelectFromList('calcFormatSelect', calcFormats);
+
+  // 6. Modes de règlement
+  populateSelectFromList('instModeSelect', payModes);
+  populateSelectFromList('orderAcompteModeSelect', payModes);
+  populateSelectFromList('deliverPayModeSelect', payModes);
+  populateSelectFromList('payCreditModeSelect', payModes);
+
+  // 7. Comptes de trésorerie
+  populateSelectFromList('filterExpCompte', accounts, {
+    prepend: [{ value: '', label: 'Tous les comptes' }]
+  });
+  populateSelectFromList('filterAccCompte', accounts, {
+    prepend: [{ value: '', label: 'Tous les comptes' }]
+  });
+  populateSelectFromList('accCompteSelect', accounts);
+  populateSelectFromList('peCompteSelect', accounts);
+  populateSelectFromList('addPartnerInitCompteSelect', accounts, {
+    append: [{ value: 'FONDS_PROPRES_DIRECT', label: '🧾 Dépense payée directement par le partenaire' }]
+  });
+  populateSelectFromList('payCommModeSelect', accounts, {
+    append: [
+      { value: 'avoir_boutique', label: '🎁 Avoir Boutique (Bon d\'Achat Client)' },
+      { value: 'deduction_credit', label: '📉 Déduction sur Crédit Client en Cours' }
+    ]
+  });
+
+  // 8. Catégories de dépenses / charges
+  populateSelectFromList('expCategorySelect', cashExpCats);
+  populateSelectFromList('filterExpCategory', accExpCats, {
+    prepend: [{ value: '', label: 'Toutes catégories de charges' }]
+  });
+  populateSelectFromList('peCategorySelect', partnerExpCats);
+
+  // 9. Validités devis
+  populateSelectFromList('quoteValiditySelect', quoteValidities);
+
+  // 10. Catégories comptables dynamiques si le modal est déjà initialisé
+  if (document.getElementById('accTypeRadioEntree')) {
+    onAccTypeChanged();
+  }
+}
+
+function buildReferentielItemFromInput(schema, rawText) {
+  const label = String(rawText || '').trim();
+  if (!label) return null;
+  let value = label;
+  if (schema.valueMode === 'slug_upper') {
+    value = label
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .toUpperCase() || ('ITEM_' + Date.now());
+  } else if (schema.valueMode === 'slug_lower') {
+    value = label
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .toLowerCase() || ('item_' + Date.now());
+  } else if (schema.valueMode === 'days') {
+    const m = label.match(/(\d+)/);
+    value = m ? m[1] : '15';
+  } else if (schema.valueMode === 'numeric_m2') {
+    const m = label.match(/(\d+(?:[.,]\d+)?)\s*m/i) || label.match(/(\d+[.,]\d+)/);
+    value = m ? m[1].replace(',', '.') : '1.44';
+  }
+  return { value, label };
+}
+
+function filterReferentielsDomain(domain, btnEl = null) {
+  activeRefDomainFilter = domain || 'all';
+  document.querySelectorAll('#refDomainFilterBar .ref-domain-btn').forEach(b => {
+    const isAct = b.dataset.domain === activeRefDomainFilter;
+    b.className = `btn btn-sm ${isAct ? 'btn-primary active' : 'btn-outline-primary'} ref-domain-btn`;
+  });
+  renderReferentielsSettingsPage();
+}
+
+function renderReferentielsSettingsPage() {
+  const container = document.getElementById('referentielsEditorContainer');
+  if (!container) return;
+
+  const domainOrder = ['stock', 'finance', 'sales'];
+  const domainTitles = {
+    stock: '📦 Produits, Stock & Lieux de Stockage',
+    finance: '💵 Caisse, Trésorerie & Comptabilité',
+    sales: '📜 Ventes & Devis'
+  };
+
+  let html = '';
+  domainOrder.forEach(dom => {
+    if (activeRefDomainFilter !== 'all' && activeRefDomainFilter !== dom) return;
+    const schemas = REFERENTIELS_SCHEMA.filter(s => s.domain === dom);
+    if (!schemas.length) return;
+
+    html += `<div class="ref-domain-section">
+      <div class="ref-domain-header">${domainTitles[dom]}</div>
+      <div class="ref-cards-grid">`;
+
+    schemas.forEach(sc => {
+      const list = getAppReferentielList(sc.key);
+      const rowsHtml = list.map((item, idx) => `
+        <div class="ref-item-row ${sc.isPrimaryFirst && idx === 0 ? 'is-primary' : ''}">
+          <input type="text" class="ref-item-label-input" value="${escapeHtmlAttr(item.label)}"
+                 onchange="updateReferentielItemLabel('${sc.key}', ${idx}, this.value)"
+                 title="Cliquez pour renommer cette option">
+          ${sc.isPrimaryFirst && idx === 0 ? '<span class="ref-item-badge">Par défaut</span>' : ''}
+          <button type="button" class="btn btn-sm btn-secondary" style="padding:3px 6px;" title="Monter" ${idx === 0 ? 'disabled' : ''} onclick="moveReferentielItem('${sc.key}', ${idx}, -1)">
+            <i class="fa-solid fa-arrow-up"></i>
+          </button>
+          <button type="button" class="btn btn-sm btn-danger" style="padding:3px 7px;" title="Supprimer" ${list.length <= 1 ? 'disabled' : ''} onclick="removeReferentielItem('${sc.key}', ${idx})">
+            <i class="fa-solid fa-trash"></i>
+          </button>
+        </div>
+      `).join('');
+
+      html += `
+        <div class="ref-list-card">
+          <div class="ref-list-card-head">
+            <div>
+              <div class="ref-list-card-title">${escapeHtml(sc.title)}</div>
+              <div class="ref-list-card-desc">${escapeHtml(sc.desc)}</div>
+            </div>
+            <span class="status-pill blue" style="font-size:10.5px;">${list.length}</span>
+          </div>
+          <div class="ref-items-list">${rowsHtml}</div>
+          <div class="ref-add-row">
+            <input type="text" id="refAddInput_${sc.key}" class="form-control" placeholder="${escapeHtmlAttr(sc.placeholder)}"
+                   onkeydown="if(event.key==='Enter'){ event.preventDefault(); addReferentielItem('${sc.key}'); }">
+            <button type="button" class="btn btn-sm btn-primary" onclick="addReferentielItem('${sc.key}')">
+              <i class="fa-solid fa-plus"></i> Ajouter
+            </button>
+          </div>
+        </div>
+      `;
+    });
+
+    html += `</div></div>`;
+  });
+
+  container.innerHTML = html;
+}
+
+function addReferentielItem(key) {
+  const schema = REFERENTIELS_SCHEMA.find(s => s.key === key);
+  const input = document.getElementById(`refAddInput_${key}`);
+  if (!schema || !input) return;
+  const raw = input.value.trim();
+  if (!raw) {
+    showAppToast("Champ vide", "Saisissez le libellé de l'élément à ajouter.", "warning", 2500);
+    return;
+  }
+  const built = buildReferentielItemFromInput(schema, raw);
+  if (!built) return;
+  const list = [...getAppReferentielList(key)];
+  if (list.some(it => it.label.toLowerCase() === built.label.toLowerCase() || it.value.toLowerCase() === built.value.toLowerCase())) {
+    showAppToast("Déjà présent", `« ${built.label} » existe déjà dans cette liste.`, "warning", 3000);
+    return;
+  }
+  list.push(built);
+  appReferentiels[key] = list;
+  input.value = '';
+  renderReferentielsSettingsPage();
+  applyReferentielsToAllDropdowns();
+}
+
+function updateReferentielItemLabel(key, idx, newLabel) {
+  const schema = REFERENTIELS_SCHEMA.find(s => s.key === key);
+  const clean = String(newLabel || '').trim();
+  if (!schema || !clean) {
+    renderReferentielsSettingsPage();
+    return;
+  }
+  const list = [...getAppReferentielList(key)];
+  if (!list[idx]) return;
+  const updated = { ...list[idx], label: clean };
+  if (schema.valueMode === 'exact') {
+    updated.value = clean;
+  } else if (schema.valueMode === 'days') {
+    const m = clean.match(/(\d+)/);
+    if (m) updated.value = m[1];
+  } else if (schema.valueMode === 'numeric_m2') {
+    const m = clean.match(/(\d+(?:[.,]\d+)?)\s*m/i) || clean.match(/(\d+[.,]\d+)/);
+    if (m) updated.value = m[1].replace(',', '.');
+  }
+  list[idx] = updated;
+  appReferentiels[key] = list;
+  applyReferentielsToAllDropdowns();
+}
+
+function moveReferentielItem(key, idx, delta) {
+  const list = [...getAppReferentielList(key)];
+  const target = idx + delta;
+  if (target < 0 || target >= list.length) return;
+  const [moved] = list.splice(idx, 1);
+  list.splice(target, 0, moved);
+  appReferentiels[key] = list;
+  renderReferentielsSettingsPage();
+  applyReferentielsToAllDropdowns();
+}
+
+function removeReferentielItem(key, idx) {
+  const list = [...getAppReferentielList(key)];
+  if (list.length <= 1) {
+    showAppToast("Action impossible", "Chaque liste doit conserver au moins une valeur.", "warning", 2500);
+    return;
+  }
+  list.splice(idx, 1);
+  appReferentiels[key] = list;
+  renderReferentielsSettingsPage();
+  applyReferentielsToAllDropdowns();
+}
+
+async function saveReferentielsToServer() {
+  const res = await api('/api/referentiels', 'PUT', { referentiels: appReferentiels });
+  if (res.success) {
+    if (res.company) companySettings = res.company;
+    syncReferentielsFromCompany();
+    applyReferentielsToAllDropdowns();
+    populateSettingsForm();
+    renderReferentielsSettingsPage();
+    renderSettingsHub();
+    showAppToast("Listes enregistrées", "Toutes les listes déroulantes et lieux de stockage ont été enregistrés et mis à jour partout.", "success", 4000);
+  } else {
+    showAppToast("Erreur", res.message || "Impossible d'enregistrer les listes.", "error");
+  }
+}
+
+async function resetReferentielsToDefaults() {
+  const confirmed = await showAppConfirm({
+    title: "Réinitialiser les listes par défaut ?",
+    message: "Toutes les listes déroulantes et lieux de stockage reviendront aux valeurs initiales recommandées (site principal : Commissariat Barrière avant station Green Oil). Vous pourrez ensuite enregistrer.",
+    confirmText: "Réinitialiser",
+    cancelText: "Annuler",
+    tone: "warning"
+  });
+  if (!confirmed) return;
+  appReferentiels = JSON.parse(JSON.stringify(DEFAULT_REFERENTIELS_CLIENT));
+  renderReferentielsSettingsPage();
+  applyReferentielsToAllDropdowns();
+  showAppToast("Valeurs par défaut chargées", "Cliquez sur « Enregistrer toutes les listes » pour sauvegarder en base.", "info", 3500);
+}
+
 function populateSettingsForm() {
   if (!companySettings) return;
   document.getElementById('setCompanyName').value = companySettings.name || '';
@@ -8839,6 +9942,10 @@ function populateSettingsForm() {
   document.getElementById('setCompanyRccm').value = companySettings.rccm || '';
   document.getElementById('setCompanyCentreImpots').value = companySettings.centre_impots || '';
   document.getElementById('setCompanyPhone').value = companySettings.phone || '';
+  const elEmail = document.getElementById('setCompanyEmail');
+  if (elEmail) elEmail.value = companySettings.email || '';
+  const elSite = document.getElementById('setCompanyPhysicalSite');
+  if (elSite) elSite.value = companySettings.physical_site || getDefaultPhysicalSite();
   document.getElementById('setCompanyMomo').value = companySettings.momo_merchant || '';
   document.getElementById('setCompanyOm').value = companySettings.om_merchant || '';
   document.getElementById('setCompanyAddress').value = companySettings.address || '';
@@ -8852,6 +9959,8 @@ async function saveCompanySettings() {
     rccm: document.getElementById('setCompanyRccm').value,
     centre_impots: document.getElementById('setCompanyCentreImpots').value,
     phone: document.getElementById('setCompanyPhone').value,
+    email: document.getElementById('setCompanyEmail')?.value || '',
+    physical_site: (document.getElementById('setCompanyPhysicalSite')?.value || '').trim() || DEFAULT_PHYSICAL_SITE_CLIENT,
     momo_merchant: document.getElementById('setCompanyMomo').value,
     om_merchant: document.getElementById('setCompanyOm').value,
     address: document.getElementById('setCompanyAddress').value
@@ -8860,9 +9969,12 @@ async function saveCompanySettings() {
   const res = await api('/api/company', 'PUT', updated);
   if (res.success) {
     companySettings = res.company;
+    syncReferentielsFromCompany();
     applyCompanyBranding(companySettings);
     populateSettingsForm();
-    showAppToast("Paramètres sauvegardés", `Le nom « ${getCompanyDisplayName()} » et les paramètres société ont été appliqués partout.`, "success");
+    applyReferentielsToAllDropdowns();
+    renderSettingsHub();
+    showAppToast("Paramètres sauvegardés", `Le nom « ${getCompanyDisplayName()} », le site physique et les paramètres société ont été appliqués partout.`, "success");
   }
 }
 
@@ -9385,10 +10497,12 @@ function renderSupplierOrdersTable() {
 
   tbody.innerHTML = filtered.map(o => {
     const isRecu = (o.statut === 'RECU');
+    const supRec = findSupplierRecord(o.supplier_id, o.supplier_name);
+    const dblAttr = supRec ? `class="clickable-detail-row" ondblclick="navigateTo('fournisseur-detail', { id: '${supRec.id}' })" title="Double-cliquer pour ouvrir la fiche fournisseur"` : '';
     return `
-      <tr>
+      <tr ${dblAttr}>
         <td><strong>${o.order_number}</strong></td>
-        <td><strong>${o.supplier_name}</strong></td>
+        <td>${renderSupplierLink(o.supplier_id, o.supplier_name)}</td>
         <td>${o.date_commande ? new Date(o.date_commande).toLocaleDateString('fr-FR') : '-'}</td>
         <td>
           <span style="font-size:12px;">${(o.articles || []).length} référence(s)</span>
@@ -9747,14 +10861,14 @@ function renderCommerciauxTable() {
   }
 
   tbody.innerHTML = filtered.map(c => `
-    <tr>
+    <tr class="clickable-detail-row" ondblclick="navigateTo('commercial-detail', { id: '${c.id}' })" title="Double-cliquer pour ouvrir la fiche du commercial">
       <td>
         <span class="badge" style="background:#e0f2fe; color:#0369a1; font-weight:800; font-family:monospace; font-size:12px;">
           ${c.code_promo}
         </span>
       </td>
       <td>
-        <strong>${c.name}</strong>
+        ${renderCommercialLink(c, c.name)}
         ${c.type_apporteur === 'CLIENT_PARRAIN'
           ? `<span class="badge" style="background:#fef3c7; color:#b45309; border:1px solid #f59e0b; font-size:9.5px; margin-left:4px;">⭐ Client Parrain</span>`
           : `<span class="badge" style="background:#e0f2fe; color:#0369a1; font-size:9.5px; margin-left:4px;">Pro / Artisan</span>`}
@@ -10046,6 +11160,10 @@ function openClientDetailPage(clientId, pushHash = true) {
 
   // Remplir les cartes métadonnées
   document.getElementById('pageClientPhoneDisplay').innerText = client.phone || 'Non renseigné';
+  const emailEl = document.getElementById('pageClientEmailDisplay');
+  if (emailEl) {
+    emailEl.innerHTML = client.email ? `<i class="fa-solid fa-envelope"></i> ${escapeDialogHtml(client.email)}` : '';
+  }
   document.getElementById('pageClientCityDisplay').innerText = `${client.city || 'Douala'}${client.address ? ' — ' + client.address : ''}`;
   document.getElementById('pageClientNiuDisplay').innerText = client.niu || 'Particulier (Sans NIU)';
 
@@ -10301,9 +11419,9 @@ function openSupplierDetailPage(supplierId, pushHash = true) {
       tbodyArticles.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:15px; color:#64748b;">Aucun produit n\'est explicitement rattaché à ce fournisseur dans le catalogue.</td></tr>';
     } else {
       tbodyArticles.innerHTML = supplierProducts.map(p => `
-        <tr>
+        <tr class="clickable-detail-row" ondblclick="navigateTo('article-detail', { id: '${p.id}' })" title="Double-cliquer pour ouvrir la fiche de l'article">
           <td><strong style="color:#0284c7; font-family:monospace;">${p.code || p.id}</strong></td>
-          <td><strong>${p.name}</strong><br><small style="color:#64748b;">${p.matiere || p.type || 'Standard'} • ${p.epaisseur || ''}</small></td>
+          <td>${renderProductLink(p, p.name)}<br><small style="color:#64748b;">${p.matiere || p.type || 'Standard'} • ${p.epaisseur || ''}</small></td>
           <td><span class="badge" style="background:#f1f5f9; color:#334155;">${(p.unite_vente || 'ML').toUpperCase()}</span></td>
           <td style="text-align:right; font-weight:700; color:#1e3a8a;">${Number(p.prix_achat_ht || p.dernier_prix_achat || 0).toLocaleString()} FCFA</td>
           <td style="text-align:right; color:#0284c7; font-weight:700;">${Number(p.prix_vente_gros_ttc || (p.prix_vente_ht ? p.prix_vente_ht * 1.1 : 0)).toLocaleString()} FCFA</td>
@@ -10525,12 +11643,14 @@ function renderCreditsTable() {
 
   tbody.innerHTML = filtered.map(c => {
     const isSolde = (c.statut === 'SOLDE');
+    const cliRec = findClientRecord(c.client_id, c.client_name);
+    const dblAttr = cliRec ? `class="clickable-detail-row" ondblclick="navigateTo('client-detail', { id: '${cliRec.id}' })" title="Double-cliquer pour ouvrir la fiche client"` : '';
     return `
-      <tr>
+      <tr ${dblAttr}>
         <td><strong>${c.invoice_number || '-'}</strong></td>
         <td>${c.date_vente ? new Date(c.date_vente).toLocaleDateString('fr-FR') : '-'}</td>
         <td>
-          <strong>${c.client_name}</strong>
+          ${renderClientLink(c.client_id, c.client_name)}
           ${c.client_phone ? `<div style="font-size:11px; color:#64748b;">${c.client_phone}</div>` : ''}
         </td>
         <td style="text-align:right;"><strong>${Number(c.total_ttc || 0).toLocaleString()} F</strong></td>
@@ -10576,12 +11696,14 @@ function renderLayawaysTable() {
 
   tbody.innerHTML = filtered.map(l => {
     const isSolde = (l.statut === 'SOLDE' || l.solde_restant_du === 0);
+    const cliRec = findClientRecord(l.client_id, l.client_name);
+    const dblAttr = cliRec ? `class="clickable-detail-row" ondblclick="navigateTo('client-detail', { id: '${cliRec.id}' })" title="Double-cliquer pour ouvrir la fiche client"` : '';
     return `
-      <tr>
+      <tr ${dblAttr}>
         <td><strong>${l.order_number}</strong></td>
         <td>${l.date_commande ? new Date(l.date_commande).toLocaleDateString('fr-FR') : '-'}</td>
         <td>
-          <strong>${l.client_name}</strong>
+          ${renderClientLink(l.client_id, l.client_name)}
           ${l.client_phone ? `<div style="font-size:11px; color:#64748b;">${l.client_phone}</div>` : ''}
         </td>
         <td style="text-align:right;"><strong>${Number(l.total_ttc || 0).toLocaleString()} F</strong></td>
@@ -11027,6 +12149,7 @@ async function editClientQuick(clientId) {
     fields: [
       { name: 'name', label: 'Nom complet du client', required: true, value: c.name || '', placeholder: 'Ex: M. Jean Dupont' },
       { name: 'phone', label: 'Téléphone / WhatsApp', value: c.phone || '', placeholder: 'Ex: +237 6...' },
+      { name: 'email', label: 'Adresse E-mail (Optionnel)', type: 'email', value: c.email || '', placeholder: 'Ex: client@exemple.com' },
       { name: 'city', label: 'Ville', value: c.city || 'Douala', placeholder: 'Ex: Douala' },
       { name: 'address', label: 'Adresse / Quartier', value: c.address || '', placeholder: 'Ex: Akwa, Bonapriso...' }
     ]
@@ -11036,6 +12159,7 @@ async function editClientQuick(clientId) {
   const res = await apiWithDuplicateConfirm(`/api/clients/${clientId}`, 'PUT', {
     name: form.name.trim(),
     phone: form.phone.trim(),
+    email: (form.email || '').trim().toLowerCase(),
     city: form.city.trim(),
     address: form.address.trim()
   }, `la fiche client « ${form.name.trim()} »`);
@@ -11132,4 +12256,667 @@ async function deleteQuote(quoteId, quoteNumber) {
   } else {
     showAppToast("Suppression refusée", res.message || "Impossible de supprimer ce devis.", "error");
   }
+}
+
+/* ==========================================================================
+   MODULE WHATSAPP & CAMPAGNES COMMERCIALES (CATALOGUE, MODÈLES, PUB / MAIL)
+   ========================================================================== */
+const waSelectedProductIds = new Set();
+const waCampaignSentKeys = new Set();
+
+const WA_QUICK_TEMPLATES = [
+  {
+    id: 'welcome',
+    icon: '👋',
+    title: 'Bienvenue & Présentation',
+    desc: 'Présenter la boutique et nos gammes de matériaux.',
+    subject: 'Bienvenue chez {ENTREPRISE}',
+    body: 'Bonjour {CLIENT} 👋,\n\nMerci de votre intérêt pour *{ENTREPRISE}* ({VILLE}) !\nNous proposons des *Carreaux* (Camerounais, Italiens, Chinois, Espagnols), des *Tôles Bac Alu / Ondulées / Tuiles* et tous les *Accessoires de pose & toiture*.\n\nDites-nous ce dont vous avez besoin pour votre chantier, nous vous répondons immédiatement.'
+  },
+  {
+    id: 'availability',
+    icon: '✅',
+    title: 'Article Disponible en Boutique',
+    desc: 'Confirmer la disponibilité et inviter le client.',
+    subject: 'Disponibilité de vos matériaux — {ENTREPRISE}',
+    body: 'Bonjour {CLIENT} ✅,\n\nBonne nouvelle ! Les matériaux que vous recherchez sont actuellement *disponibles* chez *{ENTREPRISE}*.\n\nNous pouvons vous réserver votre quantité dès maintenant ou vous établir une facture proforma.\nQuand souhaitez-vous passer en boutique ?'
+  },
+  {
+    id: 'delivery',
+    icon: '🚚',
+    title: 'Commande Prête / Livraison',
+    desc: 'Informer que la commande est prête ou en route.',
+    subject: 'Votre commande est prête — {ENTREPRISE}',
+    body: 'Bonjour {CLIENT} 🚚,\n\nVotre commande chez *{ENTREPRISE}* est prête pour le retrait / la livraison sur chantier.\n\nMerci de nous confirmer votre disponibilité ou la localisation précise du chantier.\nCordialement,\n*{ENTREPRISE}* ({TELEPHONE})'
+  },
+  {
+    id: 'credit_reminder',
+    icon: '💳',
+    title: 'Rappel Courtois Échéance',
+    desc: 'Relancer en douceur un crédit ou une mensualité.',
+    subject: 'Rappel d\'échéance — {ENTREPRISE}',
+    body: 'Bonjour {CLIENT},\n\nNous espérons que votre chantier avance bien ! 🏗️\nSauf erreur de notre part, une échéance arrive à terme sur votre compte chez *{ENTREPRISE}*.\n\nVous pouvez régler en boutique, par MTN MoMo ou Orange Money.\nMerci pour votre confiance !'
+  },
+  {
+    id: 'promo_arrival',
+    icon: '🔥',
+    title: 'Promo & Nouvel Arrivage',
+    desc: 'Annoncer un arrivage de carreaux ou tôles en promo.',
+    subject: '🔥 Nouvel Arrivage & Promo — {ENTREPRISE}',
+    body: 'Bonjour {CLIENT} 🔥,\n\n*NOUVEL ARRIVAGE* chez *{ENTREPRISE}* !\n🧱 Nouveaux carreaux 60x60, 40x40 & faïences (Camerounais, Italiens, Chinois)\n🏗️ Tôles Bac Alu & Accessoires toiture à prix usine\n\nProfitez de nos tarifs promotionnels cette semaine. Répondez à ce message pour recevoir les photos et prix !'
+  },
+  {
+    id: 'thanks_referral',
+    icon: '🙏',
+    title: 'Merci & Parrainage 1%',
+    desc: 'Remercier après achat et présenter la commission 1%.',
+    subject: 'Merci pour votre achat — {ENTREPRISE}',
+    body: 'Bonjour {CLIENT} 🙏,\n\nMerci beaucoup pour votre achat chez *{ENTREPRISE}* !\n💡 *Astuce :* Recommandez un proche ou un chantier et recevez automatiquement *1% de commission* en avoir ou espèces sur chaque vente réalisée grâce à vous.\n\nBon chantier et à très bientôt !'
+  }
+];
+
+function formatWhatsappPhoneNumber(rawPhone) {
+  let digits = String(rawPhone || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('00')) digits = digits.slice(2);
+  // Numéro camerounais à 9 chiffres (ex: 6XXXXXXXX ou 2XXXXXXXX) -> préfixe 237
+  if (digits.length === 9 && /^[62]/.test(digits)) {
+    digits = '237' + digits;
+  }
+  return digits;
+}
+
+function openWhatsappUrl(rawPhone, text) {
+  const cleanPhone = formatWhatsappPhoneNumber(rawPhone);
+  const encoded = encodeURIComponent(text || '');
+  const url = cleanPhone
+    ? `https://wa.me/${cleanPhone}?text=${encoded}`
+    : `https://wa.me/?text=${encoded}`;
+  window.open(url, '_blank', 'noopener,noreferrer');
+}
+
+function openMailtoUrl(email, subject, body, bccList = []) {
+  const to = String(email || '').trim();
+  const params = [];
+  if (bccList && bccList.length > 0) params.push(`bcc=${encodeURIComponent(bccList.join(','))}`);
+  if (subject) params.push(`subject=${encodeURIComponent(subject)}`);
+  if (body) params.push(`body=${encodeURIComponent(body)}`);
+  const query = params.length ? `?${params.join('&')}` : '';
+  window.location.href = `mailto:${encodeURIComponent(to)}${query}`;
+}
+
+async function copyTextToClipboard(text, successMsg = 'Copié dans le presse-papiers !') {
+  const content = String(text || '').trim();
+  if (!content) {
+    showAppToast('Rien à copier', 'Le texte est vide.', 'warning');
+    return;
+  }
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(content);
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = content;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    showAppToast('Copié', successMsg, 'success', 2800);
+  } catch (_) {
+    showAppToast('Copie impossible', 'Veuillez sélectionner et copier le texte manuellement.', 'warning');
+  }
+}
+
+function getAllWhatsappContactsList() {
+  const contacts = [];
+  (clientsList || []).forEach(c => {
+    if (c.is_default || c.id === 'CLI-001') return;
+    contacts.push({
+      key: 'CLI:' + c.id,
+      type: 'Client',
+      id: c.id,
+      name: c.name || 'Client',
+      phone: c.phone || '',
+      email: c.email || '',
+      city: c.city || ''
+    });
+  });
+  (suppliersList || []).forEach(s => {
+    contacts.push({
+      key: 'SUP:' + s.id,
+      type: 'Fournisseur',
+      id: s.id,
+      name: s.name || 'Fournisseur',
+      phone: s.phone || '',
+      email: s.email || '',
+      city: s.city || ''
+    });
+  });
+  (commerciauxList || []).forEach(cm => {
+    contacts.push({
+      key: 'COM:' + cm.id,
+      type: 'Commercial',
+      id: cm.id,
+      name: cm.name || 'Commercial',
+      phone: cm.phone || '',
+      email: cm.email || '',
+      city: cm.city || ''
+    });
+  });
+  return contacts;
+}
+
+function populateWhatsappContactSelects() {
+  const allContacts = getAllWhatsappContactsList();
+  ['waCatalogContactSelect', 'waQuickContactSelect'].forEach(selId => {
+    const el = document.getElementById(selId);
+    if (!el) return;
+    const prev = el.value;
+    el.innerHTML = '<option value="">-- Numéro / E-mail libre ci-dessous --</option>';
+
+    const groups = [
+      { type: 'Client', label: '👥 Clients' },
+      { type: 'Commercial', label: '🤝 Commerciaux & Apporteurs' },
+      { type: 'Fournisseur', label: '🏭 Fournisseurs & Usines' }
+    ];
+    groups.forEach(g => {
+      const items = allContacts.filter(c => c.type === g.type);
+      if (!items.length) return;
+      const og = document.createElement('optgroup');
+      og.label = g.label;
+      items.forEach(c => {
+        const opt = document.createElement('option');
+        opt.value = c.key;
+        const contactParts = [c.phone, c.email].filter(Boolean).join(' • ');
+        opt.innerText = `${c.name}${contactParts ? ' — ' + contactParts : ''}`;
+        const digits = String(c.phone || '').replace(/\D/g, '');
+        opt.dataset.search = `${c.name} ${c.phone} ${digits} ${c.email} ${c.city} ${c.type}`;
+        og.appendChild(opt);
+      });
+      el.appendChild(og);
+    });
+
+    if (prev && Array.from(el.options).some(o => o.value === prev)) {
+      el.value = prev;
+    }
+  });
+}
+
+function populateWhatsappCategoryFilter() {
+  const sel = document.getElementById('waProductCatFilter');
+  if (!sel) return;
+  const prev = sel.value || 'all';
+  const opts = ['<option value="all">Toutes catégories</option>'];
+  const seen = new Set();
+  (categoriesList || []).forEach(c => {
+    if (c && c.id && !seen.has(c.id)) {
+      seen.add(c.id);
+      opts.push(`<option value="${escapeDialogHtml(c.id)}">${escapeDialogHtml(c.name || c.id)}</option>`);
+    }
+  });
+  (productsList || []).forEach(p => {
+    if (p && p.category_id && !seen.has(p.category_id)) {
+      seen.add(p.category_id);
+      opts.push(`<option value="${escapeDialogHtml(p.category_id)}">${escapeDialogHtml(p.category_id)}</option>`);
+    }
+  });
+  sel.innerHTML = opts.join('');
+  if (prev && Array.from(sel.options).some(o => o.value === prev)) sel.value = prev;
+}
+
+function switchWhatsappSubtab(sub) {
+  const views = { catalog: 'viewWaCatalog', quick: 'viewWaQuick', campaign: 'viewWaCampaign' };
+  const btns = { catalog: 'btnWaSubtabCatalog', quick: 'btnWaSubtabQuick', campaign: 'btnWaSubtabCampaign' };
+  Object.keys(views).forEach(k => {
+    const v = document.getElementById(views[k]);
+    const b = document.getElementById(btns[k]);
+    if (v) v.style.display = (k === sub) ? 'block' : 'none';
+    if (b) {
+      b.classList.toggle('btn-primary', k === sub);
+      b.classList.toggle('btn-outline-primary', k !== sub);
+    }
+  });
+  if (sub === 'catalog') renderWaProductsPicker();
+  if (sub === 'quick') renderWaTemplatesGrid();
+  if (sub === 'campaign') renderWaCampaignRecipients();
+}
+
+function refreshWhatsappHub() {
+  populateWhatsappContactSelects();
+  populateWhatsappCategoryFilter();
+  renderWaProductsPicker();
+  renderWaTemplatesGrid();
+  renderWaCampaignRecipients();
+}
+
+function getProductFamilyKey(p) {
+  const cat = String(p.category_id || '').toLowerCase();
+  const name = String(p.name || '').toLowerCase();
+  const type = String(p.type || '').toLowerCase();
+  if (isTileCategoryValue(p.category_id) || type === 'carreau' || name.includes('carreau') || name.includes('faïence') || name.includes('faience')) {
+    return 'carreaux';
+  }
+  if (cat.includes('tole') || cat.includes('tuile') || type === 'tole' || name.includes('tôle') || name.includes('tole') || name.includes('metrobonde') || name.includes('faîtière') || name.includes('faitiere') || name.includes('gouttière') || name.includes('gouttiere')) {
+    return 'toles';
+  }
+  return 'accessoires';
+}
+
+function getFilteredWaProducts() {
+  const q = (document.getElementById('waProductSearchInput')?.value || '').toLowerCase().trim();
+  const cat = document.getElementById('waProductCatFilter')?.value || 'all';
+  const origin = document.getElementById('waProductOriginFilter')?.value || 'all';
+
+  return (productsList || []).filter(p => {
+    if (cat !== 'all' && p.category_id !== cat) return false;
+    if (origin !== 'all') {
+      const pOrig = String(p.tile_origin || p.origine || '').toLowerCase();
+      if (!pOrig.includes(origin.toLowerCase())) return false;
+    }
+    if (q) {
+      const hay = `${p.name || ''} ${p.code || ''} ${p.format || ''} ${p.tile_origin || ''} ${p.origine || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+function renderWaProductsPicker() {
+  const container = document.getElementById('waProductsPickerList');
+  if (!container) return;
+  const list = getFilteredWaProducts();
+
+  if (list.length === 0) {
+    container.innerHTML = '<div style="text-align:center; padding:18px; color:#64748b; font-size:12.5px;">Aucun article ne correspond à ces filtres.</div>';
+  } else {
+    container.innerHTML = list.map(p => {
+      const checked = waSelectedProductIds.has(p.id);
+      const detailTtc = Number(p.prix_vente_detail_ttc || p.prix_vente_ttc) || 0;
+      const grosTtc = Number(p.prix_vente_gros_ttc) || 0;
+      const stockQty = Number(p.stock_actuel) || 0;
+      return `
+        <label class="wa-item-row ${checked ? 'is-checked' : ''}">
+          <input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleWaProductSelection('${p.id}', this.checked)">
+          ${p.photo_url ? `<img src="${p.photo_url}" class="prod-thumb-sm" alt="">` : ''}
+          <div style="flex:1; min-width:0;">
+            <div style="font-weight:700; font-size:12.5px; color:#0f172a; line-height:1.25;">
+              ${escapeDialogHtml(p.name)}
+              ${p.tile_origin ? `<span style="font-size:10px; background:#eff6ff; color:#1d4ed8; padding:1px 5px; border-radius:999px; margin-left:4px;">${escapeDialogHtml(p.tile_origin)}</span>` : ''}
+            </div>
+            <div style="font-size:11px; color:#64748b; margin-top:2px;">
+              ${escapeDialogHtml(p.code || '')}${p.format ? ' • ' + escapeDialogHtml(p.format) : ''}
+              ${detailTtc > 0 ? ` • <strong style="color:#1e3a8a;">Dét: ${detailTtc.toLocaleString()} F</strong>` : ''}
+              ${grosTtc > 0 ? ` • <strong style="color:#15803d;">Gros: ${grosTtc.toLocaleString()} F</strong>` : ''}
+              • Stock: <strong>${stockQty}</strong>
+            </div>
+          </div>
+        </label>
+      `;
+    }).join('');
+  }
+
+  updateWaSelectionBadges();
+  rebuildWaCatalogMessage();
+}
+
+function toggleWaProductSelection(productId, isChecked) {
+  if (isChecked) waSelectedProductIds.add(productId);
+  else waSelectedProductIds.delete(productId);
+  renderWaProductsPicker();
+}
+
+function waQuickSelectProducts(mode) {
+  if (mode === 'none') {
+    waSelectedProductIds.clear();
+  } else if (mode === 'all') {
+    getFilteredWaProducts().forEach(p => waSelectedProductIds.add(p.id));
+  } else if (mode === 'instock') {
+    waSelectedProductIds.clear();
+    (productsList || []).filter(p => Number(p.stock_actuel) > 0).forEach(p => waSelectedProductIds.add(p.id));
+  } else if (mode === 'carreaux' || mode === 'toles' || mode === 'accessoires') {
+    waSelectedProductIds.clear();
+    (productsList || []).filter(p => getProductFamilyKey(p) === mode).forEach(p => waSelectedProductIds.add(p.id));
+  }
+  renderWaProductsPicker();
+}
+
+function updateWaSelectionBadges() {
+  const selected = (productsList || []).filter(p => waSelectedProductIds.has(p.id));
+  const badge = document.getElementById('waSelectedProductsBadge');
+  if (badge) badge.innerText = `${selected.length} sélectionné(s)`;
+  const photoSpan = document.getElementById('waSelectedPhotosCount');
+  if (photoSpan) photoSpan.innerText = selected.filter(p => Boolean(p.photo_url)).length;
+}
+
+function resolveWaVariables(templateStr, contactName = '') {
+  const compName = getCompanyDisplayName();
+  const compPhone = (companySettings && companySettings.phone) ? companySettings.phone : '';
+  const compCity = (companySettings && companySettings.city) ? companySettings.city : 'Douala';
+  return String(templateStr || '')
+    .replace(/\{CLIENT\}/g, contactName || 'cher client')
+    .replace(/\{ENTREPRISE\}/g, compName)
+    .replace(/\{TELEPHONE\}/g, compPhone || 'notre boutique')
+    .replace(/\{VILLE\}/g, compCity);
+}
+
+function onWaCatalogContactChange() {
+  const key = document.getElementById('waCatalogContactSelect')?.value || '';
+  const c = getAllWhatsappContactsList().find(x => x.key === key);
+  if (c) {
+    const ph = document.getElementById('waCatalogPhoneInput');
+    const em = document.getElementById('waCatalogEmailInput');
+    if (ph) ph.value = c.phone || '';
+    if (em) em.value = c.email || '';
+  }
+  rebuildWaCatalogMessage();
+}
+
+function buildWaCatalogText(selectedProducts, contactName = '') {
+  if (!selectedProducts || selectedProducts.length === 0) return '';
+  const incDetail = document.getElementById('waOptIncludeDetail')?.checked !== false;
+  const incGros = document.getElementById('waOptIncludeGros')?.checked !== false;
+  const incStock = document.getElementById('waOptIncludeStock')?.checked !== false;
+  const compName = getCompanyDisplayName();
+  const compPhone = (companySettings && companySettings.phone) ? ` • Tél: ${companySettings.phone}` : '';
+
+  const grouped = new Map();
+  selectedProducts.forEach(p => {
+    const catObj = (categoriesList || []).find(c => c.id === p.category_id);
+    const catName = catObj ? catObj.name : (p.category_id || 'Autres articles');
+    if (!grouped.has(catName)) grouped.set(catName, []);
+    grouped.get(catName).push(p);
+  });
+
+  const lines = [];
+  lines.push(`Bonjour${contactName ? ' ' + contactName : ''} 👋,`);
+  lines.push(`Voici notre sélection disponible chez *${compName}* :`);
+  lines.push('');
+
+  grouped.forEach((items, catName) => {
+    lines.push(`📌 *${catName.toUpperCase()}*`);
+    items.forEach(p => {
+      const originTxt = p.tile_origin ? ` (${p.tile_origin})` : '';
+      const fmtTxt = p.format ? ` — ${p.format}` : '';
+      const parts = [];
+      const det = Number(p.prix_vente_detail_ttc || p.prix_vente_ttc) || 0;
+      const gros = Number(p.prix_vente_gros_ttc) || 0;
+      if (incDetail && det > 0) parts.push(`Détail: ${det.toLocaleString()} F`);
+      if (incGros && gros > 0) parts.push(`Gros: ${gros.toLocaleString()} F`);
+      if (incStock) {
+        const q = Number(p.stock_actuel) || 0;
+        parts.push(q > 0 ? `Dispo (${q} ${p.unite_vente || ''})`.trim() : 'Sur commande');
+      }
+      lines.push(`• *${p.name}*${originTxt}${fmtTxt}${parts.length ? ' | ' + parts.join(' • ') : ''}`);
+    });
+    lines.push('');
+  });
+
+  lines.push(`💬 Répondez-nous directement ici pour négocier votre commande ou recevoir un devis !`);
+  lines.push(`— *${compName}*${compPhone}`);
+  return lines.join('\n');
+}
+
+function rebuildWaCatalogMessage() {
+  const box = document.getElementById('waCatalogMessageBox');
+  if (!box) return;
+  const selected = (productsList || []).filter(p => waSelectedProductIds.has(p.id));
+  const key = document.getElementById('waCatalogContactSelect')?.value || '';
+  const contact = getAllWhatsappContactsList().find(x => x.key === key);
+  box.value = buildWaCatalogText(selected, contact ? contact.name : '');
+}
+
+function sendWaCatalogViaWhatsapp() {
+  const text = (document.getElementById('waCatalogMessageBox')?.value || '').trim();
+  const phone = (document.getElementById('waCatalogPhoneInput')?.value || '').trim();
+  if (!text) {
+    showAppToast('Catalogue vide', 'Cochez au moins un article à gauche ou saisissez un message.', 'warning');
+    return;
+  }
+  openWhatsappUrl(phone, text);
+}
+
+function sendWaCatalogViaEmail() {
+  const text = (document.getElementById('waCatalogMessageBox')?.value || '').trim();
+  const email = (document.getElementById('waCatalogEmailInput')?.value || '').trim();
+  if (!text) {
+    showAppToast('Catalogue vide', 'Cochez au moins un article avant d\'envoyer par e-mail.', 'warning');
+    return;
+  }
+  openMailtoUrl(email, `Catalogue Matériaux — ${getCompanyDisplayName()}`, text);
+}
+
+async function dataUrlToFile(dataUrl, filename) {
+  const res = await fetch(dataUrl);
+  const blob = await res.blob();
+  return new File([blob], filename, { type: blob.type || 'image/webp' });
+}
+
+async function shareWaCatalogWithPhotos() {
+  const text = (document.getElementById('waCatalogMessageBox')?.value || '').trim();
+  const selectedWithPhotos = (productsList || []).filter(p => waSelectedProductIds.has(p.id) && p.photo_url);
+
+  if (selectedWithPhotos.length === 0) {
+    showAppToast('Aucune photo', 'Aucun des articles sélectionnés ne dispose encore d\'une photo. Ajoutez des photos depuis la fiche article dans Gestion des stocks.', 'info', 4500);
+    return;
+  }
+
+  try {
+    const files = [];
+    for (let i = 0; i < Math.min(selectedWithPhotos.length, 10); i++) {
+      const p = selectedWithPhotos[i];
+      const ext = p.photo_url.startsWith('data:image/webp') ? 'webp' : 'jpg';
+      const safeName = String(p.code || p.name || `article_${i + 1}`).replace(/[^a-zA-Z0-9_-]+/g, '_');
+      files.push(await dataUrlToFile(p.photo_url, `${safeName}.${ext}`));
+    }
+
+    if (navigator.canShare && navigator.canShare({ files })) {
+      await navigator.share({
+        title: `Catalogue ${getCompanyDisplayName()}`,
+        text: text,
+        files: files
+      });
+      return;
+    }
+
+    // Fallback PC : copier le texte + télécharger les photos prêtes à glisser dans WhatsApp Web
+    await copyTextToClipboard(text, 'Texte du catalogue copié ! Téléchargement des photos en cours pour WhatsApp Web...');
+    files.forEach(file => {
+      const url = URL.createObjectURL(file);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = file.name;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+    });
+  } catch (err) {
+    if (err && err.name !== 'AbortError') {
+      showAppToast('Partage interrompu', err.message || 'Impossible de partager les photos.', 'warning');
+    }
+  }
+}
+
+/* --- VUE 2 : MODÈLES PRÉCONFIGURÉS --- */
+let activeWaTemplateId = null;
+
+function renderWaTemplatesGrid() {
+  const grid = document.getElementById('waTemplatesGrid');
+  if (!grid) return;
+  grid.innerHTML = WA_QUICK_TEMPLATES.map(t => `
+    <button type="button" class="wa-template-card" onclick="applyWaTemplate('${t.id}')">
+      <h4>${t.icon} ${escapeDialogHtml(t.title)}</h4>
+      <p>${escapeDialogHtml(t.desc)}</p>
+    </button>
+  `).join('');
+}
+
+function applyWaTemplate(templateId) {
+  const tpl = WA_QUICK_TEMPLATES.find(t => t.id === templateId);
+  if (!tpl) return;
+  activeWaTemplateId = tpl.id;
+  const key = document.getElementById('waQuickContactSelect')?.value || '';
+  const contact = getAllWhatsappContactsList().find(x => x.key === key);
+  const subj = document.getElementById('waQuickSubjectInput');
+  const box = document.getElementById('waQuickMessageBox');
+  if (subj) subj.value = resolveWaVariables(tpl.subject, contact ? contact.name : '');
+  if (box) box.value = resolveWaVariables(tpl.body, contact ? contact.name : '');
+}
+
+function onWaQuickContactChange() {
+  const key = document.getElementById('waQuickContactSelect')?.value || '';
+  const c = getAllWhatsappContactsList().find(x => x.key === key);
+  if (c) {
+    const ph = document.getElementById('waQuickPhoneInput');
+    const em = document.getElementById('waQuickEmailInput');
+    if (ph) ph.value = c.phone || '';
+    if (em) em.value = c.email || '';
+  }
+  if (activeWaTemplateId) applyWaTemplate(activeWaTemplateId);
+}
+
+function sendWaQuickViaWhatsapp() {
+  const phone = (document.getElementById('waQuickPhoneInput')?.value || '').trim();
+  const msg = (document.getElementById('waQuickMessageBox')?.value || '').trim();
+  if (!msg) {
+    showAppToast('Message requis', 'Choisissez un modèle ou écrivez un message avant d\'envoyer.', 'warning');
+    return;
+  }
+  openWhatsappUrl(phone, msg);
+}
+
+function sendWaQuickViaEmail() {
+  const email = (document.getElementById('waQuickEmailInput')?.value || '').trim();
+  const subj = (document.getElementById('waQuickSubjectInput')?.value || '').trim() || `Message — ${getCompanyDisplayName()}`;
+  const msg = (document.getElementById('waQuickMessageBox')?.value || '').trim();
+  if (!msg) {
+    showAppToast('Message requis', 'Choisissez un modèle ou écrivez un message avant d\'envoyer.', 'warning');
+    return;
+  }
+  openMailtoUrl(email, subj, msg);
+}
+
+/* --- VUE 3 : CAMPAGNES PUB & PROMO --- */
+function getWaCampaignRecipients() {
+  const audience = document.getElementById('waCampaignAudienceSelect')?.value || 'clients_all';
+  const all = getAllWhatsappContactsList();
+  const creditClientIds = new Set(
+    (clientCreditsList || [])
+      .filter(cr => cr.statut !== 'SOLDE' && Number(cr.solde_restant_du || 0) > 0)
+      .map(cr => cr.client_id)
+      .filter(Boolean)
+  );
+
+  if (audience === 'clients_all') return all.filter(c => c.type === 'Client');
+  if (audience === 'clients_wa') return all.filter(c => c.type === 'Client' && formatWhatsappPhoneNumber(c.phone));
+  if (audience === 'clients_email') return all.filter(c => c.type === 'Client' && c.email && c.email.includes('@'));
+  if (audience === 'clients_credit') return all.filter(c => c.type === 'Client' && creditClientIds.has(c.id));
+  if (audience === 'commerciaux') return all.filter(c => c.type === 'Commercial');
+  if (audience === 'suppliers') return all.filter(c => c.type === 'Fournisseur');
+  return all;
+}
+
+function renderWaCampaignRecipients() {
+  const listEl = document.getElementById('waCampaignRecipientsList');
+  const badge = document.getElementById('waCampaignStatsBadge');
+  if (!listEl) return;
+
+  const recipients = getWaCampaignRecipients();
+  const withWa = recipients.filter(r => formatWhatsappPhoneNumber(r.phone)).length;
+  const withEmail = recipients.filter(r => r.email && r.email.includes('@')).length;
+  if (badge) badge.innerText = `${recipients.length} contact(s) • ${withWa} WA • ${withEmail} Mail`;
+
+  if (recipients.length === 0) {
+    listEl.innerHTML = '<div style="text-align:center; padding:18px; color:#64748b; font-size:12.5px;">Aucun destinataire dans cette audience.</div>';
+    return;
+  }
+
+  listEl.innerHTML = recipients.map(r => {
+    const hasWa = Boolean(formatWhatsappPhoneNumber(r.phone));
+    const hasEmail = Boolean(r.email && r.email.includes('@'));
+    const sent = waCampaignSentKeys.has(r.key);
+    return `
+      <div class="wa-item-row" style="cursor:default; justify-content:space-between; flex-wrap:wrap;">
+        <div style="flex:1; min-width:160px;">
+          <div style="font-weight:700; font-size:12.5px; color:#0f172a;">
+            ${escapeDialogHtml(r.name)}
+            <span class="status-pill gray" style="font-size:9.5px; padding:1px 5px; margin-left:4px;">${r.type}</span>
+            ${sent ? '<span class="status-pill green" style="font-size:9.5px; padding:1px 5px; margin-left:4px;">✓ Envoyé</span>' : ''}
+          </div>
+          <div style="font-size:11px; color:#64748b; margin-top:2px;">
+            ${r.phone ? `📞 ${escapeDialogHtml(r.phone)}` : 'Sans téléphone'}
+            ${r.email ? ` • ✉️ ${escapeDialogHtml(r.email)}` : ''}
+          </div>
+        </div>
+        <div style="display:flex; gap:5px; flex-shrink:0;">
+          <button type="button" class="btn btn-sm btn-success" style="padding:4px 8px; font-size:11px;" ${hasWa ? '' : 'disabled title="Aucun numéro WhatsApp"'} onclick="sendWaCampaignToOne('${r.key}')">
+            <i class="fa-brands fa-whatsapp"></i> WhatsApp
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-primary" style="padding:4px 8px; font-size:11px;" ${hasEmail ? '' : 'disabled title="Aucune adresse e-mail"'} onclick="sendEmailCampaignToOne('${r.key}')">
+            <i class="fa-solid fa-envelope"></i> Mail
+          </button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function appendSelectedCatalogToCampaign() {
+  const selected = (productsList || []).filter(p => waSelectedProductIds.has(p.id));
+  if (selected.length === 0) {
+    showAppToast('Aucun article coché', 'Cochez d\'abord des articles dans l\'onglet « Envoi Catalogue Produits ».', 'info', 4000);
+    return;
+  }
+  const box = document.getElementById('waCampaignMessageBox');
+  if (!box) return;
+  const catalogBlock = buildWaCatalogText(selected, '');
+  box.value = (box.value.trim() ? box.value.trim() + '\n\n' : '') + catalogBlock;
+  showAppToast('Articles insérés', `${selected.length} article(s) ajouté(s) au message de campagne.`, 'success', 3000);
+}
+
+function sendWaCampaignToOne(contactKey) {
+  const contact = getAllWhatsappContactsList().find(c => c.key === contactKey);
+  if (!contact || !contact.phone) return;
+  const rawMsg = (document.getElementById('waCampaignMessageBox')?.value || '').trim();
+  if (!rawMsg) {
+    showAppToast('Message vide', 'Veuillez rédiger votre texte de campagne.', 'warning');
+    return;
+  }
+  const personalized = resolveWaVariables(rawMsg, contact.name);
+  waCampaignSentKeys.add(contactKey);
+  renderWaCampaignRecipients();
+  openWhatsappUrl(contact.phone, personalized);
+}
+
+function sendEmailCampaignToOne(contactKey) {
+  const contact = getAllWhatsappContactsList().find(c => c.key === contactKey);
+  if (!contact || !contact.email) return;
+  const subj = resolveWaVariables(document.getElementById('waCampaignSubjectInput')?.value || '', contact.name);
+  const body = resolveWaVariables(document.getElementById('waCampaignMessageBox')?.value || '', contact.name);
+  waCampaignSentKeys.add(contactKey);
+  renderWaCampaignRecipients();
+  openMailtoUrl(contact.email, subj, body);
+}
+
+function launchWaCampaignBulkEmail() {
+  const recipients = getWaCampaignRecipients().filter(r => r.email && r.email.includes('@'));
+  if (recipients.length === 0) {
+    showAppToast('Aucune adresse e-mail', 'Aucun destinataire de cette audience ne possède encore d\'adresse e-mail.', 'warning', 4000);
+    return;
+  }
+  const emails = [...new Set(recipients.map(r => r.email.trim().toLowerCase()))];
+  const subj = resolveWaVariables(document.getElementById('waCampaignSubjectInput')?.value || '', '');
+  const body = resolveWaVariables(document.getElementById('waCampaignMessageBox')?.value || '', '');
+  openMailtoUrl('', subj, body, emails);
+}
+
+function copyWaCampaignEmails() {
+  const recipients = getWaCampaignRecipients().filter(r => r.email && r.email.includes('@'));
+  if (recipients.length === 0) {
+    showAppToast('Aucune adresse e-mail', 'Aucun destinataire de cette audience ne possède d\'adresse e-mail.', 'warning');
+    return;
+  }
+  const emails = [...new Set(recipients.map(r => r.email.trim().toLowerCase()))].join(', ');
+  copyTextToClipboard(emails, `${recipients.length} adresse(s) e-mail copiée(s) !`);
 }

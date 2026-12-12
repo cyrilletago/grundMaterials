@@ -12,7 +12,7 @@ const {
   buildClearSessionCookieHeader,
   generateRandomSecretHex
 } = require('./auth-crypto');
-const { DEFAULT_ROLE_PERMISSIONS } = require('./defaults');
+const { DEFAULT_ROLE_PERMISSIONS, DEFAULT_PHYSICAL_SITE, DEFAULT_REFERENTIELS } = require('./defaults');
 
 module.exports = function registerApiRoutes(app, DB, options = {}) {
 const APP_ENV = options.environment || 'production';
@@ -31,12 +31,88 @@ function getSessionSecret() {
   return generated;
 }
 
+function normalizeReferentielItem(item) {
+  if (typeof item === 'string') {
+    const t = item.trim();
+    return t ? { value: t, label: t } : null;
+  }
+  if (!item || typeof item !== 'object') return null;
+  const label = String(item.label || item.name || item.value || '').trim();
+  const value = String(item.value !== undefined && item.value !== '' ? item.value : label).trim();
+  if (!label || !value) return null;
+  return { value, label };
+}
+
+function getEffectiveReferentiels(companyOverride = null) {
+  const comp = companyOverride || DB.getCompany() || {};
+  const saved = (comp && comp.referentiels && typeof comp.referentiels === 'object') ? comp.referentiels : {};
+  const physicalSite = String(comp.physical_site || '').trim() || DEFAULT_PHYSICAL_SITE;
+  const merged = {};
+
+  Object.keys(DEFAULT_REFERENTIELS).forEach(key => {
+    const rawList = Array.isArray(saved[key]) ? saved[key] : null;
+    if (rawList && rawList.length > 0) {
+      const cleaned = rawList.map(normalizeReferentielItem).filter(Boolean);
+      merged[key] = cleaned.length > 0 ? cleaned : JSON.parse(JSON.stringify(DEFAULT_REFERENTIELS[key]));
+    } else if (key === 'storage_locations') {
+      merged[key] = [{ value: physicalSite, label: physicalSite }];
+    } else {
+      merged[key] = JSON.parse(JSON.stringify(DEFAULT_REFERENTIELS[key]));
+    }
+  });
+
+  // Filtrer d'éventuels anciens codes codés en dur si aucun lieu personnalisé n'existe
+  if (!Array.isArray(saved.storage_locations) || saved.storage_locations.length === 0) {
+    merged.storage_locations = [{ value: physicalSite, label: physicalSite }];
+  }
+  return merged;
+}
+
+function getDefaultStorageLocation(companyOverride = null) {
+  const comp = companyOverride || DB.getCompany() || {};
+  const site = String(comp.physical_site || '').trim();
+  if (site) return site;
+  const refs = getEffectiveReferentiels(comp);
+  if (refs.storage_locations && refs.storage_locations.length > 0) {
+    return refs.storage_locations[0].label || refs.storage_locations[0].value || DEFAULT_PHYSICAL_SITE;
+  }
+  return DEFAULT_PHYSICAL_SITE;
+}
+
+function resolveStorageLocation(explicitDepot, productDepot = '') {
+  const cleanExplicit = String(explicitDepot || '').trim();
+  if (cleanExplicit && cleanExplicit !== 'DEP-BONABERI' && cleanExplicit !== 'DEP-NDOKOTI') {
+    return cleanExplicit;
+  }
+  const cleanProd = String(productDepot || '').trim();
+  if (cleanProd && cleanProd !== 'DEP-BONABERI' && cleanProd !== 'DEP-NDOKOTI' && cleanProd !== 'BOUTIQUE') {
+    return cleanProd;
+  }
+  return getDefaultStorageLocation();
+}
+
+function syncDepotsFromReferentiels(storageLocations) {
+  if (!Array.isArray(storageLocations) || storageLocations.length === 0) return;
+  const nextDepots = storageLocations.map((loc, idx) => ({
+    id: loc.value || loc.label,
+    name: loc.label || loc.value,
+    type: idx === 0 ? 'magasin' : 'depot',
+    is_default_exit: idx === 0
+  }));
+  if (typeof DB.saveDepots === 'function') {
+    DB.saveDepots(nextDepots);
+  }
+}
+
 function sanitizeCompany(company) {
   if (!company) return {};
   const { _session_secret, _catalog_seeded_v1, ...safe } = company;
+  const physicalSite = String(safe.physical_site || '').trim() || DEFAULT_PHYSICAL_SITE;
   return {
     ...safe,
-    role_permissions: getEffectiveRolePermissionsMatrix(safe)
+    physical_site: physicalSite,
+    role_permissions: getEffectiveRolePermissionsMatrix(safe),
+    referentiels: getEffectiveReferentiels({ ...safe, physical_site: physicalSite })
   };
 }
 
@@ -886,16 +962,101 @@ app.put('/api/company', (req, res) => {
     return res.status(403).json({ success: false, message: "Vous n'avez pas l'autorisation de modifier les paramètres société." });
   }
 
-  const current = DB.getCompany();
+  const current = DB.getCompany() || {};
+  const prevSite = String(current.physical_site || '').trim() || DEFAULT_PHYSICAL_SITE;
   const { _session_secret: _ignore, ...incoming } = req.body || {};
   const updated = { ...current, ...incoming };
   if (current && current._session_secret) {
     updated._session_secret = current._session_secret;
   }
+
+  const nextSite = String(updated.physical_site || '').trim() || DEFAULT_PHYSICAL_SITE;
+  updated.physical_site = nextSite;
+  updated.depot_principal = nextSite;
+
+  // Synchroniser automatiquement le 1er lieu de stockage avec le site physique configuré
+  const currentRefs = getEffectiveReferentiels(updated);
+  if (incoming.physical_site !== undefined) {
+    const locs = Array.isArray(currentRefs.storage_locations) ? [...currentRefs.storage_locations] : [];
+    const idxPrev = locs.findIndex(l => l.value === prevSite || l.label === prevSite);
+    if (idxPrev >= 0) {
+      locs[idxPrev] = { value: nextSite, label: nextSite };
+    } else if (!locs.some(l => l.value === nextSite || l.label === nextSite)) {
+      locs.unshift({ value: nextSite, label: nextSite });
+    }
+    updated.referentiels = { ...currentRefs, storage_locations: locs };
+    syncDepotsFromReferentiels(locs);
+  } else if (incoming.referentiels && Array.isArray(incoming.referentiels.storage_locations)) {
+    syncDepotsFromReferentiels(currentRefs.storage_locations);
+  }
+
   DB.saveCompany(updated);
-  DB.logAudit(authUser, "PARAMETRAGE_SOCIETE", "Mise à jour des coordonnées et paramètres fiscaux", "CONFIG");
+  DB.logAudit(authUser, "PARAMETRAGE_SOCIETE", `Mise à jour des coordonnées société (Site physique: ${nextSite})`, "CONFIG");
 
   res.json({ success: true, company: sanitizeCompany(updated) });
+});
+
+app.get('/api/referentiels', (req, res) => {
+  const comp = DB.getCompany() || {};
+  res.json({
+    success: true,
+    physical_site: getDefaultStorageLocation(comp),
+    referentiels: getEffectiveReferentiels(comp),
+    defaults: DEFAULT_REFERENTIELS
+  });
+});
+
+app.put('/api/referentiels', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!userHasPermission(authUser, 'settings.company')) {
+    return res.status(403).json({ success: false, message: "Vous n'avez pas l'autorisation de modifier les listes et référentiels." });
+  }
+
+  const incoming = (req.body && req.body.referentiels && typeof req.body.referentiels === 'object') ? req.body.referentiels : null;
+  if (!incoming) {
+    return res.status(400).json({ success: false, message: "Format des listes/référentiels invalide." });
+  }
+
+  const current = DB.getCompany() || {};
+  const existingRefs = getEffectiveReferentiels(current);
+  const nextRefs = { ...existingRefs };
+
+  Object.keys(DEFAULT_REFERENTIELS).forEach(key => {
+    if (Array.isArray(incoming[key])) {
+      const cleaned = incoming[key].map(normalizeReferentielItem).filter(Boolean);
+      // Déduplication par value (insensible à la casse)
+      const seen = new Set();
+      const deduped = [];
+      cleaned.forEach(item => {
+        const k = item.value.toLowerCase();
+        if (!seen.has(k)) {
+          seen.add(k);
+          deduped.push(item);
+        }
+      });
+      if (deduped.length > 0) {
+        nextRefs[key] = deduped;
+      }
+    }
+  });
+
+  const updated = { ...current, referentiels: nextRefs };
+  if (nextRefs.storage_locations && nextRefs.storage_locations.length > 0) {
+    const primaryLoc = nextRefs.storage_locations[0].label || nextRefs.storage_locations[0].value;
+    updated.physical_site = primaryLoc;
+    updated.depot_principal = primaryLoc;
+    syncDepotsFromReferentiels(nextRefs.storage_locations);
+  }
+
+  DB.saveCompany(updated);
+  DB.logAudit(authUser, "MODIFICATION_REFERENTIELS", "Mise à jour des listes déroulantes et lieux de stockage configurables", "CONFIG");
+
+  res.json({
+    success: true,
+    referentiels: nextRefs,
+    company: sanitizeCompany(updated),
+    message: "Listes déroulantes et référentiels enregistrés et appliqués dans toute l'application."
+  });
 });
 
 // ==========================================
@@ -1039,6 +1200,12 @@ app.post('/api/products', (req, res) => {
     return res.status(400).json({ success: false, message: `Le code-barres "${finalBarcode}" est déjà attribué à un autre article.` });
   }
 
+  const rawPhoto = typeof req.body.photo_url === 'string' ? req.body.photo_url.trim() : '';
+  if (rawPhoto && (!rawPhoto.startsWith('data:image/') || rawPhoto.length > 180000)) {
+    return res.status(400).json({ success: false, message: "Format ou taille de photo non valide (utilisez l'optimiseur intégré)." });
+  }
+  const tileOrigin = (req.body.tile_origin || '').trim();
+
   const newProduct = {
     id: "ART-" + Date.now(),
     code: finalCode,
@@ -1056,7 +1223,9 @@ app.post('/api/products', (req, res) => {
     couleur: req.body.couleur || "",
     profil: req.body.profil || "",
     nuance: req.body.nuance || "",
-    origine: req.body.origine || "",
+    tile_origin: tileOrigin,
+    origine: (req.body.origine || '').trim() || (tileOrigin ? `Carreaux ${tileOrigin}` : ""),
+    photo_url: rawPhoto,
     unite_stock: req.body.unite_stock || "carton",
     unite_vente: req.body.unite_vente || "carton",
     prix_achat_ht: Number(req.body.prix_achat_ht) || 0,
@@ -1066,8 +1235,8 @@ app.post('/api/products', (req, res) => {
     prix_vente_detail_ttc: Number(req.body.prix_vente_detail_ttc || req.body.prix_vente_ttc) || Number(req.body.prix_vente_ht) * 1.1925,
     prix_vente_gros_ttc: Number(req.body.prix_vente_gros_ttc) || Math.round((Number(req.body.prix_vente_detail_ttc || req.body.prix_vente_ttc || 0) * 0.88) / 25) * 25,
     stock_actuel: Number(req.body.stock_actuel) || 0,
-    stock_mini: Number(req.body.stock_mini) || 10,
-    depot_id: req.body.depot_id || "DEP-BONABERI",
+    stock_mini: (req.body.stock_mini !== undefined && req.body.stock_mini !== '') ? Number(req.body.stock_mini) : 0,
+    depot_id: resolveStorageLocation(req.body.depot_id),
     source: "MANUEL",
     created_at: new Date().toISOString(),
     created_by: authUser ? authUser.name : "Système"
@@ -1129,14 +1298,27 @@ app.put('/api/products/:id', (req, res) => {
   }
   updatedBody.barcode_locked = true;
 
-  if (updatedBody.prix_vente_detail_ttc) {
-    updatedBody.prix_vente_ttc = Number(updatedBody.prix_vente_detail_ttc);
+  if (updatedBody.photo_url !== undefined) {
+    const cleanPhoto = typeof updatedBody.photo_url === 'string' ? updatedBody.photo_url.trim() : '';
+    if (cleanPhoto && (!cleanPhoto.startsWith('data:image/') || cleanPhoto.length > 180000)) {
+      return res.status(400).json({ success: false, message: "Photo compressée invalide ou trop volumineuse." });
+    }
+    updatedBody.photo_url = cleanPhoto;
   }
-  if (updatedBody.prix_vente_gros_ttc) {
-    updatedBody.prix_vente_gros_ttc = Number(updatedBody.prix_vente_gros_ttc);
+  if (updatedBody.tile_origin !== undefined) {
+    updatedBody.tile_origin = String(updatedBody.tile_origin || '').trim();
+    if (updatedBody.tile_origin && !updatedBody.origine) {
+      updatedBody.origine = `Carreaux ${updatedBody.tile_origin}`;
+    }
   }
-  if (updatedBody.prix_achat_ht) {
-    updatedBody.prix_achat_ht = Number(updatedBody.prix_achat_ht);
+  if (updatedBody.prix_vente_detail_ttc !== undefined) {
+    updatedBody.prix_vente_ttc = Number(updatedBody.prix_vente_detail_ttc) || 0;
+  }
+  if (updatedBody.prix_vente_gros_ttc !== undefined) {
+    updatedBody.prix_vente_gros_ttc = Number(updatedBody.prix_vente_gros_ttc) || 0;
+  }
+  if (updatedBody.prix_achat_ht !== undefined) {
+    updatedBody.prix_achat_ht = Number(updatedBody.prix_achat_ht) || 0;
   }
 
   products[index] = { ...existing, ...updatedBody };
@@ -1323,6 +1505,7 @@ app.post('/api/clients', (req, res) => {
     return res.status(400).json({ success: false, message: "Le nom du client est obligatoire." });
   }
   const phone = (req.body.phone || '').trim();
+  const email = (req.body.email || '').trim().toLowerCase();
   const niu = (req.body.niu || '').trim();
 
   if (!req.body.force_duplicate) {
@@ -1341,6 +1524,7 @@ app.post('/api/clients', (req, res) => {
     id: generateUniqueRecordId("CLI-", clients),
     name: name,
     phone: phone,
+    email: email,
     niu: niu,
     city: (req.body.city || 'Douala').trim(),
     address: (req.body.address || '').trim(),
@@ -1363,13 +1547,14 @@ app.put('/api/clients/:id', (req, res) => {
   const idx = clients.findIndex(c => c.id === req.params.id);
   if (idx === -1) return res.status(404).json({ success: false, message: "Client introuvable." });
 
-  const { name, phone, niu, city, address, credit_limit, force_duplicate } = req.body || {};
+  const { name, phone, email, niu, city, address, credit_limit, force_duplicate } = req.body || {};
   if (name !== undefined && !String(name).trim()) {
     return res.status(400).json({ success: false, message: "Le nom du client est obligatoire." });
   }
 
   const nextName = name !== undefined ? String(name).trim() : clients[idx].name;
   const nextPhone = phone !== undefined ? String(phone).trim() : (clients[idx].phone || '');
+  const nextEmail = email !== undefined ? String(email).trim().toLowerCase() : (clients[idx].email || '');
   const nextNiu = niu !== undefined ? String(niu).trim() : (clients[idx].niu || '');
 
   if (!force_duplicate) {
@@ -1392,6 +1577,7 @@ app.put('/api/clients/:id', (req, res) => {
 
   clients[idx].name = nextName;
   clients[idx].phone = nextPhone;
+  clients[idx].email = nextEmail;
   clients[idx].niu = nextNiu;
   if (city !== undefined) clients[idx].city = String(city).trim();
   if (address !== undefined) clients[idx].address = String(address).trim();
@@ -1692,7 +1878,7 @@ app.post('/api/sales/send-to-cashier', (req, res) => {
     vendeur_id: authUser ? authUser.id : "usr_vendeur_1",
     vendeur_name: authUser ? authUser.name : "Vendeur Comptoir",
     client: client || { name: "Client Comptoir Particulier" },
-    depot_id: depot_id || "DEP-BONABERI",
+    depot_id: resolveStorageLocation(depot_id),
     items: items,
     total_ht: total_ht,
     remise_fcfa: remise,
@@ -2021,7 +2207,7 @@ app.post('/api/sales/direct', (req, res) => {
         product_id: prod.id,
         product_name: prod.name,
         quantite: -dispo,
-        depot_id: prod.depot_id || "DEP-NDOKOTI",
+        depot_id: resolveStorageLocation(req.body.depot_id, prod.depot_id),
         user_name: authUser ? authUser.name : "Employée Boutique",
         reference_document: "VENTE-DIRECTE",
         motif: `Vente directe boutique à ${client ? client.name : 'Client Comptoir'} (${dispo} servi(s))`
@@ -2067,7 +2253,7 @@ app.post('/api/sales/direct', (req, res) => {
     caissier_id: authUser ? authUser.id : "usr_employe_1",
     caissier_name: authUser ? authUser.name : "Employée Boutique",
     client: client || { name: "Client Comptoir Particulier" },
-    depot_id: "BOUTIQUE",
+    depot_id: resolveStorageLocation(req.body.depot_id),
     items: splitItems,
     total_ht: total_ht,
     remise_fcfa: remise,
@@ -2105,7 +2291,7 @@ app.post('/api/sales/direct', (req, res) => {
     invoice_number: invoiceNumber,
     date_creation: nowISO,
     client: sale.client,
-    depot_id: "BOUTIQUE",
+    depot_id: resolveStorageLocation(req.body.depot_id),
     statut: total_a_commander > 0 ? "PARTIEL" : "SOLDE",
     security_pickup_code: pickupSecurityCode,
     items: exitLines,
@@ -2459,7 +2645,7 @@ app.post('/api/orders/:id/receive-supplier', (req, res) => {
       product_id: it.product_id,
       product_name: it.name,
       quantite: qty,
-      depot_id: "BOUTIQUE",
+      depot_id: resolveStorageLocation(req.body.depot_id, prod ? prod.depot_id : ''),
       user_name: authUser ? authUser.name : "Employée Boutique",
       reference_document: order.order_number,
       motif: `Réception livraison fournisseur (${order.supplier.name}) pour commande ${order.order_number}. BL Fourn: ${bl_fournisseur_ref || 'N/A'}`
@@ -2539,7 +2725,7 @@ app.post('/api/orders/:id/deliver-client', (req, res) => {
       product_id: it.product_id,
       product_name: it.name,
       quantite: -qty,
-      depot_id: "BOUTIQUE",
+      depot_id: resolveStorageLocation(req.body.depot_id, prod ? prod.depot_id : ''),
       user_name: authUser ? authUser.name : "Employée Boutique",
       reference_document: order.order_number,
       motif: `Livraison définitive commande ${order.order_number} à ${order.client.name}`
@@ -2559,7 +2745,7 @@ app.post('/api/orders/:id/deliver-client', (req, res) => {
     vendeur_name: order.created_by,
     caissier_name: authUser ? authUser.name : "Employée Boutique",
     client: order.client,
-    depot_id: "BOUTIQUE",
+    depot_id: resolveStorageLocation(req.body.depot_id),
     items: order.items,
     total_ht: order.total_ht,
     tva_montant: order.tva_montant,
@@ -2585,7 +2771,7 @@ app.post('/api/orders/:id/deliver-client', (req, res) => {
     commande_number: order.order_number,
     date_creation: nowISO,
     client: order.client,
-    depot_id: "BOUTIQUE",
+    depot_id: resolveStorageLocation(req.body.depot_id),
     statut: "SOLDE",
     security_pickup_code: "LIVRE",
     items: order.items.map(it => ({
@@ -2869,7 +3055,7 @@ app.post('/api/exits/exceptional-loss', (req, res) => {
     product_id: prod.id,
     product_name: prod.name,
     quantite: -qty,
-    depot_id: depot_id || prod.depot_id,
+    depot_id: resolveStorageLocation(depot_id, prod.depot_id),
     user_name: authUser ? authUser.name : "Magasinier / Gestionnaire",
     motif: motif,
     reference_document: "DECLASSEMENT-" + Date.now()
@@ -2949,7 +3135,7 @@ app.post('/api/stock/entry', (req, res) => {
     prix_achat_unitaire: newPriceRecorded,
     ancien_pump: oldPrice,
     nouveau_pump: newPump,
-    depot_id: depot_id || prod.depot_id,
+    depot_id: resolveStorageLocation(depot_id, prod.depot_id),
     user_name: authUser ? authUser.name : "Gestionnaire",
     reference_document: num_bl_fournisseur || "BL-FOURN",
     motif: `Réception fournisseur (${supplier_id || 'Direct'}) BL: ${num_bl_fournisseur || 'N/A'}. Nouveau PUMP: ${newPump.toLocaleString()} F (achat lot: ${newPriceRecorded.toLocaleString()} F). ${observations || ''}`
@@ -4907,7 +5093,7 @@ app.post('/api/supplier-orders/:id/receive', (req, res) => {
         product_id: prod.id,
         product_name: prod.name,
         quantite: qteRecue,
-        depot_id: prod.depot_id || "DEP-NDOKOTI",
+        depot_id: resolveStorageLocation(req.body.depot_id, prod.depot_id),
         user_name: authUser ? authUser.name : "Direction",
         reference_document: order.order_number,
         motif: `Réception commande fournisseur ${order.supplier_name}. PUMP ajusté de ${ancienPump} à ${nouveauPump} FCFA.`

@@ -100,12 +100,104 @@ const DEFAULT_ROLE_PERMISSIONS = {
   }
 };
 
+const DEFAULT_PHYSICAL_SITE = "Commissariat Barrière avant station Green Oil";
+
+const DEFAULT_REFERENTIELS = {
+  storage_locations: [
+    { value: DEFAULT_PHYSICAL_SITE, label: DEFAULT_PHYSICAL_SITE }
+  ],
+  tile_origins: [
+    { value: "Camerounais", label: "🇨🇲 Carreaux Camerounais" },
+    { value: "Italien", label: "🇮🇹 Carreaux Italiens" },
+    { value: "Chinois", label: "🇨🇳 Carreaux Chinois" },
+    { value: "Espagnol", label: "🇪🇸 Carreaux Espagnols" },
+    { value: "Indien", label: "🇮🇳 Carreaux Indiens" },
+    { value: "Turc", label: "🇹🇷 Carreaux Turcs" },
+    { value: "Autre", label: "Autre provenance" }
+  ],
+  product_units: [
+    { value: "carton", label: "Carton" },
+    { value: "feuille", label: "Feuille (Tôle)" },
+    { value: "sac", label: "Sac (Colle/Joint)" },
+    { value: "paquet", label: "Paquet (Vis/Pointes)" },
+    { value: "piece", label: "Pièce" },
+    { value: "mètre linéaire", label: "Mètre Linéaire" }
+  ],
+  loss_types: [
+    { value: "CASSE_CARREAUX", label: "Casse / Bris de carreaux" },
+    { value: "AVARIE_TOLE", label: "Tôle pliée / rayée / déformée" },
+    { value: "USAGE_BOUTIQUE", label: "Échantillon showroom / Usage boutique" }
+  ],
+  tile_calc_formats: [
+    { value: "1.44", label: "60x60 cm (1.44 m²/ctn - 4 pcs)" },
+    { value: "1.60", label: "40x40 cm (1.60 m²/ctn - 10 pcs)" },
+    { value: "1.44_faience", label: "30x60 cm Faïence (1.44 m²/ctn)" },
+    { value: "1.00", label: "30x30 cm Sol (1.00 m²/ctn)" }
+  ],
+  payment_modes: [
+    { value: "especes", label: "Espèces (Caisse boutique)" },
+    { value: "momo", label: "MTN Mobile Money" },
+    { value: "orange_money", label: "Orange Money" },
+    { value: "virement", label: "Virement Bancaire" }
+  ],
+  treasury_accounts: [
+    { value: "caisse_especes", label: "💵 Caisse Espèces Boutique" },
+    { value: "momo", label: "📱 MTN Mobile Money" },
+    { value: "orange_money", label: "🟠 Orange Money" },
+    { value: "banque_afriland", label: "🏦 Afriland First Bank" },
+    { value: "banque_bicec", label: "🏦 Banque BICEC" }
+  ],
+  cash_expense_categories: [
+    { value: "Dockers / Manutention", label: "Dockers / Manutentionnaires" },
+    { value: "Carburant Groupe", label: "Carburant Groupe Électrogène" },
+    { value: "Transport / Logistique", label: "Transport & Déplacement" },
+    { value: "Divers Boutique", label: "Fournitures / Divers Boutique" }
+  ],
+  accounting_income_categories: [
+    { value: "VENTE_MARCHANDISES", label: "Recette Vente Marchandises (Carreaux / Tôles)" },
+    { value: "RECOUVREMENT_CREANCE", label: "Recouvrement Créance / Règlement Client Antérieur" },
+    { value: "REMBOURSEMENT_FOURNISSEUR", label: "Remboursement ou Avoir Fournisseur" },
+    { value: "AUTRE_RECETTE", label: "Autre Recette d'Exploitation" }
+  ],
+  accounting_expense_categories: [
+    { value: "ACHAT_STOCK", label: "📦 Achat Stock & Approvisionnement" },
+    { value: "LOYER_BOUTIQUE", label: "🏢 Loyer Boutique & Dépôt" },
+    { value: "FONDS_COMMERCE", label: "📜 Rachat Fonds de Commerce & Droit au Bail" },
+    { value: "ECHANTILLONS_FOURNISSEUR", label: "🏗️ Échantillons & Présentoirs Usine" },
+    { value: "AMENAGEMENT_BOUTIQUE", label: "🛠️ Aménagement Showroom, Rayonnage & Peinture" },
+    { value: "FRAIS_ETABLISSEMENT", label: "⚖️ Frais Notaire, Statuts, RCCM & Légalisation" },
+    { value: "ENERGIE_EAU", label: "⚡ Énergie / Eau (ENEO / Camwater)" },
+    { value: "TRANSPORT_LOGISTIQUE", label: "🚚 Transport, Fret & Dockers" },
+    { value: "SALAIRES_AVANCES", label: "👥 Salaires & Avances" },
+    { value: "COMMISSIONS_APPORTEURS", label: "🤝 Commissions Apporteurs" },
+    { value: "IMPOTS_TAXES", label: "🏛️ Impôts & Taxes" },
+    { value: "COMMUNICATION_INTERNET", label: "📶 Communication & Internet" },
+    { value: "FRAIS_DIVERS", label: "📌 Frais Divers Boutique" }
+  ],
+  partner_expense_categories: [
+    { value: "LOYER_BOUTIQUE", label: "🏢 Loyer Boutique / Dépôt & Caution" },
+    { value: "FONDS_COMMERCE", label: "📜 Rachat Fonds de Commerce & Droit au Bail" },
+    { value: "ECHANTILLONS_FOURNISSEUR", label: "🏗️ Échantillons & Présentoirs Usine" },
+    { value: "AMENAGEMENT_BOUTIQUE", label: "🛠️ Aménagement Showroom, Rayonnage & Peinture" },
+    { value: "FRAIS_ETABLISSEMENT", label: "⚖️ Frais Juridiques, Notaire & Statuts SARL" },
+    { value: "ACHAT_STOCK", label: "📦 Achat Stock & Approvisionnement Initial" },
+    { value: "TRANSPORT_LOGISTIQUE", label: "🚚 Fret, Transport Camion & Manutention" },
+    { value: "FRAIS_DIVERS", label: "📌 Autre Frais Partenaire" }
+  ],
+  quote_validities: [
+    { value: "15", label: "15 jours (Standard Cameroun)" },
+    { value: "30", label: "30 jours (Un mois)" },
+    { value: "7", label: "7 jours (Offre promotionnelle)" }
+  ]
+};
+
 const DEFAULT_COMPANY = {
   name: "GRUND MATERIALS",
   slogan: "Spécialiste Carrelage Grand Format & Tôles Bac Alu au Cameroun",
   address: "Douala, Cameroun",
-  depot_principal: "Dépôt Principal",
-  depot_secondaire: "Showroom & Comptoir",
+  physical_site: DEFAULT_PHYSICAL_SITE,
+  depot_principal: DEFAULT_PHYSICAL_SITE,
+  depot_secondaire: "",
   phone: "+237 699 00 11 22",
   email: "direction@grundmaterials.com",
   rccm: "",
@@ -125,6 +217,7 @@ const DEFAULT_COMPANY = {
   enable_partial_exits: true,
   capital_social_fcfa: 5000000,
   role_permissions: DEFAULT_ROLE_PERMISSIONS,
+  referentiels: DEFAULT_REFERENTIELS,
   partners: [
     {
       id: "partner_1",
@@ -223,8 +316,7 @@ const DEFAULT_CATEGORIES = [
 ];
 
 const DEFAULT_DEPOTS = [
-  { id: "DEP-BONABERI", name: "Grand Dépôt Principal", type: "depot", is_default_exit: true },
-  { id: "DEP-NDOKOTI", name: "Showroom Comptoir", type: "magasin", is_default_exit: false }
+  { id: DEFAULT_PHYSICAL_SITE, name: DEFAULT_PHYSICAL_SITE, type: "magasin", is_default_exit: true }
 ];
 
 const DEFAULT_CLIENTS = [
@@ -271,6 +363,8 @@ function cloneDefault(key) {
 }
 
 module.exports = {
+  DEFAULT_PHYSICAL_SITE,
+  DEFAULT_REFERENTIELS,
   DEFAULT_ROLE_PERMISSIONS,
   DEFAULT_COLLECTIONS,
   cloneDefault
