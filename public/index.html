@@ -233,6 +233,11 @@
         <div class="top-bar-title" id="topBarTitle">Vendre</div>
       </div>
       <div class="top-bar-actions">
+        <button id="btnTopbarPosCart" type="button" class="btn btn-sm btn-primary topbar-pos-cart-btn" onclick="scrollToPosCart()" title="Aller au panier pour finaliser la vente">
+          <i class="fa-solid fa-cart-shopping"></i>
+          <span class="d-none-mobile" id="topbarPosCartLabel">Panier</span>
+          <span id="topbarPosCartCount" class="pos-cart-badge">0</span>
+        </button>
         <button id="btnOpenHelpCenter" type="button" class="btn btn-sm btn-outline-primary topbar-help-btn" onclick="openInteractiveHelpCenter()" title="Guide interactif & Aide pas-à-pas">
           <i class="fa-solid fa-graduation-cap"></i> <span class="d-none-mobile">Guide & Aide</span>
         </button>
@@ -417,44 +422,48 @@
             </div>
           </div>
 
-          <!-- Barre Prix de Référence (Détail / Gros) & Filtres Articles -->
-          <div class="card" style="padding:14px; margin-bottom:14px;">
-            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px; background:#f8fafc; border:1px solid #e2e8f0; padding:8px 12px; border-radius:6px;">
-              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                <span style="font-size:12px; font-weight:700; color:#1e293b;"><i class="fa-solid fa-tags text-primary"></i> Remplissage rapide (Réf.) :</span>
-                <div style="display:inline-flex; flex-wrap:wrap; border:1px solid #cbd5e1; border-radius:8px; overflow:hidden;">
-                  <button type="button" id="btnTariffDetail" class="btn btn-sm btn-primary" onclick="setPosTariff('DETAIL')" style="border-radius:0; font-size:11.5px; padding:5px 10px;" title="Remplir le panier avec les prix de référence Détail">
-                    <i class="fa-solid fa-user"></i> Prix Détail
-                  </button>
-                  <button type="button" id="btnTariffGros" class="btn btn-sm btn-outline-primary" onclick="setPosTariff('GROS')" style="border-radius:0; font-size:11.5px; padding:5px 10px; border:none; border-left:1px solid #cbd5e1;" title="Remplir le panier avec les prix de référence Gros">
-                    <i class="fa-solid fa-truck-moving"></i> Prix Gros
+          <!-- Catalogue Articles : En-tête sticky « Article & Format » + Filtres + Liste -->
+          <div class="card pos-catalog-card" style="padding:0; overflow:visible;">
+            <!-- Barre persistante tant qu'on parcourt Article & Format -->
+            <div class="pos-catalog-sticky-header" id="posCatalogStickyHeader">
+              <div class="pos-sticky-title-row">
+                <div style="display:flex; align-items:center; gap:7px; min-width:0;">
+                  <span style="font-weight:800; font-size:13.5px; color:#1e3a8a; white-space:nowrap;">
+                    <i class="fa-solid fa-cubes text-primary"></i> Article &amp; Format
+                  </span>
+                  <span class="status-pill blue" id="posCatalogCountBadge" style="font-size:10.5px;">0</span>
+                </div>
+                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                  <div class="pos-ref-tariff-pills" title="Tarif par défaut appliqué au panier">
+                    <button type="button" id="btnTariffDetail" class="btn btn-sm btn-primary" onclick="setPosTariff('DETAIL')" style="border-radius:7px 0 0 7px; font-size:11px; padding:4px 8px;">Détail</button>
+                    <button type="button" id="btnTariffGros" class="btn btn-sm btn-outline-primary" onclick="setPosTariff('GROS')" style="border-radius:0 7px 7px 0; font-size:11px; padding:4px 8px; border-left:none;">Gros</button>
+                  </div>
+                  <span id="activeTariffLabel" style="display:none;">Prix Détail (modifiable)</span>
+                  <button type="button" id="posInlineCartJumpBtn" class="btn btn-sm btn-success pos-inline-cart-btn" onclick="scrollToPosCart()" title="Voir le panier en bas de la page">
+                    <i class="fa-solid fa-cart-shopping"></i>
+                    <span id="posInlineCartClientName">Client 1</span>
+                    <span id="posInlineCartCount" class="pos-cart-badge-inline">0</span>
                   </button>
                 </div>
               </div>
-              <div style="font-size:11px; color:#475569;">
-                <i class="fa-solid fa-hand-holding-dollar text-primary"></i> Prix final saisi manuellement : <strong id="activeTariffLabel" style="color:#2563eb;">Prix négocié client</strong>
+
+              <div class="pos-sticky-search-row">
+                <input type="text" id="posSearchInput" class="form-control" style="flex:1; min-width:150px;" placeholder="Rechercher article, format ou code-barres..." oninput="filterPosCatalog()" onkeydown="handlePosBarcodeKeydown(event)">
+                <button type="button" class="btn btn-primary btn-sm" onclick="openCameraScanner('pos')" title="Scanner un code-barres" style="white-space:nowrap;">
+                  <i class="fa-solid fa-camera"></i> <span class="d-none-mobile">Scanner</span>
+                </button>
+                <select id="posCatSelect" class="form-control" style="width:185px;" onchange="filterPosCatalog()">
+                  <option value="all">Toutes catégories</option>
+                </select>
               </div>
             </div>
 
-            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-              <input type="text" id="posSearchInput" class="form-control" style="flex:1; min-width:180px;" placeholder="Scanner code-barres (Entrée) ou rechercher désignation / réf..." oninput="filterPosCatalog()" onkeydown="handlePosBarcodeKeydown(event)">
-              <button type="button" class="btn btn-primary btn-sm" onclick="openCameraScanner('pos')" title="Scanner un code-barres avec la caméra du téléphone ou webcam" style="white-space:nowrap;">
-                <i class="fa-solid fa-camera"></i> Scanner
-              </button>
-              <select id="posCatSelect" class="form-control" style="width:200px;" onchange="filterPosCatalog()">
-                <option value="all">Toutes catégories</option>
-                <!-- Rempli dynamiquement -->
-              </select>
-            </div>
-          </div>
-
-          <!-- Table des Articles compacte (4 colonnes — zéro scroll horizontal sur PC et cartes sur mobile) -->
-          <div class="card" style="padding:12px;">
-            <div class="table-responsive pos-catalog-scroll" style="max-height:480px; overflow-y:auto;">
+            <!-- Table des Articles compacte (4 colonnes — zéro scroll horizontal sur PC et cartes sur mobile) -->
+            <div class="table-responsive pos-catalog-scroll" style="max-height:520px; overflow-y:auto; padding:10px 12px 12px;">
               <table class="data-table pos-catalog-table" id="tablePosCatalog">
                 <thead>
                   <tr>
-                    <th style="width:44%;">Article & Format</th>
+                    <th style="width:44%;">Article &amp; Format</th>
                     <th style="width:18%;">Stock</th>
                     <th style="width:22%; text-align:right;">Prix Réf. (Détail / Gros)</th>
                     <th style="width:16%; text-align:center;">Action</th>
@@ -469,13 +478,23 @@
         </div>
 
         <!-- Colonne Droite : Panier & Encaissement Direct avec Réductions Temporaires -->
-        <div>
+        <div id="posCartCardSection">
           <div class="card pos-cart-card" style="position:sticky; top:80px;">
             <div class="card-header">
               <div class="card-title">
-                <i class="fa-solid fa-cart-shopping text-primary"></i> Panier Client en Boutique
+                <i class="fa-solid fa-cart-shopping text-primary"></i> Panier — <span id="posActiveCartHeaderName" style="color:#2563eb;">Client 1</span>
               </div>
-              <button class="btn btn-sm btn-secondary" onclick="clearPosCart()"><i class="fa-solid fa-trash"></i> Vider</button>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <button type="button" class="btn btn-sm btn-outline-primary" onclick="scrollToPosCatalog()" title="Revenir à la liste Article & Format" style="font-size:11px;">
+                  <i class="fa-solid fa-plus"></i> Articles
+                </button>
+                <button class="btn btn-sm btn-secondary" onclick="clearPosCart()"><i class="fa-solid fa-trash"></i> Vider</button>
+              </div>
+            </div>
+
+            <!-- Onglets Multi-Paniers Persistants (Client 1, Client 2...) -->
+            <div id="posCartSessionsBar" class="pos-cart-sessions-bar">
+              <!-- Généré dynamiquement -->
             </div>
 
             <!-- Bandeau Mode Création de Devis / Proforma (flux unifié avec Vente & Comptoir) -->
@@ -5447,6 +5466,81 @@
       <div class="modal-footer">
         <button type="button" class="btn btn-secondary" id="appDialogCancelBtn">Annuler</button>
         <button type="button" class="btn btn-primary" id="appDialogConfirmBtn">Confirmer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ====================================================================
+       MODAL AJOUT RAPIDE AU PANIER (STYLE E-COMMERCE / AMAZON)
+       ==================================================================== -->
+  <div id="modalPosQuickAdd" class="modal-backdrop" style="display:none; z-index:2400;">
+    <div class="modal-content" style="max-width:460px;">
+      <div class="modal-header" style="background:linear-gradient(135deg, #eff6ff 0%, #f0f9ff 100%);">
+        <div class="modal-title" style="display:flex; align-items:center; gap:8px;">
+          <i class="fa-solid fa-cart-plus text-primary"></i>
+          <span>Ajouter au panier</span>
+        </div>
+        <button type="button" class="btn btn-sm btn-secondary" onclick="closePosQuickAddModal()" aria-label="Fermer">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="qaProductId">
+        <div style="display:flex; align-items:center; gap:12px; margin-bottom:14px; padding-bottom:10px; border-bottom:1px solid #e2e8f0;">
+          <img id="qaProductThumb" src="" alt="" class="prod-thumb-sm" style="display:none; width:54px; height:54px; border-radius:10px; object-fit:cover;">
+          <div style="flex:1; min-width:0;">
+            <div id="qaProductName" style="font-weight:800; font-size:14.5px; color:#0f172a; line-height:1.3;">Article</div>
+            <div id="qaProductMeta" style="font-size:11.5px; color:#64748b; margin-top:3px;">Format • Stock</div>
+          </div>
+        </div>
+
+        <!-- Quantité avec boutons +/- confortables au doigt -->
+        <div class="form-group">
+          <label class="form-label">Quantité (<span id="qaProductUnit">unité</span>) :</label>
+          <div class="qa-qty-stepper">
+            <button type="button" class="btn btn-secondary qa-step-btn" onclick="stepPosQuickAddQty(-1)" aria-label="Diminuer">
+              <i class="fa-solid fa-minus"></i>
+            </button>
+            <input type="number" id="qaQtyInput" class="form-control" value="1" min="0.1" step="any" style="text-align:center; font-size:16px; font-weight:800;" oninput="updatePosQuickAddPreview()">
+            <button type="button" class="btn btn-primary qa-step-btn" onclick="stepPosQuickAddQty(1)" aria-label="Augmenter">
+              <i class="fa-solid fa-plus"></i>
+            </button>
+          </div>
+        </div>
+
+        <!-- Prix unitaire négocié (Détail par défaut) + Boutons Détail & Gros DIRECTEMENT EN BAS -->
+        <div class="form-group" style="margin-top:12px;">
+          <label class="form-label">Prix de vente négocié unitaire (FCFA) :</label>
+          <input type="number" id="qaPriceInput" class="form-control" min="1" step="1" style="font-size:16px; font-weight:800; text-align:right; color:#1e3a8a;" placeholder="Prix négocié" oninput="updatePosQuickAddPreview()">
+          <div class="qa-tariff-buttons-below">
+            <button type="button" id="btnQaDetail" class="btn btn-sm btn-primary" onclick="selectPosQuickAddTariff('DETAIL')">
+              <i class="fa-solid fa-tag"></i> Détail : <span id="qaDetailRefLabel">0 F</span>
+            </button>
+            <button type="button" id="btnQaGros" class="btn btn-sm btn-outline-success" onclick="selectPosQuickAddTariff('GROS')">
+              <i class="fa-solid fa-boxes-stacked"></i> Gros : <span id="qaGrosRefLabel">0 F</span>
+            </button>
+          </div>
+          <div id="qaLossWarn" class="pos-loss-warn" style="display:none; margin-top:6px;">
+            <i class="fa-solid fa-triangle-exclamation"></i> Attention : prix inférieur au coût d'achat (<span id="qaBuyPriceRef">0</span> F)
+          </div>
+        </div>
+
+        <!-- Aperçu Total Ligne -->
+        <div style="display:flex; justify-content:space-between; align-items:center; background:#f0f9ff; border:1px solid #bae6fd; padding:10px 12px; border-radius:10px; margin-top:12px;">
+          <span style="font-size:12.5px; font-weight:700; color:#0c4a6e;">Total pour cet article :</span>
+          <strong id="qaLineTotalPreview" style="font-size:16px; font-weight:800; color:#1e3a8a;">0 FCFA</strong>
+        </div>
+      </div>
+      <div class="modal-footer" style="display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+        <button type="button" class="btn btn-secondary" onclick="closePosQuickAddModal()">Annuler</button>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-outline-primary" onclick="confirmPosQuickAdd(true)" title="Ajouter et descendre directement au panier">
+            <i class="fa-solid fa-cart-shopping"></i> Ajouter &amp; Panier
+          </button>
+          <button type="button" class="btn btn-success" onclick="confirmPosQuickAdd(false)">
+            <i class="fa-solid fa-check"></i> Confirmer l'ajout
+          </button>
+        </div>
       </div>
     </div>
   </div>

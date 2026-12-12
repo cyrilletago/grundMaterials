@@ -3388,11 +3388,29 @@ body {
     max-width: 100% !important;
   }
 
-  /* Catalogue Vente en cartes 2x2 sans scroll horizontal */
+  /* Catalogue Vente en cartes 2x2 : scroll naturel de la page pour que la barre sticky « Article & Format » reste persistante */
   .pos-catalog-scroll {
-    max-height: 520px !important;
+    max-height: none !important;
+    overflow-y: visible !important;
     overflow-x: hidden !important;
     border: none !important;
+    padding: 8px 10px 12px !important;
+  }
+
+  .pos-catalog-sticky-header {
+    top: 54px !important;
+    z-index: 950 !important;
+    border-radius: 12px 12px 0 0;
+  }
+
+  .pos-sticky-search-row {
+    gap: 6px !important;
+  }
+
+  .pos-sticky-search-row select,
+  .pos-sticky-search-row .ss-wrapper {
+    width: 100% !important;
+    flex: 1 1 100% !important;
   }
 
   .pos-catalog-table thead {
@@ -4841,4 +4859,204 @@ body.guide-hotspots-hidden .guide-hotspot-dot {
   .guide-spotlight-popover {
     padding: 12px 13px;
   }
+}
+
+/* ==========================================================================
+   VENTE STYLE E-COMMERCE : BARRE STICKY ARTICLE & FORMAT, PANIER FLOTTANT & MULTI-PANIERS
+   ========================================================================== */
+.topbar-pos-cart-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 800;
+  position: relative;
+}
+
+.pos-cart-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #ef4444;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.pos-cart-badge-inline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.25);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+@keyframes posCartBump {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.18); }
+  100% { transform: scale(1); }
+}
+
+.cart-bump {
+  animation: posCartBump 0.35s ease;
+}
+
+.pos-catalog-sticky-header {
+  position: sticky;
+  top: 64px;
+  z-index: 20;
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+  border-bottom: 1.5px solid #dbeafe;
+  padding: 10px 12px;
+  border-radius: 14px 14px 0 0;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+}
+
+.pos-sticky-title-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.pos-sticky-search-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.pos-ref-tariff-pills {
+  display: inline-flex;
+  align-items: center;
+}
+
+.pos-inline-cart-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px !important;
+  font-size: 11.5px !important;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* Barre multi-paniers persistants (Client 1, Client 2...) */
+.pos-cart-sessions-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  padding: 7px 9px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+
+.pos-cart-session-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.pos-cart-session-pill.active {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.25);
+}
+
+.pos-cart-session-pill .pill-count {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.12);
+}
+
+.pos-cart-session-pill.active .pill-count {
+  background: rgba(255, 255, 255, 0.25);
+}
+
+/* Prix Final + boutons Détail / Gros directement EN BAS du champ prix */
+.pos-price-cell-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  align-items: stretch;
+}
+
+.pos-price-chips-below {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.pos-price-chips-below .pos-ref-price-chip {
+  flex: 1 1 auto;
+  justify-content: center;
+  padding: 3px 6px;
+  font-size: 10px;
+}
+
+.pos-ref-price-chip.detail.is-selected {
+  background: #2563eb;
+  color: #ffffff;
+  border-color: #2563eb;
+}
+
+.pos-ref-price-chip.gros.is-selected {
+  background: #16a34a;
+  color: #ffffff;
+  border-color: #16a34a;
+}
+
+/* Modale Ajout Rapide style Amazon */
+.qa-qty-stepper {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.qa-step-btn {
+  width: 44px;
+  height: 42px;
+  padding: 0 !important;
+  justify-content: center;
+  font-size: 15px;
+  flex-shrink: 0;
+}
+
+.qa-tariff-buttons-below {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.qa-tariff-buttons-below .btn {
+  justify-content: center;
+  font-size: 12px;
+  padding: 7px 8px;
 }

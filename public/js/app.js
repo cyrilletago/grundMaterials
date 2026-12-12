@@ -2884,7 +2884,14 @@ function switchTab(tabId, preserveSubView = false) {
   };
   document.getElementById('topBarTitle').innerText = titles[tabId] || getCompanyDisplayName();
 
-  if (tabId === 'tab-pos') loadPosCatalog();
+  // Afficher le bouton Panier dans la topbar uniquement sur l'écran Vendre
+  const topbarCartBtn = document.getElementById('btnTopbarPosCart');
+  if (topbarCartBtn) topbarCartBtn.style.display = (tabId === 'tab-pos') ? 'inline-flex' : 'none';
+
+  if (tabId === 'tab-pos') {
+    loadPosCatalog();
+    if (typeof initPosCartSessionsIfNeeded === 'function') initPosCartSessionsIfNeeded();
+  }
   if (tabId === 'tab-orders') loadSupplierOrders();
   if (tabId === 'tab-commerciaux') loadCommerciaux();
   if (tabId === 'tab-quotes') loadQuotes();
@@ -4898,6 +4905,7 @@ async function loadPosCatalog() {
   if (res.success && res.products) {
     productsList = res.products;
     populateCategorySelects();
+    if (typeof initPosCartSessionsIfNeeded === 'function') initPosCartSessionsIfNeeded();
     renderPosCatalog(productsList);
     populateProductSelects();
     checkStockAlerts();
@@ -5032,6 +5040,9 @@ function renderPosCatalog(products) {
   const tbody = document.getElementById('tbodyPosCatalog');
   tbody.innerHTML = '';
 
+  const countBadge = document.getElementById('posCatalogCountBadge');
+  if (countBadge) countBadge.innerText = `${(products || []).length}`;
+
   products.forEach(p => {
     const stockQty = Number(p.stock_actuel) || 0;
     const stockMin = Number(p.stock_mini) || 0;
@@ -5053,6 +5064,10 @@ function renderPosCatalog(products) {
     const detailTtc = Number(p.prix_vente_detail_ttc || p.prix_vente_ttc) || 0;
     const grosTtc = Number(p.prix_vente_gros_ttc) || (detailTtc > 0 ? Math.round((detailTtc * 0.88) / 25) * 25 : 0);
     const specTxt = p.format || p.epaisseur || '';
+    const inCart = currentPosCart.find(it => it.product_id === p.id);
+    const inCartBadge = inCart
+      ? `<span class="status-pill blue" style="font-size:9.5px; padding:1px 6px; margin-left:5px;">🛒 ${inCart.quantite}</span>`
+      : '';
 
     const priceHtml = (detailTtc > 0 || grosTtc > 0)
       ? `<div style="font-weight:800; color:#1e3a8a; white-space:nowrap;">${detailTtc > 0 ? detailTtc.toLocaleString() + ' F' : '—'}</div>
@@ -5065,7 +5080,7 @@ function renderPosCatalog(products) {
         <div style="display:flex; align-items:center; gap:8px;">
           ${p.photo_url ? `<img src="${p.photo_url}" class="prod-thumb-sm" alt="" onclick="event.stopPropagation(); openProductPhotoLightbox('${p.photo_url}', '${String(p.name || '').replace(/'/g, "\\'")}')" style="cursor:zoom-in;">` : ''}
           <div style="min-width:0;">
-            <strong style="display:block; line-height:1.25;">${escapeDialogHtml(p.name)}</strong>
+            <strong style="display:block; line-height:1.25;">${escapeDialogHtml(p.name)}${inCartBadge}</strong>
             <small style="color:#64748b; font-size:11px;">${escapeDialogHtml(p.code)}${specTxt ? ' • ' + escapeDialogHtml(specTxt) : ''}${p.tile_origin ? ' • ' + escapeDialogHtml(p.tile_origin) : ''}</small>
           </div>
         </div>
@@ -5073,8 +5088,8 @@ function renderPosCatalog(products) {
       <td data-label="Stock">${stockBadge}</td>
       <td data-label="Prix Réf. (FCFA)" style="text-align:right; line-height:1.35;">${priceHtml}</td>
       <td class="pos-action-cell" style="text-align:center;">
-        <button class="btn btn-sm ${isOut ? 'btn-outline-primary' : 'btn-primary'} btn-pos-servir" onclick="addToPosCart('${p.id}')" title="${isOut ? 'Stock non disponible — ajoutable au devis ou en commande usine' : 'Ajouter au panier'}">
-          <i class="fa-solid fa-plus"></i> ${isOut ? 'Ajouter' : 'Servir'}
+        <button class="btn btn-sm ${isOut ? 'btn-outline-primary' : 'btn-primary'} btn-pos-servir" onclick="openPosQuickAddModal('${p.id}')" title="Choisir la quantité et le prix avant d'ajouter au panier">
+          <i class="fa-solid fa-cart-plus"></i> ${inCart ? 'Ajouter +' : (isOut ? 'Ajouter' : 'Ajouter')}
         </button>
       </td>
     `;
@@ -5082,17 +5097,388 @@ function renderPosCatalog(products) {
   });
 }
 
-function addToPosCart(productId) {
+/* ==========================================================================
+   PANIERS PERSISTANTS MULTI-CLIENTS (Client 1, Client 2...) & AJOUT STYLE AMAZON
+   ========================================================================== */
+const POS_CARTS_STORAGE_KEY = 'gm_pos_carts_v1';
+let posCartSessions = [];
+let activePosCartSessionId = null;
+let posCartSessionsLoaded = false;
+
+function getTheoreticalClientLabel(num) {
+  return `Client ${num}`;
+}
+
+function getNextTheoreticalClientNumber() {
+  const used = new Set(posCartSessions.map(s => Number(s.num) || 0));
+  let n = 1;
+  while (used.has(n)) n++;
+  return n;
+}
+
+function getActivePosCartSession() {
+  if (!posCartSessions.length) {
+    posCartSessions = [{
+      id: 'cart_1',
+      num: 1,
+      defaultLabel: 'Client 1',
+      clientId: '',
+      clientName: '',
+      items: [],
+      discount: 0,
+      discountMotif: ''
+    }];
+    activePosCartSessionId = 'cart_1';
+  }
+  let s = posCartSessions.find(x => x.id === activePosCartSessionId);
+  if (!s) {
+    s = posCartSessions[0];
+    activePosCartSessionId = s.id;
+  }
+  return s;
+}
+
+function getPosCartSessionDisplayName(sess) {
+  if (!sess) return 'Client 1';
+  if (sess.clientName && sess.clientName.trim()) return sess.clientName.trim();
+  return sess.defaultLabel || getTheoreticalClientLabel(sess.num || 1);
+}
+
+function savePosCartSessionsToStorage() {
+  try {
+    localStorage.setItem(POS_CARTS_STORAGE_KEY, JSON.stringify({
+      activeId: activePosCartSessionId,
+      sessions: posCartSessions
+    }));
+  } catch (_) {}
+}
+
+function initPosCartSessionsIfNeeded() {
+  if (posCartSessionsLoaded) {
+    renderPosCartSessionsBar();
+    updatePosCartHeaderBadges(false);
+    return;
+  }
+  posCartSessionsLoaded = true;
+  try {
+    const raw = localStorage.getItem(POS_CARTS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.sessions) && parsed.sessions.length > 0) {
+        posCartSessions = parsed.sessions;
+        activePosCartSessionId = parsed.activeId || posCartSessions[0].id;
+      }
+    }
+  } catch (_) {}
+
+  const active = getActivePosCartSession();
+  currentPosCart = Array.isArray(active.items) ? active.items : [];
+  const discEl = document.getElementById('posDiscountInput');
+  const motifEl = document.getElementById('posDiscountMotifInput');
+  if (discEl) discEl.value = active.discount || 0;
+  if (motifEl) motifEl.value = active.discountMotif || '';
+  if (active.clientId) {
+    const sel = document.getElementById('posClientSelect');
+    if (sel && [...sel.options].some(o => o.value === active.clientId)) {
+      sel.value = active.clientId;
+    }
+  }
+  renderPosCart();
+}
+
+function syncActivePosCartToStore(triggerBump = false) {
+  const sess = getActivePosCartSession();
+  sess.items = Array.isArray(currentPosCart) ? currentPosCart : [];
+  sess.discount = Number(document.getElementById('posDiscountInput')?.value) || 0;
+  sess.discountMotif = document.getElementById('posDiscountMotifInput')?.value || '';
+
+  const sel = document.getElementById('posClientSelect');
+  if (sel && sel.value && sel.value !== 'CLI-001') {
+    sess.clientId = sel.value;
+    const opt = sel.options[sel.selectedIndex];
+    const cleanText = opt ? String(opt.textContent || '').split('(')[0].split('—')[0].trim() : '';
+    sess.clientName = cleanText || '';
+  } else {
+    sess.clientId = '';
+    sess.clientName = '';
+  }
+
+  savePosCartSessionsToStorage();
+  renderPosCartSessionsBar();
+  updatePosCartHeaderBadges(triggerBump);
+}
+
+function renderPosCartSessionsBar() {
+  const bar = document.getElementById('posCartSessionsBar');
+  if (!bar) return;
+  const active = getActivePosCartSession();
+  const pillsHtml = posCartSessions.map(s => {
+    const isAct = s.id === active.id;
+    const count = (s.items || []).length;
+    const label = getPosCartSessionDisplayName(s);
+    const shortLabel = label.length > 20 ? label.slice(0, 19) + '…' : label;
+    return `
+      <button type="button" class="pos-cart-session-pill ${isAct ? 'active' : ''}" onclick="switchPosCartSession('${s.id}')" title="${escapeHtmlAttr(label)}">
+        <i class="fa-solid fa-user"></i>
+        <span>${escapeHtml(shortLabel)}</span>
+        <span class="pill-count">${count}</span>
+      </button>
+    `;
+  }).join('');
+
+  const nextNum = getNextTheoreticalClientNumber();
+  bar.innerHTML = `
+    ${pillsHtml}
+    <button type="button" class="btn btn-sm btn-outline-primary" style="padding:3px 8px; font-size:11px; border-radius:999px;" onclick="createNewPosCartSession()" title="Mettre ce panier en attente et démarrer un nouveau client">
+      <i class="fa-solid fa-plus"></i> Client ${nextNum}
+    </button>
+  `;
+}
+
+function createNewPosCartSession() {
+  syncActivePosCartToStore(false);
+  const num = getNextTheoreticalClientNumber();
+  const newSess = {
+    id: 'cart_' + Date.now(),
+    num,
+    defaultLabel: getTheoreticalClientLabel(num),
+    clientId: '',
+    clientName: '',
+    items: [],
+    discount: 0,
+    discountMotif: ''
+  };
+  posCartSessions.push(newSess);
+  switchPosCartSession(newSess.id);
+  showAppToast(`Nouveau panier : ${newSess.defaultLabel}`, 'Le panier précédent reste sauvegardé. Vous pouvez basculer entre vos clients à tout moment.', 'info', 3000);
+}
+
+function switchPosCartSession(sessionId) {
+  if (activePosCartSessionId && activePosCartSessionId !== sessionId) {
+    const prev = posCartSessions.find(s => s.id === activePosCartSessionId);
+    if (prev) {
+      prev.items = Array.isArray(currentPosCart) ? currentPosCart : [];
+      prev.discount = Number(document.getElementById('posDiscountInput')?.value) || 0;
+      prev.discountMotif = document.getElementById('posDiscountMotifInput')?.value || '';
+    }
+  }
+  const target = posCartSessions.find(s => s.id === sessionId);
+  if (!target) return;
+  activePosCartSessionId = target.id;
+  currentPosCart = Array.isArray(target.items) ? target.items : [];
+
+  const discEl = document.getElementById('posDiscountInput');
+  const motifEl = document.getElementById('posDiscountMotifInput');
+  if (discEl) discEl.value = target.discount || 0;
+  if (motifEl) motifEl.value = target.discountMotif || '';
+
+  const sel = document.getElementById('posClientSelect');
+  if (sel) {
+    if (target.clientId && [...sel.options].some(o => o.value === target.clientId)) {
+      sel.value = target.clientId;
+    } else if ([...sel.options].some(o => o.value === 'CLI-001')) {
+      sel.value = 'CLI-001';
+    } else {
+      sel.selectedIndex = 0;
+    }
+  }
+
+  savePosCartSessionsToStorage();
+  renderPosCart();
+  filterPosCatalog();
+}
+
+function updatePosCartHeaderBadges(triggerBump = false) {
+  const sess = getActivePosCartSession();
+  const displayName = getPosCartSessionDisplayName(sess);
+  const linesCount = currentPosCart.length;
+
+  const topCount = document.getElementById('topbarPosCartCount');
+  const topLabel = document.getElementById('topbarPosCartLabel');
+  const inlineCount = document.getElementById('posInlineCartCount');
+  const inlineName = document.getElementById('posInlineCartClientName');
+  const headerName = document.getElementById('posActiveCartHeaderName');
+
+  if (topCount) topCount.innerText = linesCount;
+  if (topLabel) topLabel.innerText = displayName.length > 14 ? displayName.slice(0, 13) + '…' : displayName;
+  if (inlineCount) inlineCount.innerText = linesCount;
+  if (inlineName) inlineName.innerText = displayName.length > 14 ? displayName.slice(0, 13) + '…' : displayName;
+  if (headerName) headerName.innerText = displayName;
+
+  if (triggerBump) {
+    ['btnTopbarPosCart', 'posInlineCartJumpBtn'].forEach(id => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.classList.remove('cart-bump');
+      void el.offsetWidth;
+      el.classList.add('cart-bump');
+    });
+  }
+}
+
+function scrollToPosCart() {
+  const el = document.getElementById('posCartCardSection');
+  if (!el) return;
+  const y = el.getBoundingClientRect().top + window.scrollY - 64;
+  window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
+}
+
+function scrollToPosCatalog() {
+  const el = document.getElementById('posCatalogStickyHeader');
+  if (!el) return;
+  const y = el.getBoundingClientRect().top + window.scrollY - 64;
+  window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
+}
+
+/* --- MODALE AJOUT RAPIDE STYLE AMAZON (QUANTITÉ + PRIX DÉTAIL PAR DÉFAUT + BOUTONS EN BAS) --- */
+let qaActiveProduct = null;
+
+function openPosQuickAddModal(productId) {
+  const prod = productsList.find(p => p.id === productId);
+  if (!prod) return;
+  qaActiveProduct = prod;
+
+  const detailTtc = Number(prod.prix_vente_detail_ttc || prod.prix_vente_ttc) || 0;
+  const grosTtc = Number(prod.prix_vente_gros_ttc) || (detailTtc > 0 ? Math.round((detailTtc * 0.88) / 25) * 25 : 0);
+  const stockQty = Number(prod.stock_actuel) || 0;
+  const existing = currentPosCart.find(it => it.product_id === productId);
+
+  document.getElementById('qaProductId').value = prod.id;
+  document.getElementById('qaProductName').innerText = prod.name || 'Article';
+  const specTxt = prod.format || prod.epaisseur || '';
+  const inCartTxt = existing ? ` • Déjà ${existing.quantite} au panier` : '';
+  document.getElementById('qaProductMeta').innerText =
+    `${prod.code || ''}${specTxt ? ' • ' + specTxt : ''} • Stock: ${stockQty > 0 ? stockQty + ' ' + (prod.unite_stock || '') : 'Sur commande'}${inCartTxt}`;
+  document.getElementById('qaProductUnit').innerText = prod.unite_vente || prod.unite_stock || 'unité';
+
+  const thumb = document.getElementById('qaProductThumb');
+  if (thumb) {
+    if (prod.photo_url) {
+      thumb.src = prod.photo_url;
+      thumb.style.display = 'block';
+    } else {
+      thumb.style.display = 'none';
+    }
+  }
+
+  document.getElementById('qaQtyInput').value = 1;
+  // Par défaut : prix de détail (ou le prix déjà négocié dans le panier si l'article y est déjà)
+  const defaultPrice = (existing && Number(existing.prix_unitaire_ttc) > 0)
+    ? Number(existing.prix_unitaire_ttc)
+    : (currentPosTariff === 'GROS' && grosTtc > 0 ? grosTtc : detailTtc);
+
+  document.getElementById('qaPriceInput').value = defaultPrice > 0 ? defaultPrice : '';
+  document.getElementById('qaDetailRefLabel').innerText = detailTtc > 0 ? `${detailTtc.toLocaleString()} F` : 'N/A';
+  document.getElementById('qaGrosRefLabel').innerText = grosTtc > 0 ? `${grosTtc.toLocaleString()} F` : 'N/A';
+  document.getElementById('btnQaDetail').disabled = !(detailTtc > 0);
+  document.getElementById('btnQaGros').disabled = !(grosTtc > 0);
+
+  updatePosQuickAddPreview();
+  document.getElementById('modalPosQuickAdd').style.display = 'flex';
+}
+
+function closePosQuickAddModal() {
+  const modal = document.getElementById('modalPosQuickAdd');
+  if (modal) modal.style.display = 'none';
+  qaActiveProduct = null;
+}
+
+function stepPosQuickAddQty(delta) {
+  const input = document.getElementById('qaQtyInput');
+  if (!input) return;
+  const cur = parseFloat(input.value) || 0;
+  const next = Math.max(1, Math.round((cur + delta) * 100) / 100);
+  input.value = next;
+  updatePosQuickAddPreview();
+}
+
+function selectPosQuickAddTariff(mode) {
+  if (!qaActiveProduct) return;
+  const detailTtc = Number(qaActiveProduct.prix_vente_detail_ttc || qaActiveProduct.prix_vente_ttc) || 0;
+  const grosTtc = Number(qaActiveProduct.prix_vente_gros_ttc) || (detailTtc > 0 ? Math.round((detailTtc * 0.88) / 25) * 25 : 0);
+  const price = mode === 'GROS' ? grosTtc : detailTtc;
+  if (price > 0) {
+    document.getElementById('qaPriceInput').value = price;
+    updatePosQuickAddPreview();
+  }
+}
+
+function updatePosQuickAddPreview() {
+  if (!qaActiveProduct) return;
+  const qty = parseFloat(document.getElementById('qaQtyInput')?.value) || 0;
+  const price = parseFloat(document.getElementById('qaPriceInput')?.value) || 0;
+  const detailTtc = Number(qaActiveProduct.prix_vente_detail_ttc || qaActiveProduct.prix_vente_ttc) || 0;
+  const grosTtc = Number(qaActiveProduct.prix_vente_gros_ttc) || (detailTtc > 0 ? Math.round((detailTtc * 0.88) / 25) * 25 : 0);
+  const buyRef = Number(qaActiveProduct.prix_achat_ht) || 0;
+
+  const btnDet = document.getElementById('btnQaDetail');
+  const btnGros = document.getElementById('btnQaGros');
+  if (btnDet) btnDet.className = (detailTtc > 0 && Math.round(price) === Math.round(detailTtc)) ? 'btn btn-sm btn-primary' : 'btn btn-sm btn-outline-primary';
+  if (btnGros) btnGros.className = (grosTtc > 0 && Math.round(price) === Math.round(grosTtc)) ? 'btn btn-sm btn-success' : 'btn btn-sm btn-outline-success';
+
+  const warnEl = document.getElementById('qaLossWarn');
+  const buySpan = document.getElementById('qaBuyPriceRef');
+  if (warnEl) {
+    const isBelow = buyRef > 0 && price > 0 && price < buyRef;
+    warnEl.style.display = isBelow ? 'inline-block' : 'none';
+    if (buySpan) buySpan.innerText = buyRef.toLocaleString();
+  }
+
+  const totalEl = document.getElementById('qaLineTotalPreview');
+  if (totalEl) {
+    const tot = Math.round(qty * price);
+    totalEl.innerText = (qty > 0 && price > 0) ? `${tot.toLocaleString()} FCFA` : '—';
+  }
+}
+
+function confirmPosQuickAdd(goToCartAfter = false) {
+  if (!qaActiveProduct) return;
+  const prod = qaActiveProduct;
+  const qty = parseFloat(document.getElementById('qaQtyInput')?.value) || 0;
+  const price = Math.round(parseFloat(document.getElementById('qaPriceInput')?.value) || 0);
+
+  if (qty <= 0) {
+    showAppToast('Quantité invalide', 'Veuillez indiquer une quantité positive.', 'warning', 2500);
+    return;
+  }
+
+  addToPosCart(prod.id, qty, price);
+  closePosQuickAddModal();
+
+  const sessName = getPosCartSessionDisplayName(getActivePosCartSession());
+  showAppToast(
+    `Ajouté au panier (${sessName})`,
+    `+${qty} × ${prod.name}${price > 0 ? ' à ' + price.toLocaleString() + ' F' : ''} — ${currentPosCart.length} article(s) dans le panier.`,
+    'success',
+    2600
+  );
+
+  if (goToCartAfter) {
+    scrollToPosCart();
+  }
+}
+
+function addToPosCart(productId, customQty = 1, customPriceTtc = null) {
   const prod = productsList.find(p => p.id === productId);
   if (!prod) return;
 
   const detailTtc = Number(prod.prix_vente_detail_ttc || prod.prix_vente_ttc) || 0;
-  const grosTtc = Number(prod.prix_vente_gros_ttc) || Math.round((detailTtc * 0.88) / 25) * 25;
+  const grosTtc = Number(prod.prix_vente_gros_ttc) || (detailTtc > 0 ? Math.round((detailTtc * 0.88) / 25) * 25 : 0);
+  const tvaFactor = getPosTvaFactor();
+  const qtyToAdd = Math.max(0.1, Number(customQty) || 1);
+
+  // Prix par défaut = Prix de détail (sauf si prix négocié fourni ou tarif Gros actif)
+  const resolvedPrice = (customPriceTtc !== null && Number(customPriceTtc) > 0)
+    ? Math.round(Number(customPriceTtc))
+    : (currentPosTariff === 'GROS' && grosTtc > 0 ? grosTtc : detailTtc);
 
   const existing = currentPosCart.find(it => it.product_id === productId);
-  let focusNewIdx = -1;
   if (existing) {
-    existing.quantite += 1;
+    existing.quantite = Math.round(((Number(existing.quantite) || 0) + qtyToAdd) * 100) / 100;
+    if (customPriceTtc !== null && Number(customPriceTtc) > 0) {
+      existing.prix_unitaire_ttc = resolvedPrice;
+      existing.prix_unitaire_ht = Math.round(resolvedPrice / tvaFactor);
+    }
   } else {
     currentPosCart.push({
       product_id: prod.id,
@@ -5100,28 +5486,20 @@ function addToPosCart(productId) {
       name: prod.name,
       format: prod.format || prod.epaisseur || "",
       unite_vente: prod.unite_vente || prod.unite_stock || "unité",
-      tariff: 'NEGOCIE',
+      tariff: (grosTtc > 0 && resolvedPrice === grosTtc) ? 'GROS' : 'DETAIL',
       prix_ref_detail_ttc: detailTtc,
       prix_ref_gros_ttc: grosTtc,
       prix_achat_ht: Number(prod.prix_achat_ht) || 0,
-      prix_unitaire_ht: 0,
-      prix_unitaire_ttc: '',
-      quantite: 1,
+      prix_unitaire_ht: resolvedPrice > 0 ? Math.round(resolvedPrice / tvaFactor) : 0,
+      prix_unitaire_ttc: resolvedPrice > 0 ? resolvedPrice : '',
+      quantite: qtyToAdd,
       stock_dispo: Number(prod.stock_actuel) || 0
     });
-    focusNewIdx = currentPosCart.length - 1;
   }
 
-  renderPosCart();
-
-  // Placer le curseur dans le champ prix négocié du nouvel article pour saisie manuelle immédiate
-  if (focusNewIdx >= 0) {
-    const priceInput = document.getElementById(`posPriceInput_${focusNewIdx}`);
-    if (priceInput) {
-      priceInput.focus();
-      priceInput.select();
-    }
-  }
+  // On ne saute PAS vers le panier : on reste sur Article & Format, et on fait rebondir le badge Panier !
+  renderPosCart(true);
+  filterPosCatalog();
 }
 
 function updateCartUnitPrice(productId, rawVal, idx) {
@@ -5160,6 +5538,7 @@ function updateCartUnitPrice(productId, rawVal, idx) {
   }
 
   updatePosTotals();
+  syncActivePosCartToStore(false);
 }
 
 function validatePosCartManualPrices() {
@@ -5196,11 +5575,13 @@ function updateCartQty(productId, qty) {
     item.quantite = val;
   }
   renderPosCart();
+  filterPosCatalog();
 }
 
 function removeCartItem(productId) {
   currentPosCart = currentPosCart.filter(it => it.product_id !== productId);
   renderPosCart();
+  filterPosCatalog();
 }
 
 function clearPosCart() {
@@ -5211,7 +5592,33 @@ function clearPosCart() {
   if (motifEl) motifEl.value = '';
   clearPosCommercialCode();
   exitPosQuoteMode();
+
+  // Si plusieurs paniers en parallèle existent, fermer le panier terminé et revenir au précédent
+  if (posCartSessions.length > 1) {
+    posCartSessions = posCartSessions.filter(s => s.id !== activePosCartSessionId);
+    const next = posCartSessions[0];
+    activePosCartSessionId = next.id;
+    currentPosCart = Array.isArray(next.items) ? next.items : [];
+    const sel = document.getElementById('posClientSelect');
+    if (sel) {
+      if (next.clientId && [...sel.options].some(o => o.value === next.clientId)) sel.value = next.clientId;
+      else if ([...sel.options].some(o => o.value === 'CLI-001')) sel.value = 'CLI-001';
+    }
+    savePosCartSessionsToStorage();
+  } else {
+    const sess = getActivePosCartSession();
+    sess.items = [];
+    sess.clientId = '';
+    sess.clientName = '';
+    sess.discount = 0;
+    sess.discountMotif = '';
+    const sel = document.getElementById('posClientSelect');
+    if (sel && [...sel.options].some(o => o.value === 'CLI-001')) sel.value = 'CLI-001';
+    savePosCartSessionsToStorage();
+  }
+
   renderPosCart();
+  filterPosCatalog();
 }
 
 function startQuoteInPos() {
@@ -5319,6 +5726,7 @@ function onPosClientChanged() {
   if (input && input.value.trim()) {
     verifyPosCommercialCode();
   }
+  if (typeof syncActivePosCartToStore === 'function') syncActivePosCartToStore(false);
 }
 
 function populatePosReferralClients() {
@@ -5395,15 +5803,16 @@ function clearPosCommercialCode() {
   activePosCommercial = null;
 }
 
-function renderPosCart() {
+function renderPosCart(triggerBump = false) {
   const tbody = document.getElementById('tbodyPosCart');
   tbody.innerHTML = '';
 
   if (currentPosCart.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:20px; color:#94a3b8;">Le panier est vide. Cliquez sur [+ Servir] pour ajouter un article.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:20px; color:#94a3b8;">Le panier est vide. Sélectionnez un article dans « Article & Format ».</td></tr>';
     const banner = document.getElementById('cartStockSplitBanner');
     if (banner) banner.style.display = 'none';
     updatePosTotals();
+    syncActivePosCartToStore(triggerBump);
     return;
   }
 
@@ -5423,12 +5832,14 @@ function renderPosCart() {
     }
 
     const detailRef = Number(it.prix_ref_detail_ttc || (prod ? (prod.prix_vente_detail_ttc || prod.prix_vente_ttc) : 0)) || 0;
-    const grosRef = Number(it.prix_ref_gros_ttc || (prod ? prod.prix_vente_gros_ttc : 0)) || Math.round((detailRef * 0.88) / 25) * 25;
+    const grosRef = Number(it.prix_ref_gros_ttc || (prod ? prod.prix_vente_gros_ttc : 0)) || (detailRef > 0 ? Math.round((detailRef * 0.88) / 25) * 25 : 0);
     const purchaseRef = Number(it.prix_achat_ht || (prod ? prod.prix_achat_ht : 0)) || 0;
     const numPrice = Number(it.prix_unitaire_ttc) || 0;
     const hasPrice = numPrice > 0;
     const lineTotal = hasPrice ? Math.round(numPrice * requested) : 0;
     const isBelowCost = !it.is_prestation && purchaseRef > 0 && hasPrice && numPrice < purchaseRef;
+    const isDetailSel = detailRef > 0 && Math.round(numPrice) === Math.round(detailRef);
+    const isGrosSel = grosRef > 0 && Math.round(numPrice) === Math.round(grosRef);
 
     const tr = document.createElement('tr');
     tr.innerHTML = `
@@ -5436,8 +5847,6 @@ function renderPosCart() {
         <strong style="display:block; line-height:1.25;">${escapeDialogHtml(it.name)}</strong>
         ${!it.is_prestation ? `
           <div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:4px; align-items:center;">
-            ${detailRef > 0 ? `<button type="button" class="pos-ref-price-chip detail" onclick="applyRefPriceToCartItem('${it.product_id}', ${detailRef}, 'DETAIL')" title="Cliquer pour appliquer le prix de référence Détail">Dét: ${detailRef.toLocaleString()} F</button>` : ''}
-            ${grosRef > 0 ? `<button type="button" class="pos-ref-price-chip gros" onclick="applyRefPriceToCartItem('${it.product_id}', ${grosRef}, 'GROS')" title="Cliquer pour appliquer le prix de référence Gros">Gros: ${grosRef.toLocaleString()} F</button>` : ''}
             ${manquant > 0 ? `
               <span class="badge" style="background:#fee2e2; color:#b91c1c; font-size:9.5px;">
                 <i class="fa-solid fa-truck"></i> ${manquant} à cmd
@@ -5453,21 +5862,29 @@ function renderPosCart() {
           </div>
         ` : `<small style="color:#64748b;">Prestation de service</small>`}
       </td>
-      <td>
+      <td data-label="Quantité">
         <input type="number" class="form-control" style="width:58px; padding:4px 6px; text-align:center;" value="${it.quantite}" min="0.1" step="any" onchange="updateCartQty('${it.product_id}', this.value)">
       </td>
-      <td>
-        <input type="number"
-          id="posPriceInput_${idx}"
-          class="form-control pos-price-input ${hasPrice ? '' : 'is-empty'}"
-          value="${hasPrice ? numPrice : ''}"
-          placeholder="Prix négocié *"
-          min="1"
-          step="1"
-          oninput="updateCartUnitPrice('${it.product_id}', this.value, ${idx})"
-          title="Saisir manuellement le prix unitaire final négocié (FCFA)">
+      <td data-label="Prix Négocié (FCFA)">
+        <div class="pos-price-cell-stack">
+          <input type="number"
+            id="posPriceInput_${idx}"
+            class="form-control pos-price-input ${hasPrice ? '' : 'is-empty'}"
+            value="${hasPrice ? numPrice : ''}"
+            placeholder="Prix négocié *"
+            min="1"
+            step="1"
+            oninput="updateCartUnitPrice('${it.product_id}', this.value, ${idx})"
+            title="Prix unitaire négocié (Détail par défaut, modifiable librement)">
+          ${!it.is_prestation && (detailRef > 0 || grosRef > 0) ? `
+            <div class="pos-price-chips-below">
+              ${detailRef > 0 ? `<button type="button" class="pos-ref-price-chip detail ${isDetailSel ? 'is-selected' : ''}" onclick="applyRefPriceToCartItem('${it.product_id}', ${detailRef}, 'DETAIL')" title="Appliquer le prix Détail">Détail: ${detailRef.toLocaleString()}</button>` : ''}
+              ${grosRef > 0 ? `<button type="button" class="pos-ref-price-chip gros ${isGrosSel ? 'is-selected' : ''}" onclick="applyRefPriceToCartItem('${it.product_id}', ${grosRef}, 'GROS')" title="Appliquer le prix Gros">Gros: ${grosRef.toLocaleString()}</button>` : ''}
+            </div>
+          ` : ''}
+        </div>
       </td>
-      <td style="text-align:right; white-space:nowrap;">
+      <td data-label="Total" style="text-align:right; white-space:nowrap;">
         <strong id="posLineTotal_${idx}">${hasPrice ? lineTotal.toLocaleString() + ' F' : '—'}</strong>
       </td>
       <td>
@@ -5491,6 +5908,7 @@ function renderPosCart() {
   }
 
   updatePosTotals();
+  syncActivePosCartToStore(triggerBump);
 }
 
 function updatePosTotals() {
