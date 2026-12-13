@@ -1287,8 +1287,64 @@ app.delete('/api/categories/:id', (req, res) => {
   res.json({ success: true, message: `Catégorie ${deleted.name} supprimée avec succès` });
 });
 
-app.get('/api/products', (req, res) => {
+function normalizeProductSupplierIds(rawIds, legacySingleId = '') {
+  const out = [];
+  const pushClean = (val) => {
+    const clean = String(val || '').trim();
+    if (clean && !out.includes(clean)) out.push(clean);
+  };
+  if (Array.isArray(rawIds)) {
+    rawIds.forEach(pushClean);
+  } else if (typeof rawIds === 'string' && rawIds.trim()) {
+    rawIds.split(',').forEach(pushClean);
+  }
+  pushClean(legacySingleId);
+  return out;
+}
+
+function hydrateProductSuppliers(prod) {
+  if (!prod || typeof prod !== 'object') return prod;
+  const ids = normalizeProductSupplierIds(prod.supplier_ids, prod.fournisseur_id);
+  return {
+    ...prod,
+    supplier_ids: ids,
+    fournisseur_id: ids[0] || ''
+  };
+}
+
+function syncSupplierProductsLinks(supplierId, productIds) {
+  const cleanSupId = String(supplierId || '').trim();
+  if (!cleanSupId || !Array.isArray(productIds)) return 0;
+  const targetSet = new Set(productIds.map(id => String(id || '').trim()).filter(Boolean));
   const products = DB.getProducts();
+  let changed = 0;
+
+  products.forEach(p => {
+    const curIds = normalizeProductSupplierIds(p.supplier_ids, p.fournisseur_id);
+    const hasNow = curIds.includes(cleanSupId);
+    const shouldHave = targetSet.has(p.id);
+    if (shouldHave && !hasNow) {
+      curIds.push(cleanSupId);
+      p.supplier_ids = curIds;
+      p.fournisseur_id = curIds[0] || '';
+      changed++;
+    } else if (!shouldHave && hasNow) {
+      const next = curIds.filter(id => id !== cleanSupId);
+      p.supplier_ids = next;
+      p.fournisseur_id = next[0] || '';
+      changed++;
+    } else if (!Array.isArray(p.supplier_ids)) {
+      p.supplier_ids = curIds;
+      p.fournisseur_id = curIds[0] || '';
+    }
+  });
+
+  if (changed > 0) DB.saveProducts(products);
+  return changed;
+}
+
+app.get('/api/products', (req, res) => {
+  const products = DB.getProducts().map(hydrateProductSuppliers);
   res.json({ success: true, products });
 });
 
@@ -1337,6 +1393,7 @@ app.post('/api/products', (req, res) => {
     return res.status(400).json({ success: false, message: "Format ou taille de photo non valide (utilisez l'optimiseur intégré)." });
   }
   const tileOrigin = (req.body.tile_origin || '').trim();
+  const supplierIds = normalizeProductSupplierIds(req.body.supplier_ids, req.body.fournisseur_id);
 
   const newProduct = {
     id: "ART-" + Date.now(),
@@ -1357,6 +1414,8 @@ app.post('/api/products', (req, res) => {
     nuance: req.body.nuance || "",
     tile_origin: tileOrigin,
     origine: (req.body.origine || '').trim() || (tileOrigin ? `Carreaux ${tileOrigin}` : ""),
+    supplier_ids: supplierIds,
+    fournisseur_id: supplierIds[0] || "",
     photo_url: rawPhoto,
     unite_stock: req.body.unite_stock || "carton",
     unite_vente: req.body.unite_vente || "carton",
@@ -1452,8 +1511,16 @@ app.put('/api/products/:id', (req, res) => {
   if (updatedBody.prix_achat_ht !== undefined) {
     updatedBody.prix_achat_ht = Number(updatedBody.prix_achat_ht) || 0;
   }
+  if (updatedBody.supplier_ids !== undefined || updatedBody.fournisseur_id !== undefined) {
+    const nextSupIds = normalizeProductSupplierIds(
+      updatedBody.supplier_ids !== undefined ? updatedBody.supplier_ids : existing.supplier_ids,
+      updatedBody.fournisseur_id !== undefined ? updatedBody.fournisseur_id : ''
+    );
+    updatedBody.supplier_ids = nextSupIds;
+    updatedBody.fournisseur_id = nextSupIds[0] || '';
+  }
 
-  products[index] = { ...existing, ...updatedBody };
+  products[index] = hydrateProductSuppliers({ ...existing, ...updatedBody });
   DB.saveProducts(products);
   DB.logAudit(authUser, "MODIFICATION_ARTICLE", `Modification de l'article ${products[index].name} (Code-barres fixe: ${products[index].barcode}, Détail: ${products[index].prix_vente_detail_ttc || products[index].prix_vente_ttc} F, Gros: ${products[index].prix_vente_gros_ttc} F)`, "STOCK");
 
@@ -1906,6 +1973,9 @@ app.post('/api/suppliers', (req, res) => {
   };
   suppliers.push(newSupplier);
   DB.saveSuppliers(suppliers);
+  if (Array.isArray(req.body.product_ids) && req.body.product_ids.length > 0) {
+    syncSupplierProductsLinks(newSupplier.id, req.body.product_ids);
+  }
   DB.logAudit(authUser, "CREATION_FOURNISSEUR", `Ajout du fournisseur ${newSupplier.name} (${newSupplier.category} — ${newSupplier.city})`, "FOURNISSEURS");
   res.json({ success: true, supplier: newSupplier, message: "Fournisseur enregistré avec succès." });
 });
@@ -1953,8 +2023,55 @@ app.put('/api/suppliers/:id', (req, res) => {
   if (category !== undefined) suppliers[idx].category = String(category).trim();
 
   DB.saveSuppliers(suppliers);
+  if (Array.isArray(req.body && req.body.product_ids)) {
+    syncSupplierProductsLinks(suppliers[idx].id, req.body.product_ids);
+  }
   DB.logAudit(authUser, "MODIFICATION_FOURNISSEUR", `Mise à jour du fournisseur ${suppliers[idx].name}`, "FOURNISSEURS");
   res.json({ success: true, supplier: suppliers[idx], message: `Fournisseur "${suppliers[idx].name}" mis à jour.` });
+});
+
+app.put('/api/suppliers/:id/products', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!userHasPermission(authUser, 'products.create_edit') && !userHasPermission(authUser, 'clients.manage')) {
+    return res.status(403).json({ success: false, message: "Votre rôle n'est pas autorisé à modifier les liaisons articles/fournisseurs." });
+  }
+  const suppliers = DB.getSuppliers();
+  const sup = suppliers.find(s => s.id === req.params.id);
+  if (!sup) return res.status(404).json({ success: false, message: "Fournisseur introuvable." });
+
+  const productIds = Array.isArray(req.body && req.body.product_ids) ? req.body.product_ids : [];
+  syncSupplierProductsLinks(sup.id, productIds);
+  DB.logAudit(authUser, "LIAISON_ARTICLES_FOURNISSEUR", `Association de ${productIds.length} article(s) au fournisseur ${sup.name}`, "FOURNISSEURS");
+  res.json({
+    success: true,
+    supplier_id: sup.id,
+    product_ids: productIds,
+    message: `${productIds.length} article(s) lié(s) à ${sup.name}.`
+  });
+});
+
+app.put('/api/products/:id/suppliers', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!userHasPermission(authUser, 'products.create_edit') && !userHasPermission(authUser, 'clients.manage')) {
+    return res.status(403).json({ success: false, message: "Votre rôle n'est pas autorisé à modifier les fournisseurs d'un article." });
+  }
+  const products = DB.getProducts();
+  const idx = products.findIndex(p => p.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ success: false, message: "Article introuvable." });
+
+  const supplierIds = normalizeProductSupplierIds(req.body && req.body.supplier_ids, '');
+  products[idx] = hydrateProductSuppliers({
+    ...products[idx],
+    supplier_ids: supplierIds,
+    fournisseur_id: supplierIds[0] || ''
+  });
+  DB.saveProducts(products);
+  DB.logAudit(authUser, "LIAISON_FOURNISSEURS_ARTICLE", `Association de ${supplierIds.length} fournisseur(s) à l'article ${products[idx].name}`, "STOCK");
+  res.json({
+    success: true,
+    product: products[idx],
+    message: `${supplierIds.length} fournisseur(s) lié(s) à « ${products[idx].name} ».`
+  });
 });
 
 app.delete('/api/suppliers/:id', (req, res) => {
@@ -1967,6 +2084,8 @@ app.delete('/api/suppliers/:id', (req, res) => {
   if (idx === -1) return res.status(404).json({ success: false, message: "Fournisseur introuvable." });
   const deleted = suppliers.splice(idx, 1)[0];
   DB.saveSuppliers(suppliers);
+  // Retirer proprement ce fournisseur des articles associés
+  syncSupplierProductsLinks(deleted.id, []);
   DB.logAudit(authUser, "SUPPRESSION_FOURNISSEUR", `Suppression du fournisseur ${deleted.name}`, "FOURNISSEURS");
   res.json({ success: true, message: `Fournisseur "${deleted.name}" supprimé.` });
 });
@@ -3254,6 +3373,14 @@ app.post('/api/stock/entry', (req, res) => {
   }
 
   prod.stock_actuel = newStock;
+  if (supplier_id && String(supplier_id).trim()) {
+    const supIds = normalizeProductSupplierIds(prod.supplier_ids, prod.fournisseur_id);
+    if (!supIds.includes(String(supplier_id).trim())) {
+      supIds.push(String(supplier_id).trim());
+    }
+    prod.supplier_ids = supIds;
+    prod.fournisseur_id = supIds[0] || '';
+  }
   DB.saveProducts(products);
 
   const stockMovements = DB.getStockMovements();

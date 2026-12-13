@@ -2160,8 +2160,35 @@ function openProductDetailPage(productId, pushHash = true) {
   document.getElementById('pageProductDetailBarcode').innerText = prod.barcode || prod.code || '-';
   document.getElementById('pageProductDetailFormat').innerText = prod.format || prod.epaisseur || 'Standard';
   const originEl = document.getElementById('pageProductDetailOrigin');
+  const linkedSupIds = getProductSupplierIds(prod);
+  const linkedSuppliers = linkedSupIds
+    .map(id => (suppliersList || []).find(s => s.id === id))
+    .filter(Boolean);
   if (originEl) {
-    originEl.innerHTML = prod.origine ? renderSupplierLink(null, prod.origine) : (prod.nuance || 'Non renseignée');
+    if (linkedSuppliers.length > 0) {
+      originEl.innerHTML = linkedSuppliers.map(s => renderSupplierLink(s, s.name)).join(' • ');
+    } else {
+      originEl.innerHTML = prod.origine ? renderSupplierLink(null, prod.origine) : (prod.nuance || 'Non renseignée');
+    }
+  }
+  const supCountEl = document.getElementById('pageProductSuppliersCount');
+  const supListEl = document.getElementById('pageProductSuppliersList');
+  if (supCountEl) supCountEl.innerText = `${linkedSuppliers.length} fournisseur(s)`;
+  if (supListEl) {
+    if (linkedSuppliers.length === 0) {
+      supListEl.innerHTML = '<div style="font-size:12.5px; color:#64748b; padding:6px 2px;">Aucun fournisseur encore lié à cet article. Cliquez sur <strong>« Gérer les fournisseurs liés »</strong> pour en associer un ou plusieurs.</div>';
+    } else {
+      supListEl.innerHTML = linkedSuppliers.map(s => `
+        <button type="button" class="linked-supplier-card" onclick="navigateTo('fournisseur-detail', { id: '${escapeHtmlAttr(s.id)}' })" title="Ouvrir la fiche de ${escapeHtmlAttr(s.name)}">
+          <i class="fa-solid fa-industry text-primary"></i>
+          <div style="text-align:left;">
+            <div>${escapeHtml(s.name)}</div>
+            <div style="font-size:10.5px; font-weight:500; color:#64748b;">${escapeHtml(s.city || 'Douala')}${s.phone ? ' • ' + escapeHtml(s.phone) : ''}</div>
+          </div>
+          <i class="fa-solid fa-arrow-up-right-from-square" style="font-size:10.5px; opacity:0.6;"></i>
+        </button>
+      `).join('');
+    }
   }
 
   const stockEl = document.getElementById('pageProductStockDisplay');
@@ -2707,7 +2734,7 @@ const DEFAULT_ROLE_PERMISSIONS_CLIENT = {
     'dashboard.view': true, 'accounting.view': false, 'accounting.write': false, 'actionnariat.view': false, 'audit.view': false, 'settings.company': true, 'users.manage': false
   },
   employe: {
-    'products.create_edit': false, 'products.delete': false, 'stock.entry': true, 'stock.loss': false, 'stock.history': false, 'categories.manage': false,
+    'products.create_edit': true, 'products.delete': false, 'stock.entry': true, 'stock.loss': false, 'stock.history': false, 'categories.manage': false,
     'pos.sell': true, 'pos.discount': true, 'caisse.manage': true, 'quotes.manage': true,
     'clients.manage': true, 'clients.delete': false, 'credits.collect': true, 'orders.manage': true,
     'commerciaux.manage': false,
@@ -4725,12 +4752,16 @@ function renderSuppliersTable(list) {
     return;
   }
   list.forEach(s => {
+    const linkedCount = getProductsLinkedToSupplier(s).length;
     const tr = document.createElement('tr');
     tr.className = 'clickable-detail-row';
     tr.title = 'Double-cliquer pour ouvrir la fiche détaillée du fournisseur';
     tr.ondblclick = () => navigateTo('fournisseur-detail', { id: s.id });
     tr.innerHTML = `
-      <td>${renderSupplierLink(s, s.name)}</td>
+      <td>
+        ${renderSupplierLink(s, s.name)}
+        <div style="margin-top:3px;"><span class="status-pill gray" style="font-size:10px; padding:1px 6px;"><i class="fa-solid fa-cubes"></i> ${linkedCount} article(s) lié(s)</span></div>
+      </td>
       <td><span class="status-pill blue">${s.category || 'Matériaux'}</span></td>
       <td><i class="fa-solid fa-phone text-muted"></i> ${s.phone || '-'} <br><small style="color:#64748b;">${s.city || 'Douala'}</small></td>
       <td><small>${s.contribuable || '-'}</small></td>
@@ -4847,6 +4878,10 @@ function openQuickSupplierModal(targetSelectId = null) {
   document.getElementById('quickSupplierCity').value = 'Douala';
   document.getElementById('quickSupplierCategory').value = 'Tôles Bac Alu & Gouttières';
   document.getElementById('quickSupplierContribuable').value = '';
+  supModalSelectedProductIds.clear();
+  const supSearch = document.getElementById('supProductsSearchInput');
+  if (supSearch) supSearch.value = '';
+  renderSupProductsChecklist();
 
   const modal = document.getElementById('modalQuickSupplier');
   if (modal) modal.style.display = 'flex';
@@ -4869,6 +4904,7 @@ async function submitQuickSupplier() {
   const city = document.getElementById('quickSupplierCity').value.trim() || 'Douala';
   const category = document.getElementById('quickSupplierCategory').value.trim() || 'Matériaux de construction';
   const contribuable = document.getElementById('quickSupplierContribuable').value.trim();
+  const productIds = Array.from(supModalSelectedProductIds);
 
   if (!name) {
     showAppToast("Nom Obligatoire", "Veuillez renseigner le nom de l'usine ou du fournisseur.", "warning");
@@ -4876,22 +4912,28 @@ async function submitQuickSupplier() {
     return;
   }
 
-  const payload = { name, phone, city, category, contribuable };
+  const payload = { name, phone, city, category, contribuable, product_ids: productIds };
   const res = await apiWithDuplicateConfirm('/api/suppliers', 'POST', payload, `le fournisseur « ${name} »`);
   if (res.cancelled) return;
 
   if (res.success && res.supplier) {
     const newSup = res.supplier;
     await loadSuppliers();
+    if (productIds.length > 0) {
+      await loadStockInventory();
+    }
 
-    if (quickSupplierTargetSelectId) {
+    if (quickSupplierTargetSelectId === '__PROD_MULTI__') {
+      prodModalSelectedSupplierIds.add(newSup.id);
+      renderProdSuppliersChecklist();
+    } else if (quickSupplierTargetSelectId) {
       const targetEl = document.getElementById(quickSupplierTargetSelectId);
       if (targetEl) targetEl.value = newSup.id;
     }
 
     closeQuickSupplierModal();
     FormDraftManager.clear('quick_supplier');
-    showAppToast("Fournisseur Enregistré", `Fournisseur "${newSup.name}" enregistré avec succès !`, "success", 4000);
+    showAppToast("Fournisseur Enregistré", `Fournisseur "${newSup.name}" enregistré${productIds.length ? ` avec ${productIds.length} article(s) lié(s)` : ''} !`, "success", 4000);
   } else {
     showAppToast("Erreur", res.message || "Erreur lors de l'enregistrement du fournisseur.", "error");
   }
@@ -7236,6 +7278,7 @@ function openNewProductModal(prodId = null) {
       }
     }
     setProductPhotoPreview(p.photo_url || '');
+    prodModalSelectedSupplierIds = new Set(getProductSupplierIds(p));
   } else {
     document.getElementById('prodNameInput').value = '';
     const nextCode = 'ART-' + String(productsList.length + 1).padStart(3, '0');
@@ -7261,7 +7304,12 @@ function openNewProductModal(prodId = null) {
     const depotSel = document.getElementById('prodDepotSelect');
     if (depotSel && depotSel.options.length > 0) depotSel.selectedIndex = 0;
     setProductPhotoPreview('');
+    prodModalSelectedSupplierIds = new Set();
   }
+
+  const psSearch = document.getElementById('prodSuppliersSearchInput');
+  if (psSearch) psSearch.value = '';
+  renderProdSuppliersChecklist();
 
   toggleProdTypeFields();
   calculateSellMargins();
@@ -7503,6 +7551,7 @@ async function submitNewProductForm() {
     depot_id: depotId,
     nuance,
     tile_origin: tileOrigin,
+    supplier_ids: Array.from(prodModalSelectedSupplierIds),
     photo_url: photoUrl
   };
 
@@ -7515,10 +7564,18 @@ async function submitNewProductForm() {
 
   if (res.success) {
     const wasCreate = !editingProductId;
+    const savedId = (res.product && res.product.id) || editingProductId;
     closeNewProductModal();
     if (wasCreate) FormDraftManager.clear('new_product');
     await loadStockInventory();
     await loadPosCatalog();
+    renderSuppliersTable(suppliersList);
+    if (!wasCreate && activeDetailProductId && activeDetailProductId === savedId) {
+      const detailView = document.getElementById('viewStockProductDetail');
+      if (detailView && detailView.style.display !== 'none') {
+        openProductDetailPage(savedId, false);
+      }
+    }
     showAppToast(
       wasCreate ? "Article Créé avec Succès" : "Article Mis à Jour",
       `L'article ${name} a été enregistré dans le catalogue (Détail: ${sellDetailTtc.toLocaleString()} F, Gros: ${sellGrosTtc.toLocaleString()} F).`,
@@ -11915,12 +11972,8 @@ function openSupplierDetailPage(supplierId, pushHash = true) {
   document.getElementById('pageSupplierAddressDisplay').innerText = `${supplier.city || 'Douala'}${supplier.address ? ' — ' + supplier.address : ''}`;
   document.getElementById('pageSupplierNiuDisplay').innerText = supplier.contribuable || 'Non renseigné';
 
-  // Articles fournis par ce fournisseur
-  const supplierProducts = (productsList || []).filter(p => {
-    if (p.fournisseur_id && p.fournisseur_id === supplier.id) return true;
-    if (p.origine && p.origine.toLowerCase().includes(supplier.name.toLowerCase().split(' ')[0])) return true;
-    return false;
-  });
+  // Articles fournis par ce fournisseur (relation N-N bidirectionnelle)
+  const supplierProducts = getProductsLinkedToSupplier(supplier);
 
   document.getElementById('pageSupplierArticlesCounter').innerText = `${supplierProducts.length} article(s)`;
 
@@ -13902,12 +13955,12 @@ const FULL_ONBOARDING_STEPS = [
     tip: 'Double-cliquez sur un commercial pour consulter sa fiche détaillée et sa carte de visite.'
   },
   {
-    minRole: 'directeur',
+    minRole: 'employe',
     tab: 'tab-suppliers',
     selector: '#searchSuppliersInput',
-    title: 'Fournisseurs & Usines partenaires (Direction)',
-    body: 'Page dédiée aux fournisseurs et usines (King Steel, Socatral…) avec alerte automatique anti-doublons. Double-cliquez sur un fournisseur pour voir ses articles et commandes.',
-    tip: 'Les réceptions fournisseurs mettent à jour automatiquement votre coût moyen (PUMP).'
+    title: 'Fournisseurs & Usines partenaires',
+    body: 'Page dédiée aux fournisseurs et usines (King Steel, Socatral…) avec alerte automatique anti-doublons et liaison multi-articles. Double-cliquez sur un fournisseur pour voir ses articles et commandes.',
+    tip: 'Vous pouvez lier plusieurs articles à un fournisseur et plusieurs fournisseurs à un même article.'
   },
   {
     minRole: 'directeur',
@@ -14915,3 +14968,236 @@ document.addEventListener('click', (e) => {
   if (e.target.closest('#guideHotspotPopover') || e.target.closest('.guide-hotspot-dot')) return;
   closeHotspotPopover();
 });
+
+/* ==========================================================================
+   LIAISONS BIDIRECTIONNELLES ARTICLES ↔ FOURNISSEURS (RELATION MANY-TO-MANY)
+   ========================================================================== */
+let prodModalSelectedSupplierIds = new Set();
+let supModalSelectedProductIds = new Set();
+let manageLinksState = { mode: null, entityId: null, selectedIds: new Set() };
+
+function getProductSupplierIds(prod) {
+  if (!prod || typeof prod !== 'object') return [];
+  const ids = [];
+  const add = (v) => {
+    const clean = String(v || '').trim();
+    if (clean && !ids.includes(clean)) ids.push(clean);
+  };
+  if (Array.isArray(prod.supplier_ids)) prod.supplier_ids.forEach(add);
+  add(prod.fournisseur_id);
+  return ids;
+}
+
+function getProductsLinkedToSupplier(supplier) {
+  if (!supplier || !supplier.id) return [];
+  const supFirstWord = String(supplier.name || '').toLowerCase().trim().split(' ')[0];
+  return (productsList || []).filter(p => {
+    const explicitIds = getProductSupplierIds(p);
+    if (explicitIds.includes(supplier.id)) return true;
+    // Rétro-compatibilité douce : si aucun fournisseur explicite n'est encore défini sur l'article, regarder le texte origine
+    if (explicitIds.length === 0 && supFirstWord && supFirstWord.length >= 4 && p.origine && String(p.origine).toLowerCase().includes(supFirstWord)) {
+      return true;
+    }
+    return false;
+  });
+}
+
+function renderProdSuppliersChecklist() {
+  const box = document.getElementById('prodSuppliersChecklist');
+  const badge = document.getElementById('prodSuppliersSelectedBadge');
+  if (!box) return;
+  const q = (document.getElementById('prodSuppliersSearchInput')?.value || '').toLowerCase().trim();
+  const list = (suppliersList || []).filter(s => {
+    if (!q) return true;
+    return `${s.name || ''} ${s.city || ''} ${s.category || ''} ${s.phone || ''}`.toLowerCase().includes(q);
+  });
+
+  if (badge) badge.innerText = `${prodModalSelectedSupplierIds.size} sélectionné(s)`;
+  if (!list.length) {
+    box.innerHTML = '<div style="font-size:12px; color:#64748b; text-align:center; padding:10px;">Aucun fournisseur disponible. Cliquez sur « + Nouveau Fournisseur » ci-dessus.</div>';
+    return;
+  }
+
+  box.innerHTML = list.map(s => {
+    const checked = prodModalSelectedSupplierIds.has(s.id);
+    return `
+      <label class="link-picker-item ${checked ? 'is-checked' : ''}">
+        <input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleProdModalSupplier('${escapeHtmlAttr(s.id)}', this.checked)">
+        <div style="flex:1; min-width:0;">
+          <div style="font-weight:700; font-size:12.5px; color:#0f172a;">${escapeHtml(s.name)}</div>
+          <div style="font-size:11px; color:#64748b;">${escapeHtml(s.category || 'Matériaux')} • ${escapeHtml(s.city || 'Douala')}${s.phone ? ' • ' + escapeHtml(s.phone) : ''}</div>
+        </div>
+      </label>
+    `;
+  }).join('');
+}
+
+function toggleProdModalSupplier(supplierId, isChecked) {
+  if (isChecked) prodModalSelectedSupplierIds.add(supplierId);
+  else prodModalSelectedSupplierIds.delete(supplierId);
+  renderProdSuppliersChecklist();
+}
+
+function renderSupProductsChecklist() {
+  const box = document.getElementById('supProductsChecklist');
+  const badge = document.getElementById('supProductsSelectedBadge');
+  if (!box) return;
+  const q = (document.getElementById('supProductsSearchInput')?.value || '').toLowerCase().trim();
+  const list = (productsList || []).filter(p => {
+    if (!q) return true;
+    return `${p.name || ''} ${p.code || ''} ${p.format || ''} ${p.epaisseur || ''}`.toLowerCase().includes(q);
+  });
+
+  if (badge) badge.innerText = `${supModalSelectedProductIds.size} sélectionné(s)`;
+  if (!list.length) {
+    box.innerHTML = '<div style="font-size:12px; color:#64748b; text-align:center; padding:10px;">Aucun article trouvé.</div>';
+    return;
+  }
+
+  box.innerHTML = list.map(p => {
+    const checked = supModalSelectedProductIds.has(p.id);
+    return `
+      <label class="link-picker-item ${checked ? 'is-checked' : ''}">
+        <input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleSupModalProduct('${escapeHtmlAttr(p.id)}', this.checked)">
+        <div style="flex:1; min-width:0;">
+          <div style="font-weight:700; font-size:12px; color:#0f172a;">${escapeHtml(p.name)}</div>
+          <div style="font-size:10.5px; color:#64748b;">${escapeHtml(p.code || p.id)}${p.format || p.epaisseur ? ' • ' + escapeHtml(p.format || p.epaisseur) : ''}</div>
+        </div>
+      </label>
+    `;
+  }).join('');
+}
+
+function toggleSupModalProduct(productId, isChecked) {
+  if (isChecked) supModalSelectedProductIds.add(productId);
+  else supModalSelectedProductIds.delete(productId);
+  renderSupProductsChecklist();
+}
+
+/* --- MODALE RAPIDE BIDIRECTIONNELLE DEPUIS FICHE ARTICLE OU FICHE FOURNISSEUR --- */
+function openManageProductSuppliersModal() {
+  if (!activeDetailProductId) return;
+  const prod = (productsList || []).find(p => p.id === activeDetailProductId);
+  if (!prod) return;
+
+  manageLinksState = {
+    mode: 'product_suppliers',
+    entityId: prod.id,
+    selectedIds: new Set(getProductSupplierIds(prod))
+  };
+  document.getElementById('manageLinksModalTitle').innerHTML = `<i class="fa-solid fa-industry text-primary"></i> Fournisseurs liés à l'article`;
+  document.getElementById('manageLinksModalSubtitle').innerHTML = `Cochez un ou plusieurs fournisseurs pour <strong>${escapeHtml(prod.name)}</strong> (${escapeHtml(prod.code || prod.id)}).`;
+  const searchEl = document.getElementById('manageLinksSearchInput');
+  if (searchEl) {
+    searchEl.value = '';
+    searchEl.placeholder = '🔍 Rechercher un fournisseur par nom, ville, spécialité...';
+  }
+  renderManageEntityLinksList();
+  document.getElementById('modalManageEntityLinks').style.display = 'flex';
+}
+
+function openManageSupplierProductsModal() {
+  if (!activeDetailSupplierId) return;
+  const sup = (suppliersList || []).find(s => s.id === activeDetailSupplierId);
+  if (!sup) return;
+
+  const currentlyLinked = getProductsLinkedToSupplier(sup).map(p => p.id);
+  manageLinksState = {
+    mode: 'supplier_products',
+    entityId: sup.id,
+    selectedIds: new Set(currentlyLinked)
+  };
+  document.getElementById('manageLinksModalTitle').innerHTML = `<i class="fa-solid fa-boxes-stacked text-primary"></i> Articles fournis par ${escapeHtml(sup.name)}`;
+  document.getElementById('manageLinksModalSubtitle').innerHTML = `Cochez un ou plusieurs articles du catalogue fournis par <strong>${escapeHtml(sup.name)}</strong>.`;
+  const searchEl = document.getElementById('manageLinksSearchInput');
+  if (searchEl) {
+    searchEl.value = '';
+    searchEl.placeholder = '🔍 Rechercher un article par nom, code ou format...';
+  }
+  renderManageEntityLinksList();
+  document.getElementById('modalManageEntityLinks').style.display = 'flex';
+}
+
+function closeManageEntityLinksModal() {
+  const modal = document.getElementById('modalManageEntityLinks');
+  if (modal) modal.style.display = 'none';
+}
+
+function renderManageEntityLinksList() {
+  const box = document.getElementById('manageLinksChecklist');
+  const badge = document.getElementById('manageLinksSelectedBadge');
+  if (!box) return;
+  const q = (document.getElementById('manageLinksSearchInput')?.value || '').toLowerCase().trim();
+  if (badge) badge.innerText = `${manageLinksState.selectedIds.size} sélectionné(s)`;
+
+  if (manageLinksState.mode === 'product_suppliers') {
+    const list = (suppliersList || []).filter(s => !q || `${s.name || ''} ${s.city || ''} ${s.category || ''} ${s.phone || ''}`.toLowerCase().includes(q));
+    if (!list.length) {
+      box.innerHTML = '<div style="text-align:center; padding:16px; color:#64748b; font-size:12.5px;">Aucun fournisseur trouvé.</div>';
+      return;
+    }
+    box.innerHTML = list.map(s => {
+      const checked = manageLinksState.selectedIds.has(s.id);
+      return `
+        <label class="link-picker-item ${checked ? 'is-checked' : ''}">
+          <input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleManageEntityLinkItem('${escapeHtmlAttr(s.id)}', this.checked)">
+          <div style="flex:1; min-width:0;">
+            <div style="font-weight:700; font-size:13px; color:#0f172a;">${escapeHtml(s.name)}</div>
+            <div style="font-size:11px; color:#64748b;">${escapeHtml(s.category || 'Matériaux')} • ${escapeHtml(s.city || 'Douala')}${s.phone ? ' • ' + escapeHtml(s.phone) : ''}</div>
+          </div>
+        </label>
+      `;
+    }).join('');
+  } else if (manageLinksState.mode === 'supplier_products') {
+    const list = (productsList || []).filter(p => !q || `${p.name || ''} ${p.code || ''} ${p.format || ''} ${p.epaisseur || ''}`.toLowerCase().includes(q));
+    if (!list.length) {
+      box.innerHTML = '<div style="text-align:center; padding:16px; color:#64748b; font-size:12.5px;">Aucun article trouvé.</div>';
+      return;
+    }
+    box.innerHTML = list.map(p => {
+      const checked = manageLinksState.selectedIds.has(p.id);
+      return `
+        <label class="link-picker-item ${checked ? 'is-checked' : ''}">
+          <input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleManageEntityLinkItem('${escapeHtmlAttr(p.id)}', this.checked)">
+          <div style="flex:1; min-width:0;">
+            <div style="font-weight:700; font-size:12.5px; color:#0f172a;">${escapeHtml(p.name)}</div>
+            <div style="font-size:11px; color:#64748b;">${escapeHtml(p.code || p.id)}${p.format || p.epaisseur ? ' • ' + escapeHtml(p.format || p.epaisseur) : ''}</div>
+          </div>
+        </label>
+      `;
+    }).join('');
+  }
+}
+
+function toggleManageEntityLinkItem(id, isChecked) {
+  if (isChecked) manageLinksState.selectedIds.add(id);
+  else manageLinksState.selectedIds.delete(id);
+  renderManageEntityLinksList();
+}
+
+async function saveManageEntityLinks() {
+  const ids = Array.from(manageLinksState.selectedIds);
+  if (manageLinksState.mode === 'product_suppliers' && manageLinksState.entityId) {
+    const res = await api(`/api/products/${manageLinksState.entityId}/suppliers`, 'PUT', { supplier_ids: ids });
+    if (res.success) {
+      closeManageEntityLinksModal();
+      await loadStockInventory();
+      renderSuppliersTable(suppliersList);
+      openProductDetailPage(manageLinksState.entityId, false);
+      showAppToast('Liaisons enregistrées', res.message || 'Fournisseurs associés mis à jour.', 'success', 3500);
+    } else {
+      showAppToast('Erreur', res.message || 'Impossible de mettre à jour les fournisseurs liés.', 'error');
+    }
+  } else if (manageLinksState.mode === 'supplier_products' && manageLinksState.entityId) {
+    const res = await api(`/api/suppliers/${manageLinksState.entityId}/products`, 'PUT', { product_ids: ids });
+    if (res.success) {
+      closeManageEntityLinksModal();
+      await loadStockInventory();
+      renderSuppliersTable(suppliersList);
+      openSupplierDetailPage(manageLinksState.entityId, false);
+      showAppToast('Liaisons enregistrées', res.message || 'Articles associés mis à jour.', 'success', 3500);
+    } else {
+      showAppToast('Erreur', res.message || 'Impossible de mettre à jour les articles liés.', 'error');
+    }
+  }
+}

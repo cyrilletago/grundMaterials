@@ -1217,6 +1217,22 @@
           </div>
         </div>
 
+        <!-- Fournisseurs & Usines associés à cet Article (relation 1 ou plusieurs) -->
+        <div class="card">
+          <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <div class="card-title">
+              <i class="fa-solid fa-industry text-primary"></i> Fournisseurs &amp; Usines Associés
+              <span class="status-pill blue" id="pageProductSuppliersCount" style="font-size:10.5px; margin-left:6px;">0</span>
+            </div>
+            <button type="button" class="btn btn-sm btn-outline-primary" data-perm="products.create_edit" onclick="openManageProductSuppliersModal()">
+              <i class="fa-solid fa-link"></i> Gérer les fournisseurs liés
+            </button>
+          </div>
+          <div id="pageProductSuppliersList" class="linked-entities-chips-grid">
+            <!-- Rempli dynamiquement -->
+          </div>
+        </div>
+
         <!-- Historique des Mouvements de Stock de cet Article -->
         <div class="card">
           <div class="card-header" style="display:flex; justify-content:space-between; align-items:center;">
@@ -1606,7 +1622,7 @@
           <button class="btn btn-sm btn-outline-primary" onclick="openFeatureGuideModal('partners')" title="Comprendre la gestion des clients et crédits">
             <i class="fa-solid fa-circle-question"></i> Guide & Explication
           </button>
-          <button class="btn btn-primary" onclick="openQuickClientModal()">
+          <button class="btn btn-primary" data-perm="clients.manage" onclick="openQuickClientModal()">
             <i class="fa-solid fa-user-plus"></i> + Nouveau Client
           </button>
         </div>
@@ -1865,7 +1881,7 @@
           <button class="btn btn-sm btn-outline-primary" onclick="switchTab('tab-orders')">
             <i class="fa-solid fa-truck-ramp-box"></i> Commandes Fournisseurs
           </button>
-          <button class="btn btn-primary" onclick="openQuickSupplierModal()">
+          <button class="btn btn-primary" data-perm="clients.manage" onclick="openQuickSupplierModal()">
             <i class="fa-solid fa-industry"></i> + Nouveau Fournisseur
           </button>
         </div>
@@ -1947,11 +1963,14 @@
 
         <!-- Tableau des Tôles et Articles Référencés chez ce Fournisseur -->
         <div class="card">
-          <div class="card-header" style="display:flex; justify-content:space-between; align-items:center;">
+          <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
             <div class="card-title">
-              <i class="fa-solid fa-boxes-stacked text-primary"></i> Catalogue des Articles & Tôles Fournis (Tarifs Usine)
+              <i class="fa-solid fa-boxes-stacked text-primary"></i> Catalogue des Articles &amp; Tôles Fournis (Tarifs Usine)
+              <span class="status-pill blue" id="pageSupplierArticlesCounter" style="font-size:10.5px; margin-left:6px;">0 article(s)</span>
             </div>
-            <span style="font-size:11px; color:#64748b;" id="pageSupplierArticlesCounter">0 article(s)</span>
+            <button type="button" class="btn btn-sm btn-outline-primary" data-perm="clients.manage" onclick="openManageSupplierProductsModal()">
+              <i class="fa-solid fa-link"></i> Gérer les articles fournis
+            </button>
           </div>
           <div class="table-responsive" style="max-height:280px; overflow-y:auto;">
             <table class="data-table">
@@ -3573,6 +3592,23 @@
           <small style="color:#475569; font-size:11px; display:block; margin-top:4px;">Affiché uniquement pour les catégories de carreaux/faïence — utile aussi pour filtrer vos catalogues WhatsApp.</small>
         </div>
 
+        <!-- Fournisseurs / Usines liés à cet article (0, 1 ou plusieurs) -->
+        <div class="link-picker-box" style="margin-top:10px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
+            <label class="form-label" style="margin:0; font-weight:700; color:#1e3a8a;">
+              <i class="fa-solid fa-industry text-primary"></i> Fournisseurs / Usines liés :
+              <span class="status-pill blue" id="prodSuppliersSelectedBadge" style="font-size:10px; margin-left:4px;">0 sélectionné(s)</span>
+            </label>
+            <button type="button" class="btn btn-sm btn-outline-primary" style="padding:2px 8px; font-size:11px;" onclick="openQuickSupplierModal('__PROD_MULTI__')">
+              <i class="fa-solid fa-plus"></i> + Nouveau Fournisseur
+            </button>
+          </div>
+          <input type="text" id="prodSuppliersSearchInput" class="form-control" style="font-size:12px; margin-bottom:6px;" placeholder="🔍 Rechercher un fournisseur à lier..." oninput="renderProdSuppliersChecklist()">
+          <div id="prodSuppliersChecklist" class="link-picker-list">
+            <!-- Rempli dynamiquement -->
+          </div>
+        </div>
+
         <!-- Photo Produit compressée automatiquement (WebP / JPEG ultra-léger) -->
         <div class="prod-photo-dropzone" style="margin-top:10px;">
           <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
@@ -4684,6 +4720,20 @@
             <input type="text" id="quickSupplierContribuable" class="form-control" placeholder="Ex: M012115423832B">
           </div>
         </div>
+
+        <!-- Articles fournis par ce fournisseur (0, 1 ou plusieurs) -->
+        <div class="link-picker-box">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
+            <label class="form-label" style="margin:0; font-weight:700; color:#1e3a8a;">
+              <i class="fa-solid fa-boxes-stacked text-primary"></i> Articles fournis (facultatif) :
+              <span class="status-pill blue" id="supProductsSelectedBadge" style="font-size:10px; margin-left:4px;">0 sélectionné(s)</span>
+            </label>
+          </div>
+          <input type="text" id="supProductsSearchInput" class="form-control" style="font-size:12px; margin-bottom:6px;" placeholder="🔍 Rechercher un article, code ou format à associer..." oninput="renderSupProductsChecklist()">
+          <div id="supProductsChecklist" class="link-picker-list">
+            <!-- Rempli dynamiquement -->
+          </div>
+        </div>
       </div>
       <div class="modal-footer">
         <button class="btn btn-secondary" onclick="closeQuickSupplierModal()">Annuler</button>
@@ -5466,6 +5516,38 @@
       <div class="modal-footer">
         <button type="button" class="btn btn-secondary" id="appDialogCancelBtn">Annuler</button>
         <button type="button" class="btn btn-primary" id="appDialogConfirmBtn">Confirmer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ====================================================================
+       MODAL GESTION BIDIRECTIONNELLE DES LIAISONS ARTICLES ↔ FOURNISSEURS
+       ==================================================================== -->
+  <div id="modalManageEntityLinks" class="modal-backdrop" style="display:none; z-index:2450;">
+    <div class="modal-content" style="max-width:600px;">
+      <div class="modal-header" style="background:linear-gradient(135deg, #eff6ff 0%, #f0f9ff 100%);">
+        <div class="modal-title" id="manageLinksModalTitle">
+          <i class="fa-solid fa-link text-primary"></i> Gérer les liaisons
+        </div>
+        <button type="button" class="btn btn-sm btn-secondary" onclick="closeManageEntityLinksModal()" aria-label="Fermer">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div id="manageLinksModalSubtitle" style="font-size:12.5px; color:#475569; margin-bottom:10px;"></div>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:10px;">
+          <input type="text" id="manageLinksSearchInput" class="form-control" style="flex:1; min-width:180px;" placeholder="🔍 Rechercher..." oninput="renderManageEntityLinksList()">
+          <span class="status-pill blue" id="manageLinksSelectedBadge">0 sélectionné(s)</span>
+        </div>
+        <div id="manageLinksChecklist" class="link-picker-list" style="max-height:340px;">
+          <!-- Rempli dynamiquement -->
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="closeManageEntityLinksModal()">Annuler</button>
+        <button type="button" class="btn btn-primary" onclick="saveManageEntityLinks()">
+          <i class="fa-solid fa-save"></i> Enregistrer les liaisons
+        </button>
       </div>
     </div>
   </div>

@@ -51,7 +51,7 @@ const DEFAULT_ROLE_PERMISSIONS = {
     'users.manage': false
   },
   employe: {
-    'products.create_edit': false,
+    'products.create_edit': true,
     'products.delete': false,
     'stock.entry': true,
     'stock.loss': false,

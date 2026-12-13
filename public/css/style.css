@@ -5183,3 +5183,78 @@ body.guide-hotspots-hidden .guide-hotspot-dot {
   font-size: 10px;
   white-space: nowrap;
 }
+
+/* Liaisons bidirectionnelles Articles ↔ Fournisseurs (Multi-sélection) */
+.link-picker-box {
+  background: #f8fafc;
+  border: 1px solid #dbeafe;
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.link-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 165px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.link-picker-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 9px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  cursor: pointer;
+  margin: 0;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.link-picker-item:hover {
+  background: #f0f9ff;
+  border-color: #93c5fd;
+}
+
+.link-picker-item.is-checked {
+  background: #eff6ff;
+  border-color: #3b82f6;
+}
+
+.link-picker-item input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: #2563eb;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.linked-entities-chips-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.linked-supplier-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid #bfdbfe;
+  color: #1e3a8a;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.linked-supplier-card:hover {
+  background: #eff6ff;
+  border-color: #2563eb;
+  transform: translateY(-1px);
+}
