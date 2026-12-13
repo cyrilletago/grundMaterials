@@ -1131,7 +1131,20 @@ body {
 .table-toolbar-right {
   display: flex;
   align-items: center;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.stock-cat-filter-wrap {
+  min-width: 195px;
+  max-width: 240px;
+}
+
+.stock-cat-filter-wrap .ss-trigger,
+.stock-cat-filter-wrap select.form-control {
+  min-height: 32px;
+  padding: 5px 10px;
+  font-size: 12.5px;
 }
 
 .table-page-size-wrap {
@@ -1637,6 +1650,11 @@ body {
   .table-toolbar-right {
     justify-content: space-between;
     width: 100%;
+  }
+
+  .stock-cat-filter-wrap {
+    flex: 1 1 100%;
+    max-width: 100%;
   }
 
   .table-pagination-bar {

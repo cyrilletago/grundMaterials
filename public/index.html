@@ -1098,7 +1098,12 @@
               <i class="fa-solid fa-camera"></i>
             </button>
           </div>
-          <div class="table-toolbar-right">
+          <div class="table-toolbar-right stock-toolbar-right">
+            <div class="stock-cat-filter-wrap" title="Filtrer le stock par catégorie d'article">
+              <select id="stockCategoryFilterSelect" class="form-control" onchange="onStockCategoryFilterChange()">
+                <option value="all" selected>Toutes catégories</option>
+              </select>
+            </div>
             <div class="table-page-size-wrap" title="Filtrer par origine de l'article (ajouté manuellement ou initial)">
               <select id="stockOriginFilterSelect" class="table-page-size-select" onchange="onStockOriginFilterChange()" style="font-size:12px;">
                 <option value="all" selected>Origine : Tous</option>

@@ -1964,24 +1964,33 @@ function isManualProduct(p) {
 }
 
 let stockOriginFilter = 'all';
+let stockCategoryFilter = 'all';
 
 function applyStockOriginFilter() {
   const list = Array.isArray(productsList) ? productsList : [];
-  const manualCount = list.filter(isManualProduct).length;
-  const initialCount = list.length - manualCount;
+
+  // 1. Filtre par catégorie
+  let catFiltered = list;
+  if (stockCategoryFilter && stockCategoryFilter !== 'all') {
+    catFiltered = list.filter(p => String(p.category_id || '') === String(stockCategoryFilter));
+  }
+
+  const manualCount = catFiltered.filter(isManualProduct).length;
+  const initialCount = catFiltered.length - manualCount;
 
   const sel = document.getElementById('stockOriginFilterSelect');
   if (sel && sel.options && sel.options.length >= 3) {
-    sel.options[0].text = `Origine : Tous (${list.length})`;
+    sel.options[0].text = `Origine : Tous (${catFiltered.length})`;
     sel.options[1].text = `Manuels (${manualCount})`;
     sel.options[2].text = `Initiaux (${initialCount})`;
   }
 
-  let filtered = list;
+  // 2. Filtre par origine (Manuel / Initial)
+  let filtered = catFiltered;
   if (stockOriginFilter === 'manual') {
-    filtered = list.filter(isManualProduct);
+    filtered = catFiltered.filter(isManualProduct);
   } else if (stockOriginFilter === 'initial') {
-    filtered = list.filter(p => !isManualProduct(p));
+    filtered = catFiltered.filter(p => !isManualProduct(p));
   }
 
   stockTableCtrl.setData(filtered);
@@ -1990,6 +1999,12 @@ function applyStockOriginFilter() {
 function onStockOriginFilterChange() {
   const sel = document.getElementById('stockOriginFilterSelect');
   stockOriginFilter = sel ? sel.value : 'all';
+  applyStockOriginFilter();
+}
+
+function onStockCategoryFilterChange() {
+  const sel = document.getElementById('stockCategoryFilterSelect');
+  stockCategoryFilter = sel ? sel.value : 'all';
   applyStockOriginFilter();
 }
 
@@ -7075,6 +7090,7 @@ async function loadStockInventory() {
     const badge = document.getElementById('stockCountBadge');
     if (badge) badge.innerText = `${productsList.length} articles référencés`;
 
+    populateCategorySelects();
     applyStockOriginFilter();
     populateProductSelects();
     checkStockAlerts();
@@ -10747,6 +10763,40 @@ function populateCategorySelects() {
       posCat.value = curVal;
     } else {
       posCat.value = 'all';
+    }
+  }
+
+  // 3. Sélecteur "Toutes catégories" sur la page Gestion des stocks (#stockCategoryFilterSelect)
+  const stockCat = document.getElementById('stockCategoryFilterSelect');
+  if (stockCat) {
+    const curVal = stockCategoryFilter || stockCat.value || 'all';
+    const catMap = new Map();
+    const countByCat = new Map();
+    (categoriesList || []).forEach(c => {
+      if (c && c.id) catMap.set(c.id, { id: c.id, name: c.name || c.id, type: c.type || '' });
+    });
+    (productsList || []).forEach(p => {
+      if (p && p.category_id) {
+        countByCat.set(p.category_id, (countByCat.get(p.category_id) || 0) + 1);
+        if (!catMap.has(p.category_id)) {
+          catMap.set(p.category_id, { id: p.category_id, name: p.category_id, type: p.type || '' });
+        }
+      }
+    });
+
+    const totalCount = (productsList || []).length;
+    const opts = [`<option value="all" data-search="toutes categories all">Toutes catégories (${totalCount})</option>`];
+    catMap.forEach(c => {
+      const cnt = countByCat.get(c.id) || 0;
+      opts.push(`<option value="${escapeDialogHtml(c.id)}" data-search="${escapeDialogHtml(c.name + ' ' + c.type + ' ' + c.id)}">${escapeDialogHtml(c.name)} (${cnt})</option>`);
+    });
+    stockCat.innerHTML = opts.join('');
+    if (curVal && Array.from(stockCat.options).some(o => o.value === curVal)) {
+      stockCat.value = curVal;
+      stockCategoryFilter = curVal;
+    } else {
+      stockCat.value = 'all';
+      stockCategoryFilter = 'all';
     }
   }
 }
