@@ -5276,3 +5276,73 @@ body.guide-hotspots-hidden .guide-hotspot-dot {
   border-color: #2563eb;
   transform: translateY(-1px);
 }
+
+/* ==========================================================================
+   ALERTE DOUBLON ARTICLE (RÉFÉRENCE / CODE-BARRES — ENREGISTREMENT BLOQUÉ)
+   ========================================================================== */
+.prod-input-conflict {
+  border-color: #dc2626 !important;
+  background-color: #fef2f2 !important;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.14) !important;
+}
+
+.prod-duplicate-alert {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #fef2f2;
+  border: 1.5px solid #fca5a5;
+  color: #7f1d1d;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.prod-duplicate-alert-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.prod-duplicate-alert-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 800;
+  color: #b91c1c;
+  font-size: 13px;
+}
+
+.prod-duplicate-card {
+  background: #ffffff;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.prod-duplicate-card + .prod-duplicate-card {
+  margin-top: 7px;
+}
+
+.prod-duplicate-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 12px;
+  color: #334155;
+}
+
+.prod-duplicate-meta strong {
+  color: #0f172a;
+}
+
+#btnSubmitNewProduct:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+  filter: grayscale(0.25);
+}

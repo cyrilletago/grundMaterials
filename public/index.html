@@ -3500,7 +3500,7 @@
         <div class="form-row">
           <div>
             <label class="form-label">Désignation de l'article :</label>
-            <input type="text" id="prodNameInput" class="form-control" placeholder="Ex: Carreau Sol 60x60 Poli Blanc Miroir" required>
+            <input type="text" id="prodNameInput" class="form-control" placeholder="Ex: Carreau Sol 60x60 Poli Blanc Miroir" oninput="onProductIdentityFieldInput()" required>
           </div>
           <div>
             <label class="form-label">Catégorie :</label>
@@ -3516,10 +3516,29 @@
           </div>
         </div>
 
+        <!-- Format placé juste avant Code / Référence interne -->
+        <div class="form-row" style="margin-top:10px;">
+          <div>
+            <label class="form-label">Format / Épaisseur / Dimensions :</label>
+            <input type="text" id="prodFormatInput" class="form-control" placeholder="Ex: 60x60 cm ou 45/100 6.00m" oninput="onProductIdentityFieldInput()">
+          </div>
+          <div>
+            <label class="form-label">Unité de vente :</label>
+            <select id="prodUniteSelect" class="form-control">
+              <option value="carton">Carton</option>
+              <option value="feuille">Feuille (Tôle)</option>
+              <option value="sac">Sac (Colle/Joint)</option>
+              <option value="paquet">Paquet (Vis/Pointes)</option>
+              <option value="piece">Pièce</option>
+              <option value="mètre linéaire">Mètre Linéaire</option>
+            </select>
+          </div>
+        </div>
+
         <div class="form-row" style="margin-top:10px;">
           <div>
             <label class="form-label">Code / Référence interne :</label>
-            <input type="text" id="prodCodeInput" class="form-control" placeholder="Ex: CAR-6060-BLC">
+            <input type="text" id="prodCodeInput" class="form-control" placeholder="Ex: CA22-001" oninput="onProductCodeManualInput()" style="font-family:monospace; font-weight:700;">
           </div>
           <div>
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
@@ -3529,7 +3548,7 @@
               </span>
             </div>
             <div style="display:flex; gap:4px;">
-              <input type="text" id="prodBarcodeInput" class="form-control" placeholder="Généré auto ou scanné" oninput="updateProductBarcodePreview()" style="font-family:monospace; font-weight:700;">
+              <input type="text" id="prodBarcodeInput" class="form-control" placeholder="Ex: CA22-001" oninput="onProductBarcodeManualInput()" style="font-family:monospace; font-weight:700;">
               <input type="hidden" id="prodBarcodeUnlockedFlag" value="0">
               <button type="button" id="btnScanProdBarcode" class="btn btn-sm btn-primary" onclick="openCameraScanner('new-product')" title="Scanner un code-barres fabricant à la caméra" style="padding:4px 8px;">
                 <i class="fa-solid fa-camera"></i>
@@ -3545,29 +3564,16 @@
               <!-- Aperçu Code 128 SVG -->
             </div>
           </div>
-          <div>
-            <label class="form-label">Unité de vente :</label>
-            <select id="prodUniteSelect" class="form-control">
-              <option value="carton">Carton</option>
-              <option value="feuille">Feuille (Tôle)</option>
-              <option value="sac">Sac (Colle/Joint)</option>
-              <option value="paquet">Paquet (Vis/Pointes)</option>
-              <option value="piece">Pièce</option>
-              <option value="mètre linéaire">Mètre Linéaire</option>
-            </select>
-          </div>
         </div>
 
-        <div class="form-group" style="margin-top:10px;">
-          <label class="form-label"><i class="fa-solid fa-warehouse text-primary"></i> Lieu de stockage :</label>
-          <select id="prodDepotSelect" class="form-control"></select>
-        </div>
+        <!-- Alerte doublon en temps réel (bloque l'enregistrement si référence ou code-barres déjà utilisé) -->
+        <div id="prodDuplicateAlertBox" class="prod-duplicate-alert" style="display:none;"></div>
 
-        <!-- Spécificités Carreaux / Tôles -->
+        <!-- Lieu de stockage & Spécificités Carreaux -->
         <div class="form-row" style="margin-top:10px;">
           <div>
-            <label class="form-label">Format / Épaisseur / Dimensions :</label>
-            <input type="text" id="prodFormatInput" class="form-control" placeholder="Ex: 60x60 cm ou 45/100 6.00m">
+            <label class="form-label"><i class="fa-solid fa-warehouse text-primary"></i> Lieu de stockage :</label>
+            <select id="prodDepotSelect" class="form-control"></select>
           </div>
           <div id="fieldSurfaceCarton">
             <label class="form-label">Surface par carton (m²) :</label>
@@ -3676,7 +3682,7 @@
       </div>
       <div class="modal-footer">
         <button class="btn btn-secondary" onclick="closeNewProductModal()">Annuler</button>
-        <button class="btn btn-primary" onclick="submitNewProductForm()">
+        <button id="btnSubmitNewProduct" class="btn btn-primary" onclick="submitNewProductForm()">
           <i class="fa-solid fa-save"></i> Enregistrer l'Article
         </button>
       </div>

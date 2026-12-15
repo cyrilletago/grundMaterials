@@ -1562,7 +1562,9 @@ function initFormDrafts() {
     onAfterRestore: () => {
       toggleProdTypeFields();
       calculateSellMargins();
+      if (typeof syncProdDraftAutoState === 'function') syncProdDraftAutoState();
       if (typeof updateProductBarcodePreview === 'function') updateProductBarcodePreview();
+      if (typeof checkProductDuplicateLive === 'function') checkProductDuplicateLive();
     },
     onResetFresh: () => {
       openNewProductModal(null);
@@ -7236,6 +7238,253 @@ async function submitStockEntryForm() {
 }
 
 let editingProductId = null;
+let prodAutoCodePrefix = '';
+let prodCodeManuallyEdited = false;
+let prodBarcodeManuallyEdited = false;
+
+function buildProductAutoPrefix(name, format) {
+  const cleanLetters = String(name || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^A-Za-z]/g, '')
+    .toUpperCase();
+  if (cleanLetters.length < 2) return '';
+  const namePart = cleanLetters.slice(0, 2);
+
+  const rawFmt = String(format || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toUpperCase();
+  let fmtPart = '';
+
+  if (rawFmt) {
+    // 1. Dimensions NNxNN (ex: 20x20 -> 22, 30x30cm -> 33, 40x40 -> 44, 60x60 -> 66, 30x60 -> 36)
+    const dimMatch = rawFmt.match(/(\d+)\s*[X×\*]\s*(\d+)/);
+    if (dimMatch) {
+      const a = dimMatch[1];
+      const b = dimMatch[2];
+      if (a.length >= 2 && b.length >= 2 && a.endsWith('0') && b.endsWith('0')) {
+        fmtPart = a.slice(0, -1) + b.slice(0, -1);
+      } else if (a === b) {
+        fmtPart = a;
+      } else {
+        fmtPart = (a + b).slice(0, 4);
+      }
+    } else {
+      // 2. Épaisseur type 45/100 ou 35/100
+      const gaugeMatch = rawFmt.match(/(\d+)\s*\/\s*100/);
+      if (gaugeMatch) {
+        fmtPart = gaugeMatch[1];
+      } else {
+        // 3. Valeur numérique + unité éventuelle (ex: 25kg -> 25K, 3m -> 3M, 70mm -> 70)
+        const numMatch = rawFmt.match(/(\d+(?:[.,]\d+)?)\s*(KG|MM|CM|M|L|G)?/);
+        if (numMatch) {
+          const num = numMatch[1].replace(/[.,]0+$/, '').replace(/[.,]/g, '');
+          const unit = numMatch[2] || '';
+          const unitLetter = (unit === 'KG' || unit === 'L' || unit === 'M') ? unit.charAt(0) : '';
+          fmtPart = (num + unitLetter).slice(0, 4);
+        } else {
+          // 4. Format purement textuel (ex: Grand -> GR, Petit -> PE)
+          const txt = rawFmt.replace(/[^A-Z0-9]/g, '');
+          fmtPart = txt.slice(0, 2);
+        }
+      }
+    }
+  }
+
+  return `${namePart}${fmtPart}-`;
+}
+
+function syncProdDraftAutoState() {
+  const codeVal = (document.getElementById('prodCodeInput')?.value || '').trim();
+  const bcVal = (document.getElementById('prodBarcodeInput')?.value || '').trim();
+  const nameVal = document.getElementById('prodNameInput')?.value || '';
+  const fmtVal = document.getElementById('prodFormatInput')?.value || '';
+  prodAutoCodePrefix = buildProductAutoPrefix(nameVal, fmtVal);
+  prodCodeManuallyEdited = Boolean(codeVal && codeVal.toUpperCase() !== prodAutoCodePrefix);
+  prodBarcodeManuallyEdited = Boolean(bcVal && bcVal.toUpperCase() !== codeVal.toUpperCase());
+}
+
+function onProductIdentityFieldInput() {
+  if (editingProductId) {
+    checkProductDuplicateLive();
+    return;
+  }
+  const nameEl = document.getElementById('prodNameInput');
+  const fmtEl = document.getElementById('prodFormatInput');
+  const codeEl = document.getElementById('prodCodeInput');
+  const bcEl = document.getElementById('prodBarcodeInput');
+  if (!codeEl) return;
+
+  const newPrefix = buildProductAutoPrefix(nameEl ? nameEl.value : '', fmtEl ? fmtEl.value : '');
+  const curCode = codeEl.value || '';
+  const curUpper = curCode.toUpperCase();
+
+  if (!prodCodeManuallyEdited || !curCode.trim()) {
+    codeEl.value = newPrefix;
+    prodCodeManuallyEdited = false;
+  } else if (prodAutoCodePrefix && curUpper.startsWith(prodAutoCodePrefix)) {
+    const suffix = curCode.slice(prodAutoCodePrefix.length);
+    codeEl.value = newPrefix + suffix;
+  }
+  prodAutoCodePrefix = newPrefix;
+
+  if (bcEl && !bcEl.readOnly && !prodBarcodeManuallyEdited) {
+    bcEl.value = codeEl.value;
+    if (typeof updateProductBarcodePreview === 'function') updateProductBarcodePreview();
+  }
+  checkProductDuplicateLive();
+}
+
+function onProductCodeManualInput() {
+  const codeEl = document.getElementById('prodCodeInput');
+  const bcEl = document.getElementById('prodBarcodeInput');
+  if (!codeEl) return;
+
+  const val = codeEl.value || '';
+  if (!editingProductId) {
+    if (!val.trim()) {
+      prodCodeManuallyEdited = false;
+    } else if (val.toUpperCase() !== prodAutoCodePrefix) {
+      prodCodeManuallyEdited = true;
+    }
+    if (bcEl && !bcEl.readOnly && !prodBarcodeManuallyEdited) {
+      bcEl.value = val;
+      if (typeof updateProductBarcodePreview === 'function') updateProductBarcodePreview();
+    }
+  }
+  checkProductDuplicateLive();
+}
+
+function onProductBarcodeManualInput() {
+  const codeEl = document.getElementById('prodCodeInput');
+  const bcEl = document.getElementById('prodBarcodeInput');
+  if (!editingProductId && bcEl) {
+    const bcVal = (bcEl.value || '').trim();
+    const codeVal = (codeEl ? codeEl.value : '').trim();
+    if (!bcVal) {
+      prodBarcodeManuallyEdited = false;
+    } else if (bcVal.toUpperCase() !== codeVal.toUpperCase()) {
+      prodBarcodeManuallyEdited = true;
+    }
+  }
+  if (typeof updateProductBarcodePreview === 'function') updateProductBarcodePreview();
+  checkProductDuplicateLive();
+}
+
+function onProductBarcodeRegenerated() {
+  prodBarcodeManuallyEdited = false;
+}
+
+function findClientDuplicateProduct(code, barcode, excludeId = null) {
+  const list = Array.isArray(productsList) ? productsList : [];
+  const normCode = String(code || '').trim().toUpperCase();
+  const normBc = String(barcode || '').trim().toUpperCase();
+  const codeMatch = normCode
+    ? list.find(p => p.id !== excludeId && String(p.code || '').trim().toUpperCase() === normCode)
+    : null;
+  const barcodeMatch = normBc
+    ? list.find(p => p.id !== excludeId && String(p.barcode || '').trim().toUpperCase() === normBc)
+    : null;
+  if (!codeMatch && !barcodeMatch) return null;
+  return { codeMatch, barcodeMatch, normCode, normBc };
+}
+
+function openExistingDuplicateProduct(prodId) {
+  if (!prodId) return;
+  closeNewProductModal();
+  if (typeof openProductDetailPage === 'function') {
+    openProductDetailPage(prodId);
+  } else {
+    openNewProductModal(prodId);
+  }
+}
+
+function renderProductDuplicateAlert(conflict) {
+  const box = document.getElementById('prodDuplicateAlertBox');
+  const codeEl = document.getElementById('prodCodeInput');
+  const bcEl = document.getElementById('prodBarcodeInput');
+  const submitBtn = document.getElementById('btnSubmitNewProduct');
+
+  if (!conflict) {
+    if (box) { box.style.display = 'none'; box.innerHTML = ''; }
+    if (codeEl) codeEl.classList.remove('prod-input-conflict');
+    if (bcEl) bcEl.classList.remove('prod-input-conflict');
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.title = '';
+    }
+    return;
+  }
+
+  const { codeMatch, barcodeMatch } = conflict;
+  if (codeEl) codeEl.classList.toggle('prod-input-conflict', Boolean(codeMatch));
+  if (bcEl) bcEl.classList.toggle('prod-input-conflict', Boolean(barcodeMatch));
+
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.title = 'Enregistrement bloqué : cet article existe déjà (référence ou code-barres en doublon).';
+  }
+
+  if (!box) return;
+  const items = [];
+  if (codeMatch && barcodeMatch && codeMatch.id === barcodeMatch.id) {
+    items.push({ product: codeMatch, reason: 'Référence interne & Code-barres identiques' });
+  } else {
+    if (codeMatch) items.push({ product: codeMatch, reason: 'Code / Référence interne déjà utilisé' });
+    if (barcodeMatch) items.push({ product: barcodeMatch, reason: 'Code-barres déjà utilisé' });
+  }
+
+  const cardsHtml = items.map(({ product: p, reason }) => {
+    const catName = (typeof getCategoryName === 'function') ? getCategoryName(p.category_id) : (p.category_id || '—');
+    const fmt = p.format || p.epaisseur || '—';
+    const stock = Number(p.stock_actuel) || 0;
+    const unit = p.unite_stock || '';
+    const detailPrice = Number(p.prix_vente_detail_ttc || p.prix_vente_ttc) || 0;
+    const grosPrice = Number(p.prix_vente_gros_ttc) || 0;
+    return `
+      <div class="prod-duplicate-card">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+          <div>
+            <span class="status-pill red" style="font-size:10.5px; margin-right:6px;">${escapeDialogHtml(reason)}</span>
+            <strong style="color:#0f172a; font-size:13px;">${escapeDialogHtml(p.name || 'Sans nom')}</strong>
+          </div>
+          ${p.id ? `<button type="button" class="btn btn-sm btn-outline-primary" style="padding:2px 8px; font-size:11px;" onclick="openExistingDuplicateProduct('${escapeDialogHtml(p.id)}')">
+            <i class="fa-solid fa-up-right-from-square"></i> Voir la fiche existante
+          </button>` : ''}
+        </div>
+        <div class="prod-duplicate-meta">
+          <span>Réf. : <strong>${escapeDialogHtml(p.code || '—')}</strong></span>
+          <span>Code-barres : <strong>${escapeDialogHtml(p.barcode || '—')}</strong></span>
+          <span>Catégorie : <strong>${escapeDialogHtml(catName)}</strong></span>
+          <span>Format : <strong>${escapeDialogHtml(fmt)}</strong></span>
+          <span>Stock : <strong>${stock} ${escapeDialogHtml(unit)}</strong></span>
+          <span>Prix Détail : <strong>${detailPrice > 0 ? detailPrice.toLocaleString() + ' FCFA' : '—'}</strong></span>
+          ${grosPrice > 0 ? `<span>Prix Gros : <strong>${grosPrice.toLocaleString()} FCFA</strong></span>` : ''}
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  box.innerHTML = `
+    <div class="prod-duplicate-alert-head">
+      <div class="prod-duplicate-alert-title">
+        <i class="fa-solid fa-triangle-exclamation"></i>
+        Cet article existe déjà — Enregistrement bloqué
+      </div>
+      <span style="font-size:11.5px; color:#991b1b; font-weight:600;">Modifiez la référence / le code-barres ou ouvrez l'article existant.</span>
+    </div>
+    ${cardsHtml}
+  `;
+  box.style.display = 'block';
+}
+
+function checkProductDuplicateLive() {
+  const code = document.getElementById('prodCodeInput')?.value || '';
+  const barcode = document.getElementById('prodBarcodeInput')?.value || '';
+  const conflict = findClientDuplicateProduct(code, barcode, editingProductId);
+  renderProductDuplicateAlert(conflict);
+  return conflict;
+}
 
 // FORMULAIRE MODAL DE CRÉATION ET MODIFICATION D'ARTICLE
 function openNewProductModal(prodId = null) {
@@ -7252,6 +7501,9 @@ function openNewProductModal(prodId = null) {
   if (isEdit) {
     const p = productsList.find(pr => pr.id === prodId);
     if (!p) return;
+    prodAutoCodePrefix = '';
+    prodCodeManuallyEdited = true;
+    prodBarcodeManuallyEdited = true;
     document.getElementById('prodNameInput').value = p.name || '';
     document.getElementById('prodCodeInput').value = p.code || '';
     if (bcInput) {
@@ -7296,11 +7548,14 @@ function openNewProductModal(prodId = null) {
     setProductPhotoPreview(p.photo_url || '');
     prodModalSelectedSupplierIds = new Set(getProductSupplierIds(p));
   } else {
+    prodAutoCodePrefix = '';
+    prodCodeManuallyEdited = false;
+    prodBarcodeManuallyEdited = false;
     document.getElementById('prodNameInput').value = '';
-    const nextCode = 'ART-' + String(productsList.length + 1).padStart(3, '0');
-    document.getElementById('prodCodeInput').value = nextCode;
+    document.getElementById('prodFormatInput').value = '';
+    document.getElementById('prodCodeInput').value = '';
     if (bcInput) {
-      bcInput.value = nextCode;
+      bcInput.value = '';
       bcInput.readOnly = false;
       bcInput.style.background = '#ffffff';
     }
@@ -7330,6 +7585,7 @@ function openNewProductModal(prodId = null) {
   toggleProdTypeFields();
   calculateSellMargins();
   if (typeof updateProductBarcodePreview === 'function') updateProductBarcodePreview();
+  checkProductDuplicateLive();
   document.getElementById('modalNewProduct').style.display = 'flex';
   if (!isEdit) {
     FormDraftManager.check('new_product');
@@ -7545,11 +7801,22 @@ async function submitNewProductForm() {
     return;
   }
 
+  // Contrôle strict des doublons avant envoi (code référence ou code-barres)
+  const effectiveBarcode = barcode || code;
+  const dupConflict = findClientDuplicateProduct(code, effectiveBarcode, editingProductId);
+  if (dupConflict) {
+    renderProductDuplicateAlert(dupConflict);
+    const alertBox = document.getElementById('prodDuplicateAlertBox');
+    if (alertBox) alertBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    showAppToast("Doublon Détecté", "Cet article existe déjà (référence ou code-barres identique). Enregistrement bloqué.", "error", 5000);
+    return;
+  }
+
   const payload = {
     name,
     category_id: cat,
     code,
-    barcode,
+    barcode: effectiveBarcode,
     force_unlock_barcode: (document.getElementById('prodBarcodeUnlockedFlag')?.value === '1'),
     unite_stock: unite,
     unite_vente: unite,
@@ -7598,7 +7865,16 @@ async function submitNewProductForm() {
       "success"
     );
   } else {
-    showAppToast("Erreur", res.message || "Erreur lors de l'enregistrement de l'article.", "error");
+    if (res && res.duplicate && res.existing) {
+      const serverConflict = {
+        codeMatch: (res.field === 'code' || res.field === 'both') ? res.existing : null,
+        barcodeMatch: (res.field === 'barcode' || res.field === 'both') ? res.existing : null
+      };
+      renderProductDuplicateAlert(serverConflict);
+      const alertBox = document.getElementById('prodDuplicateAlertBox');
+      if (alertBox) alertBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    showAppToast("Enregistrement Bloqué", res.message || "Erreur lors de l'enregistrement de l'article.", "error", 5000);
   }
 }
 

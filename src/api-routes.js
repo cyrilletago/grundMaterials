@@ -1373,6 +1373,52 @@ function generatePermanentBarcode(code, products) {
   return candidate;
 }
 
+function findDuplicateProductConflict(products, code, barcode, excludeId = null) {
+  const normCode = String(code || '').trim().toUpperCase();
+  const normBc = String(barcode || '').trim().toUpperCase();
+  const codeMatch = normCode
+    ? products.find(p => p.id !== excludeId && String(p.code || '').trim().toUpperCase() === normCode)
+    : null;
+  const barcodeMatch = normBc
+    ? products.find(p => p.id !== excludeId && String(p.barcode || '').trim().toUpperCase() === normBc)
+    : null;
+  if (!codeMatch && !barcodeMatch) return null;
+
+  const target = codeMatch || barcodeMatch;
+  let field = 'code';
+  let message = '';
+  if (codeMatch && barcodeMatch && codeMatch.id === barcodeMatch.id) {
+    field = 'both';
+    message = `Un article existe déjà avec la référence "${normCode}" et le code-barres "${normBc}" (${target.name}).`;
+  } else if (codeMatch && barcodeMatch) {
+    field = 'both';
+    message = `Doublon détecté : la référence "${normCode}" appartient à "${codeMatch.name}" et le code-barres "${normBc}" appartient à "${barcodeMatch.name}".`;
+  } else if (codeMatch) {
+    field = 'code';
+    message = `Le code de référence "${normCode}" est déjà attribué à l'article "${codeMatch.name}".`;
+  } else {
+    field = 'barcode';
+    message = `Le code-barres "${normBc}" est déjà attribué à l'article "${barcodeMatch.name}".`;
+  }
+
+  return {
+    field,
+    message,
+    existing: {
+      id: target.id,
+      code: target.code || '',
+      barcode: target.barcode || '',
+      name: target.name || '',
+      category_id: target.category_id || '',
+      format: target.format || target.epaisseur || '',
+      stock_actuel: Number(target.stock_actuel) || 0,
+      unite_stock: target.unite_stock || '',
+      prix_vente_detail_ttc: Number(target.prix_vente_detail_ttc || target.prix_vente_ttc) || 0,
+      prix_vente_gros_ttc: Number(target.prix_vente_gros_ttc) || 0
+    }
+  };
+}
+
 app.post('/api/products', (req, res) => {
   const authUser = getAuthUser(req);
   if (!userHasPermission(authUser, 'products.create_edit')) {
@@ -1380,12 +1426,20 @@ app.post('/api/products', (req, res) => {
   }
 
   const products = DB.getProducts();
+  const rawCode = (req.body.code || '').trim().toUpperCase();
   const rawBarcode = (req.body.barcode || '').trim().toUpperCase();
-  const finalCode = (req.body.code || ("ART-" + (products.length + 1))).trim().toUpperCase();
-  const finalBarcode = rawBarcode || generatePermanentBarcode(finalCode, products);
+  const finalCode = rawCode || ("ART-" + (products.length + 1));
+  const finalBarcode = rawBarcode || rawCode || generatePermanentBarcode(finalCode, products);
 
-  if (products.some(p => p.barcode && String(p.barcode).trim().toUpperCase() === finalBarcode)) {
-    return res.status(400).json({ success: false, message: `Le code-barres "${finalBarcode}" est déjà attribué à un autre article.` });
+  const dupConflict = findDuplicateProductConflict(products, finalCode, finalBarcode, null);
+  if (dupConflict) {
+    return res.status(409).json({
+      success: false,
+      duplicate: true,
+      field: dupConflict.field,
+      message: dupConflict.message,
+      existing: dupConflict.existing
+    });
   }
 
   const rawPhoto = typeof req.body.photo_url === 'string' ? req.body.photo_url.trim() : '';
@@ -1472,22 +1526,39 @@ app.put('/api/products/:id', (req, res) => {
   const forceUnlock = Boolean(updatedBody.force_unlock_barcode && isPartnerOrHigher(authUser));
   delete updatedBody.force_unlock_barcode;
 
+  // Normalisation de la référence interne
+  const nextCode = updatedBody.code !== undefined
+    ? String(updatedBody.code || '').trim().toUpperCase()
+    : String(existing.code || '').trim().toUpperCase();
+  if (updatedBody.code !== undefined) {
+    updatedBody.code = nextCode;
+  }
+
   // Immuabilité stricte du code-barres : une fois défini, il ne change jamais sauf déverrouillage explicite Admin
   if (existing.barcode && String(existing.barcode).trim()) {
     if (forceUnlock && updatedBody.barcode && updatedBody.barcode.trim()) {
-      const nextBc = updatedBody.barcode.trim().toUpperCase();
-      if (products.some((p, i) => i !== index && p.barcode && String(p.barcode).trim().toUpperCase() === nextBc)) {
-        return res.status(400).json({ success: false, message: `Le code-barres "${nextBc}" est déjà utilisé par un autre article.` });
-      }
-      updatedBody.barcode = nextBc;
+      updatedBody.barcode = updatedBody.barcode.trim().toUpperCase();
     } else {
       updatedBody.barcode = existing.barcode;
     }
   } else {
     updatedBody.barcode = (updatedBody.barcode && updatedBody.barcode.trim().toUpperCase())
-      || generatePermanentBarcode(updatedBody.code || existing.code, products);
+      || nextCode
+      || generatePermanentBarcode(nextCode || existing.code, products);
   }
   updatedBody.barcode_locked = true;
+
+  // Contrôle strict des doublons (référence interne ou code-barres) sur tous les autres articles
+  const dupConflict = findDuplicateProductConflict(products, nextCode, updatedBody.barcode, existing.id);
+  if (dupConflict) {
+    return res.status(409).json({
+      success: false,
+      duplicate: true,
+      field: dupConflict.field,
+      message: dupConflict.message,
+      existing: dupConflict.existing
+    });
+  }
 
   if (updatedBody.photo_url !== undefined) {
     const cleanPhoto = typeof updatedBody.photo_url === 'string' ? updatedBody.photo_url.trim() : '';

@@ -153,7 +153,9 @@ function regenerateProductBarcodeForNew() {
   if (!bcInput || bcInput.readOnly) return;
   const ref = (codeInput && codeInput.value.trim().toUpperCase().replace(/[^A-Z0-9\-]/g, '')) || '';
   bcInput.value = ref || ('200' + String(Date.now()).slice(-7));
+  if (typeof onProductBarcodeRegenerated === 'function') onProductBarcodeRegenerated();
   updateProductBarcodePreview();
+  if (typeof checkProductDuplicateLive === 'function') checkProductDuplicateLive();
 }
 
 async function unlockProductBarcodeAdmin() {
@@ -224,7 +226,8 @@ async function openCameraScanner(targetContext = 'pos') {
       const bcInput = document.getElementById('prodBarcodeInput');
       if (bcInput && !bcInput.readOnly) {
         bcInput.value = clean;
-        updateProductBarcodePreview();
+        if (typeof onProductBarcodeManualInput === 'function') onProductBarcodeManualInput();
+        else updateProductBarcodePreview();
         showAppToast("Code Fabricant Scanné", `Code-barres "${clean}" renseigné sur la fiche article.`, "success", 3000);
       }
     }
