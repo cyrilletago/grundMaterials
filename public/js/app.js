@@ -2114,6 +2114,133 @@ function renderProductLink(productIdOrObj, fallbackName = '-') {
   return `<a href="#article-detail?id=${encodeURIComponent(found.id)}" class="entity-inline-link" onclick="event.stopPropagation(); navigateTo('article-detail', { id: '${found.id}' }); return false;" title="Ouvrir la fiche article de ${escapeDialogHtml(found.name)}">${escapeDialogHtml(displayName)}</a>`;
 }
 
+function findSaleRecord(saleIdOrObj, fallbackInvoice = '') {
+  const list = Array.isArray(completedSalesList) ? completedSalesList : [];
+  let id = '';
+  let inv = fallbackInvoice || '';
+  if (saleIdOrObj && typeof saleIdOrObj === 'object') {
+    id = saleIdOrObj.id || saleIdOrObj.sale_id || '';
+    inv = saleIdOrObj.invoice_number || inv;
+  } else if (saleIdOrObj) {
+    id = String(saleIdOrObj);
+  }
+  if (id) {
+    const byId = list.find(s => s.id === id || s.invoice_number === id);
+    if (byId) return byId;
+  }
+  if (inv) {
+    const byInv = list.find(s => s.invoice_number === inv);
+    if (byInv) return byInv;
+  }
+  return null;
+}
+
+function renderSaleLink(saleIdOrObj, fallbackInvoice = '-') {
+  const isObj = saleIdOrObj && typeof saleIdOrObj === 'object';
+  const rawId = isObj ? (saleIdOrObj.id || saleIdOrObj.sale_id || '') : String(saleIdOrObj || '');
+  const label = (isObj ? (saleIdOrObj.invoice_number || saleIdOrObj.id) : '') || fallbackInvoice || rawId || '-';
+  const found = findSaleRecord(saleIdOrObj, label);
+  const targetId = (found && found.id) || rawId || (String(label).startsWith('FAC-') ? label : '');
+  if (!targetId || targetId === '-') return `<strong>${escapeDialogHtml(label)}</strong>`;
+  return `<a href="#sale-detail?id=${encodeURIComponent(targetId)}" class="entity-inline-link" onclick="event.stopPropagation(); navigateTo('sale-detail', { id: '${escapeDialogHtml(targetId)}' }); return false;" title="Ouvrir la fiche complète de la vente ${escapeDialogHtml(label)}">${escapeDialogHtml(label)}</a>`;
+}
+
+function findUserRecord(userIdOrObj, fallbackName = '') {
+  const list = Array.isArray(usersList) ? usersList : [];
+  let id = '';
+  let name = fallbackName || '';
+  if (userIdOrObj && typeof userIdOrObj === 'object') {
+    id = userIdOrObj.id || '';
+    name = userIdOrObj.name || name;
+  } else if (userIdOrObj) {
+    id = String(userIdOrObj);
+  }
+  if (id) {
+    const byId = list.find(u => u.id === id);
+    if (byId) return byId;
+  }
+  const nKey = normalizeEntityLookup(name);
+  if (nKey) {
+    const byName = list.find(u => normalizeEntityLookup(u.name) === nKey || normalizeEntityLookup(u.username) === nKey);
+    if (byName) return byName;
+  }
+  return null;
+}
+
+function renderUserLink(userIdOrObj, fallbackName = '-', optionalCode = '') {
+  const displayName = (userIdOrObj && typeof userIdOrObj === 'object' ? userIdOrObj.name : '') || fallbackName || '-';
+  if (!displayName || displayName === '-') return '-';
+  const found = findUserRecord(userIdOrObj, displayName);
+  const code = optionalCode || (found && found.acronym) || '';
+  const codeHtml = code
+    ? `<span class="status-pill blue" style="font-family:monospace; font-size:10px; padding:1px 5px; margin-right:4px;">${escapeDialogHtml(code)}</span>`
+    : '';
+  if (!found) return `${codeHtml}<span>${escapeDialogHtml(displayName)}</span>`;
+  return `${codeHtml}<a href="#parametres-utilisateurs" class="entity-inline-link" onclick="event.stopPropagation(); openUserDetailModal('${escapeDialogHtml(found.id)}'); return false;" title="Consulter le profil de ${escapeDialogHtml(found.name)}">${escapeDialogHtml(displayName)}</a>`;
+}
+
+function computeSaleFinancialsClient(sale, linkedOrders = null) {
+  const items = Array.isArray(sale && sale.items) ? sale.items : [];
+  const totalVente = Number(sale && sale.total_ttc) || 0;
+  const reg = (sale && sale.reglement) || {};
+  const montantPayeClient = reg.montant_paye !== undefined ? Number(reg.montant_paye) : totalVente;
+  const resteClient = reg.montant_credit !== undefined ? Number(reg.montant_credit) : Math.max(0, totalVente - montantPayeClient);
+
+  const orders = Array.isArray(linkedOrders)
+    ? linkedOrders
+    : (Array.isArray(supplierOrdersList) ? supplierOrdersList.filter(o => o.sale_id === sale.id || o.invoice_number === sale.invoice_number) : []);
+
+  let coutAchat = 0;
+  items.forEach(it => {
+    const qty = Number(it.quantite) || 0;
+    const prod = !it.is_prestation ? findProductRecord(it.product_id, it.name) : null;
+    const unitBuy = Number(it.prix_achat_unitaire) || Number(it.prix_achat_ht) || (prod ? (Number(prod.prix_achat_ht) || Number(prod.pump) || 0) : 0);
+    coutAchat += Math.round(unitBuy * qty);
+  });
+  const ordersPurchaseSum = orders.reduce((acc, o) => acc + (Number(o.total_ht) || 0), 0);
+  if (coutAchat === 0 && ordersPurchaseSum > 0) coutAchat = ordersPurchaseSum;
+
+  const verseFournisseurs = orders.reduce((acc, o) => acc + (Number(o.montant_avance_verse) || 0), 0);
+  const margePotentielle = totalVente - coutAchat;
+  const netEnCaisse = montantPayeClient - verseFournisseurs;
+
+  let deliveredCount = 0;
+  let readyCount = 0;
+  let orderedCount = 0;
+  let toOrderCount = 0;
+  items.forEach(it => {
+    const st = String(it.statut_livraison || ((it.is_prestation || Number(it.quantite_a_commander || 0) === 0) ? 'LIVRE' : 'A_COMMANDER')).toUpperCase();
+    if (st === 'LIVRE') deliveredCount++;
+    else if (st === 'PRET_A_LIVRER') readyCount++;
+    else if (st === 'COMMANDE') orderedCount++;
+    else toOrderCount++;
+  });
+
+  return {
+    totalVente,
+    montantPayeClient,
+    resteClient,
+    coutAchat,
+    verseFournisseurs,
+    margePotentielle,
+    netEnCaisse,
+    linkedOrders: orders,
+    deliveredCount,
+    readyCount,
+    orderedCount,
+    toOrderCount,
+    totalItems: items.length
+  };
+}
+
+function getItemDeliveryBadgeHtml(status) {
+  const st = String(status || 'LIVRE').toUpperCase();
+  if (st === 'LIVRE') return '<span class="status-pill green">✓ Livré</span>';
+  if (st === 'PRET_A_LIVRER') return '<span class="status-pill blue">📦 Prêt à récupérer</span>';
+  if (st === 'COMMANDE') return '<span class="status-pill amber">⏳ Commandé usine</span>';
+  return '<span class="status-pill red">⚠️ À commander</span>';
+}
+
 function renderCommercialLink(commIdOrObj, fallbackName = '-') {
   const list = Array.isArray(commerciauxList) ? commerciauxList : [];
   const id = (commIdOrObj && typeof commIdOrObj === 'object') ? commIdOrObj.id : String(commIdOrObj || '');
@@ -2286,8 +2413,8 @@ function openProductDetailPage(productId, pushHash = true) {
         const unitP = Number(item.prix_unitaire_ttc || item.prix_unitaire_ht || 0);
         const lineT = Number(item.total_ttc || (unitP * (Number(item.quantite) || 0)));
         return `
-          <tr class="clickable-detail-row" ondblclick="printSaleById('${sale.id}')" title="Double-cliquer pour afficher la facture">
-            <td><strong style="color:#1e3a8a;">${sale.invoice_number}</strong></td>
+          <tr class="clickable-detail-row" ondblclick="navigateTo('sale-detail', { id: '${sale.id}' })" title="Double-cliquer pour ouvrir la fiche complète de la vente">
+            <td>${renderSaleLink(sale, sale.invoice_number)}</td>
             <td><small>${new Date(sale.date).toLocaleDateString('fr-FR')}</small></td>
             <td>${renderClientLink(sale.client, sale.client ? sale.client.name : 'Client Comptoir')}</td>
             <td style="text-align:center;"><strong>${item.quantite}</strong></td>
@@ -2413,22 +2540,46 @@ const salesTableCtrl = createTableController({
   defaultSortField: 'date',
   defaultSortAsc: false,
   emptyMessage: 'Aucune vente enregistrée pour le moment.',
-  renderRow: (s) => `
-    <tr class="clickable-detail-row" ondblclick="printSaleById('${s.id}')" title="Double-cliquer pour afficher le détail de la facture">
-      <td><strong style="color:#1e3a8a;">${s.invoice_number}</strong></td>
-      <td><small>${new Date(s.date).toLocaleString('fr-FR')}</small></td>
-      <td>${renderClientLink(s.client, s.client ? s.client.name : 'Client Comptoir')}</td>
-      <td><small>${s.vendeur_name || '-'}</small></td>
-      <td><span class="status-pill gray">${(s.reglement && s.reglement.mode ? s.reglement.mode : 'especes').toUpperCase()}</span></td>
-      <td style="text-align:right;"><strong style="color:#0f766e;">${Number(s.total_ttc).toLocaleString()} FCFA</strong></td>
-      <td><span class="status-pill blue">${s.bon_sortie_id || '-'}</span></td>
-      <td style="text-align:center;">
-        <button class="btn btn-sm btn-secondary" onclick="printSaleById('${s.id}')" title="Imprimer la Facture">
-          <i class="fa-solid fa-print"></i> Facture
-        </button>
-      </td>
-    </tr>
-  `
+  renderRow: (s) => {
+    const fin = computeSaleFinancialsClient(s);
+    const payBadge = fin.resteClient <= 0
+      ? `<span class="status-pill green">✓ Soldé</span>`
+      : (fin.montantPayeClient > 0
+          ? `<span class="status-pill amber">Avance</span><div style="font-size:10.5px; color:#dc2626; font-weight:700;">Reste : ${fin.resteClient.toLocaleString()} F</div>`
+          : `<span class="status-pill red">À payer</span><div style="font-size:10.5px; color:#dc2626; font-weight:700;">${fin.resteClient.toLocaleString()} F</div>`);
+
+    let delivBadge = '<span class="status-pill green">✓ Livré</span>';
+    if (fin.totalItems > 0 && fin.deliveredCount < fin.totalItems) {
+      if (fin.readyCount > 0 && fin.toOrderCount === 0 && fin.orderedCount === 0) {
+        delivBadge = `<span class="status-pill blue">📦 Prêt (${fin.deliveredCount}/${fin.totalItems})</span>`;
+      } else if (fin.orderedCount > 0) {
+        delivBadge = `<span class="status-pill amber">⏳ Commandé (${fin.deliveredCount}/${fin.totalItems})</span>`;
+      } else {
+        delivBadge = `<span class="status-pill red">⚠️ À commander (${fin.deliveredCount}/${fin.totalItems})</span>`;
+      }
+    }
+    const marginColor = fin.margePotentielle >= 0 ? '#0f766e' : '#dc2626';
+    return `
+      <tr class="clickable-detail-row" ondblclick="navigateTo('sale-detail', { id: '${s.id}' })" title="Double-cliquer pour ouvrir le détail de la vente (articles, livraisons, marges)">
+        <td>${renderSaleLink(s, s.invoice_number)}</td>
+        <td><small>${new Date(s.date).toLocaleString('fr-FR', { day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit' })}</small></td>
+        <td>${renderClientLink(s.client, s.client ? s.client.name : 'Client Comptoir')}</td>
+        <td><small>${renderUserLink(s.vendeur_id, s.vendeur_name || '-', s.vendeur_code || '')}</small></td>
+        <td style="text-align:center;">${payBadge}</td>
+        <td style="text-align:center;">${delivBadge}</td>
+        <td style="text-align:right;"><strong style="color:${marginColor};">${fin.coutAchat > 0 ? ((fin.margePotentielle >= 0 ? '+' : '') + fin.margePotentielle.toLocaleString() + ' F') : '—'}</strong></td>
+        <td style="text-align:right;"><strong style="color:#1e3a8a;">${fin.totalVente.toLocaleString()} F</strong></td>
+        <td style="text-align:center; white-space:nowrap;" onclick="event.stopPropagation()">
+          <button class="btn btn-sm btn-outline-primary" style="padding:3px 7px; font-size:11px;" onclick="navigateTo('sale-detail', { id: '${s.id}' })" title="Voir le contenu de la vente, livraisons & marges">
+            <i class="fa-solid fa-eye"></i> Détail
+          </button>
+          <button class="btn btn-sm btn-secondary" style="padding:3px 7px; font-size:11px;" onclick="printSaleById('${s.id}')" title="Afficher / Imprimer le reçu">
+            <i class="fa-solid fa-print"></i>
+          </button>
+        </td>
+      </tr>
+    `;
+  }
 });
 
 const movementsTableCtrl = createTableController({
@@ -2454,8 +2605,8 @@ const movementsTableCtrl = createTableController({
           ${isPositive ? '+' : ''}${m.quantite}
         </td>
         <td><span class="status-pill gray">${escapeHtml(formatDepotLabel(m.depot_id))}</span></td>
-        <td>${m.user_name || '-'}</td>
-        <td><small><strong>${m.reference_document || '-'}</strong></small></td>
+        <td>${renderUserLink(null, m.user_name || '-')}</td>
+        <td><small>${String(m.reference_document || '').startsWith('FAC-') ? renderSaleLink(null, m.reference_document) : `<strong>${escapeDialogHtml(m.reference_document || '-')}</strong>`}</small></td>
         <td><small>${m.motif || '-'}</small></td>
       </tr>
     `;
@@ -2575,7 +2726,7 @@ const auditTableCtrl = createTableController({
   renderRow: (l) => `
     <tr>
       <td><small>${new Date(l.timestamp).toLocaleString('fr-FR')}</small></td>
-      <td><strong>${l.user_name}</strong></td>
+      <td>${renderUserLink(l.user_id, l.user_name || '-')}</td>
       <td><span class="status-pill gray">${l.user_role}</span></td>
       <td><strong>${l.action}</strong></td>
       <td>${l.details}</td>
@@ -2958,7 +3109,16 @@ function switchTab(tabId, preserveSubView = false) {
     loadStockInventory();
     loadStockMovements();
   }
-  if (tabId === 'tab-sales-history') loadSalesHistory();
+  if (tabId === 'tab-sales-history') {
+    if (!preserveSubView) {
+      const listWrap = document.getElementById('viewSalesHistoryList');
+      const detailView = document.getElementById('viewSaleDetail');
+      if (listWrap) listWrap.style.display = 'block';
+      if (detailView) detailView.style.display = 'none';
+    }
+    loadSalesHistory();
+    loadSupplierOrders();
+  }
   if (tabId === 'tab-stock-history') loadStockMovements();
   if (tabId === 'tab-caisse') loadDailyCash();
   if (tabId === 'tab-partners') { loadClients(); loadClientCredits(); }
@@ -3007,7 +3167,7 @@ function switchTab(tabId, preserveSubView = false) {
     'tab-settings-permissions': 'parametres-droits'
   };
   const targetHash = '#' + (routeAliases[tabId] || tabId);
-  if (window.location.hash !== targetHash && !window.location.hash.startsWith('#client-detail') && !window.location.hash.startsWith('#fournisseur-detail') && !window.location.hash.startsWith('#commercial-detail') && !window.location.hash.startsWith('#article-detail')) {
+  if (window.location.hash !== targetHash && !window.location.hash.startsWith('#client-detail') && !window.location.hash.startsWith('#fournisseur-detail') && !window.location.hash.startsWith('#commercial-detail') && !window.location.hash.startsWith('#article-detail') && !window.location.hash.startsWith('#sale-detail')) {
     if (history.pushState) {
       history.pushState(null, null, targetHash);
     } else {
@@ -4279,6 +4439,8 @@ function navigateTo(route, params = {}) {
     newHash = '#whatsapp';
   } else if (route === 'sales-history' || route === 'tab-sales-history') {
     newHash = '#historique-ventes';
+  } else if (route === 'sale-detail') {
+    newHash = `#sale-detail?id=${params.id || activeDetailSaleId || ''}`;
   } else if (route === 'stock-history' || route === 'tab-stock-history') {
     newHash = '#historique-stock';
   } else if (route === 'actionnariat' || route === 'tab-actionnariat') {
@@ -4443,6 +4605,14 @@ function handleAppRouting() {
     case 'sales-history':
     case 'tab-sales-history':
       switchTab('tab-sales-history');
+      break;
+
+    case 'sale-detail':
+      if (params.id) {
+        openSaleDetailPage(params.id, false);
+      } else {
+        navigateTo('sales-history');
+      }
       break;
 
     case 'historique-stock':
@@ -5159,7 +5329,7 @@ function renderPosCatalog(products) {
           <div style="display:flex; align-items:center; gap:7px; min-width:0; flex:1;">
             ${p.photo_url ? `<img src="${p.photo_url}" class="prod-thumb-sm" alt="" onclick="event.stopPropagation(); openProductPhotoLightbox('${p.photo_url}', '${String(p.name || '').replace(/'/g, "\\'")}')" style="cursor:zoom-in; width:34px; height:34px;">` : ''}
             <div style="min-width:0; flex:1;">
-              <strong style="display:block; line-height:1.2; font-size:12.8px; color:#0f172a;">${escapeDialogHtml(p.name)}${inCartBadge}</strong>
+              <div style="display:block; line-height:1.2; font-size:12.8px;">${renderProductLink(p, p.name)}${inCartBadge}</div>
               <small style="color:#64748b; font-size:10.5px; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeDialogHtml(p.code)}${specTxt ? ' • ' + escapeDialogHtml(specTxt) : ''}${p.tile_origin ? ' • ' + escapeDialogHtml(p.tile_origin) : ''}</small>
             </div>
           </div>
@@ -6095,42 +6265,101 @@ function updatePosTotals() {
 
 function toggleDirectPayFields() {
   const mode = document.querySelector('input[name="directPayMode"]:checked')?.value || 'especes';
-  document.getElementById('directCashField').style.display = (mode === 'especes') ? 'block' : 'none';
-  document.getElementById('directMomoField').style.display = (mode !== 'especes') ? 'block' : 'none';
+  const cashBox = document.getElementById('directCashField');
+  const momoBox = document.getElementById('directMomoField');
+  if (cashBox) cashBox.style.display = 'block';
+  if (momoBox) momoBox.style.display = (mode !== 'especes') ? 'block' : 'none';
+  computeDirectChange();
 }
 
 function computeDirectChange() {
-  const total = parseFloat(document.getElementById('posTotalDisplay').innerText.replace(/[^0-9]/g, '')) || 0;
-  const received = parseFloat(document.getElementById('directCashReceived').value) || 0;
-  const change = Math.max(0, received - total);
-  document.getElementById('directChangeDisplay').innerText = Number(change).toLocaleString() + " FCFA";
+  const total = parseFloat((document.getElementById('posTotalDisplay')?.innerText || '').replace(/[^0-9]/g, '')) || 0;
+  const rawInput = (document.getElementById('directCashReceived')?.value || '').trim();
+  const received = rawInput !== '' ? (parseFloat(rawInput) || 0) : 0;
+
+  const lblEl = document.getElementById('directChangeLabel');
+  const valEl = document.getElementById('directChangeDisplay');
+  const hintEl = document.getElementById('posAdvanceLiveHint');
+  const mainBtn = document.getElementById('btnPosDirectSale');
+  const secBtn = document.getElementById('btnPosSecondaryPay');
+
+  if (total > 0 && rawInput !== '' && received > 0 && received < total) {
+    const rest = total - received;
+    if (lblEl) { lblEl.innerText = 'Reste à payer client :'; lblEl.style.color = '#b91c1c'; }
+    if (valEl) { valEl.innerText = rest.toLocaleString() + ' FCFA'; valEl.style.color = '#dc2626'; }
+    if (hintEl) {
+      hintEl.style.display = 'block';
+      hintEl.innerHTML = `<i class="fa-solid fa-hand-holding-dollar"></i> Avance encaissée : <strong>${received.toLocaleString()} FCFA</strong> &nbsp;•&nbsp; Reste à compléter : <strong style="color:#b91c1c;">${rest.toLocaleString()} FCFA</strong>`;
+    }
+    if (mainBtn && !isPosQuoteMode) {
+      mainBtn.className = 'btn btn-warning btn-lg btn-block';
+      mainBtn.innerHTML = `<i class="fa-solid fa-hand-holding-dollar"></i> Enregistrer l'avance (${received.toLocaleString()} F)`;
+    }
+    if (secBtn) {
+      secBtn.innerHTML = `<i class="fa-solid fa-clock"></i> Payer plus tard (0 F)`;
+    }
+  } else {
+    const change = Math.max(0, received - total);
+    if (lblEl) { lblEl.innerText = 'Monnaie à rendre :'; lblEl.style.color = '#065f46'; }
+    if (valEl) { valEl.innerText = Number(change).toLocaleString() + ' FCFA'; valEl.style.color = '#059669'; }
+    if (hintEl) hintEl.style.display = 'none';
+    if (mainBtn && !isPosQuoteMode) {
+      mainBtn.className = 'btn btn-success btn-lg btn-block';
+      mainBtn.innerHTML = `<i class="fa-solid fa-circle-check"></i> Encaisser &amp; Facturer`;
+    }
+    if (secBtn) {
+      secBtn.innerHTML = `<i class="fa-solid fa-clock"></i> Payer plus tard`;
+    }
+  }
 }
 
-/* Modal Vente à Crédit */
+/* Modal Enregistrer l'avance / Payer plus tard */
 let pendingCreditSaleData = null;
 
 function openCreditConfirmModal(totalNet, received) {
+  const safeReceived = Math.max(0, Math.min(totalNet, Number(received) || 0));
+  const isAdvance = safeReceived > 0;
   pendingCreditSaleData = {
     totalNet,
-    received: Math.max(0, received),
-    remaining: Math.max(0, totalNet - received)
+    received: safeReceived,
+    remaining: Math.max(0, totalNet - safeReceived),
+    isAdvance
   };
 
-  document.getElementById('creditTotalSaleDisplay').innerText = Number(totalNet).toLocaleString() + " FCFA";
-  document.getElementById('creditImmediatePayDisplay').innerText = Number(received).toLocaleString() + " FCFA";
-  document.getElementById('creditRemainingDisplay').innerText = Number(totalNet - received).toLocaleString() + " FCFA";
+  const titleEl = document.getElementById('creditModalTitle');
+  const bannerEl = document.getElementById('creditModalBanner');
+  const btnEl = document.getElementById('btnConfirmAdvanceOrLater');
 
-  // Preselect client from POS or fallback
+  if (titleEl) {
+    titleEl.innerHTML = isAdvance
+      ? `<i class="fa-solid fa-hand-holding-dollar text-warning"></i> Enregistrer l'Avance Client`
+      : `<i class="fa-solid fa-clock text-warning"></i> Payer Plus Tard (Paiement Différé)`;
+  }
+  if (bannerEl) {
+    bannerEl.innerHTML = isAdvance
+      ? `<i class="fa-solid fa-circle-info"></i> <strong>Avance Client :</strong> Le client verse <strong>${safeReceived.toLocaleString()} FCFA</strong> aujourd'hui et pourra compléter le reste à tout moment.`
+      : `<i class="fa-solid fa-clock"></i> <strong>Payer plus tard :</strong> Aucun montant encaissé immédiatement. La totalité reste à régler par le client.`;
+  }
+  if (btnEl) {
+    btnEl.innerHTML = isAdvance
+      ? `<i class="fa-solid fa-check"></i> Enregistrer l'Avance`
+      : `<i class="fa-solid fa-check"></i> Enregistrer (Payer plus tard)`;
+  }
+
+  document.getElementById('creditTotalSaleDisplay').innerText = Number(totalNet).toLocaleString() + " FCFA";
+  document.getElementById('creditImmediatePayDisplay').innerText = Number(safeReceived).toLocaleString() + " FCFA";
+  document.getElementById('creditRemainingDisplay').innerText = Number(totalNet - safeReceived).toLocaleString() + " FCFA";
+
   const posClientVal = document.getElementById('posClientSelect').value;
   const credClientSel = document.getElementById('creditClientSelect');
   if (credClientSel && posClientVal) {
     credClientSel.value = posClientVal;
   }
 
-  // Default due date = +30 days
-  const dueDate = new Date();
-  dueDate.setDate(dueDate.getDate() + 30);
-  document.getElementById('creditDueDateInput').value = dueDate.toISOString().split('T')[0];
+  const dueEl = document.getElementById('creditDueDateInput');
+  if (dueEl) dueEl.value = '';
+  const notesEl = document.getElementById('creditNotesInput');
+  if (notesEl) notesEl.value = '';
 
   document.getElementById('modalCreditConfirm').style.display = 'flex';
 }
@@ -6142,7 +6371,7 @@ function closeCreditConfirmModal() {
 
 function openCreditSaleModalDirect() {
   if (currentPosCart.length === 0) {
-    showAppToast("Panier Vide", "Veuillez ajouter des articles avant d'enregistrer une vente à crédit.", "warning");
+    showAppToast("Panier Vide", "Veuillez ajouter des articles avant d'enregistrer une vente.", "warning");
     return;
   }
   if (!validatePosCartManualPrices()) return;
@@ -6151,8 +6380,46 @@ function openCreditSaleModalDirect() {
   let totalGross = 0;
   currentPosCart.forEach(it => { totalGross += ((Number(it.prix_unitaire_ttc) || 0) * (Number(it.quantite) || 0)); });
   const totalNet = Math.max(0, Math.round(totalGross - discount));
-  const received = parseFloat(document.getElementById('directCashReceived').value) || 0;
-  openCreditConfirmModal(totalNet, received);
+  const rawInput = (document.getElementById('directCashReceived')?.value || '').trim();
+  const received = rawInput !== '' ? (parseFloat(rawInput) || 0) : 0;
+  // Si le bouton secondaire "Payer plus tard (0 F)" est cliqué alors qu'un montant partiel était saisi, forcer 0 F ; sinon 0 F
+  openCreditConfirmModal(totalNet, received > 0 && received < totalNet ? 0 : 0);
+}
+
+async function handlePostSaleFollowUp(res, modeLabel = 'Vente enregistrée') {
+  if (!res || !res.sale) return;
+  await Promise.all([loadSalesHistory(), loadSupplierOrders()]);
+
+  // Si la vente comporte des articles à commander chez le fournisseur, ouvrir immédiatement le dispatch multi-fournisseurs
+  if (res.has_backorder || res.sale.has_backorder) {
+    openPostSaleSupplierDispatchModal(res.sale);
+    return;
+  }
+
+  // Sinon, proposer un accès rapide au reçu, à la fiche vente, ou à une commande fournisseur
+  const sale = res.sale;
+  const fin = computeSaleFinancialsClient(sale);
+  showReceiptCountdownModal({
+    title: `🧾 ${modeLabel}`,
+    message: `
+      Facture N° : <strong>${escapeDialogHtml(res.invoiceNumber || sale.invoice_number)}</strong><br>
+      Client : <strong>${escapeDialogHtml(sale.client ? sale.client.name : 'Client Comptoir')}</strong><br>
+      Total Vente : <strong>${fin.totalVente.toLocaleString()} FCFA</strong><br>
+      Encaissé : <strong style="color:#059669;">${fin.montantPayeClient.toLocaleString()} FCFA</strong>
+      ${fin.resteClient > 0 ? `<br>Reste à payer : <strong style="color:#dc2626;">${fin.resteClient.toLocaleString()} FCFA</strong>` : ''}
+      <div style="margin-top:10px; display:flex; gap:6px; justify-content:center; flex-wrap:wrap;">
+        <button type="button" class="btn btn-sm btn-outline-primary" onclick="skipReceiptCountdownAndClose(); navigateTo('sale-detail', { id: '${sale.id}' });">
+          <i class="fa-solid fa-eye"></i> Ouvrir Fiche Vente
+        </button>
+        <button type="button" class="btn btn-sm btn-outline-warning" onclick="skipReceiptCountdownAndClose(); openPostSaleSupplierDispatchModal('${sale.id}');">
+          <i class="fa-solid fa-truck-fast"></i> Passer Commande Fournisseur
+        </button>
+      </div>
+    `,
+    onPrint: () => {
+      viewPrintReceipt('invoice', sale);
+    }
+  });
 }
 
 async function confirmCreditSaleExecution() {
@@ -6161,23 +6428,20 @@ async function confirmCreditSaleExecution() {
   const clientId = document.getElementById('creditClientSelect').value;
   const clientObj = resolveSelectedBuyerObject(clientId);
   if (!clientObj || clientObj.name === 'Client Comptoir Particulier' || clientObj.is_default || clientObj.id === 'CLI-001') {
-    showAppToast("Client nominatif requis", "Pour une vente à crédit, veuillez sélectionner un client, fournisseur ou commercial nominatif (ou créer une fiche client).", "warning", 4500);
+    showAppToast("Client nominatif requis", "Veuillez sélectionner un client nominatif (ou créer une fiche client) pour suivre le reste à payer.", "warning", 4500);
     return;
   }
 
-  const dueDate = document.getElementById('creditDueDateInput').value;
-  if (!dueDate) {
-    showAppToast("Échéance requise", "Veuillez sélectionner la date limite de paiement (échéance).", "warning");
-    return;
-  }
-
-  const notes = document.getElementById('creditNotesInput').value.trim();
+  const dueDate = (document.getElementById('creditDueDateInput')?.value || '').trim();
+  const notes = (document.getElementById('creditNotesInput')?.value || '').trim();
   const discount = parseFloat(document.getElementById('posDiscountInput').value) || 0;
   const motifRemise = document.getElementById('posDiscountMotifInput').value.trim();
   const mode = document.querySelector('input[name="directPayMode"]:checked')?.value || 'especes';
   const momoPhone = document.getElementById('directMomoPhone')?.value || '';
   const momoRef = document.getElementById('directMomoRef')?.value || '';
   const commCode = document.getElementById('posCommercialCodeInput')?.value.trim();
+  const isAdvance = pendingCreditSaleData.received > 0;
+  const snapData = { ...pendingCreditSaleData };
 
   const payload = {
     client: clientObj,
@@ -6185,14 +6449,14 @@ async function confirmCreditSaleExecution() {
     remise_globale_fcfa: discount,
     motif_remise: motifRemise,
     mode_reglement: mode,
-    montant_recu: pendingCreditSaleData.received,
-    montant_paye_immediat: pendingCreditSaleData.received,
+    montant_recu: snapData.received,
+    montant_paye_immediat: snapData.received,
     is_credit_sale: true,
     date_echeance: dueDate,
     commercial_code: commCode || (activePosCommercial ? activePosCommercial.code_promo : ''),
     momo_phone: momoPhone,
     transaction_ref: momoRef,
-    observations: notes || "Vente à crédit accordée au comptoir"
+    observations: notes || (isAdvance ? "Avance client enregistrée au comptoir" : "Paiement différé (Payer plus tard)")
   };
 
   const res = await api('/api/sales/direct', 'POST', payload);
@@ -6207,28 +6471,15 @@ async function confirmCreditSaleExecution() {
     }
 
     showAppToast(
-      "Vente à Crédit Enregistrée",
-      `Facture ${res.invoiceNumber} enregistrée avec échéance au ${dueDate}. Reste dû : ${pendingCreditSaleData.remaining.toLocaleString()} FCFA.`,
+      isAdvance ? "Avance Client Enregistrée" : "Vente Enregistrée (Payer plus tard)",
+      `Facture ${res.invoiceNumber} enregistrée. Avance : ${snapData.received.toLocaleString()} F • Reste à payer : ${snapData.remaining.toLocaleString()} F.`,
       "success",
       5000
     );
 
-    showReceiptCountdownModal({
-      title: "🤝 Vente à Crédit Enregistrée !",
-      message: `
-        Facture N° : <strong>${res.invoiceNumber}</strong><br>
-        Client : <strong>${clientObj.name}</strong><br>
-        Montant total TTC : <strong>${pendingCreditSaleData.totalNet.toLocaleString()} FCFA</strong><br>
-        Acompte payé ce jour : <strong style="color:#059669;">${pendingCreditSaleData.received.toLocaleString()} FCFA</strong><br>
-        Reste dû à crédit : <strong style="color:#dc2626;">${pendingCreditSaleData.remaining.toLocaleString()} FCFA</strong><br>
-        Date limite de paiement : <strong>${dueDate}</strong>
-      `,
-      onPrint: () => {
-        viewPrintReceipt('invoice', res.sale);
-      }
-    });
+    await handlePostSaleFollowUp(res, isAdvance ? "Avance Client Enregistrée !" : "Vente Enregistrée (Payer plus tard)");
   } else {
-    showAppToast("Erreur vente à crédit", res.message || "Impossible d'enregistrer la vente à crédit.", "error", 4500);
+    showAppToast("Erreur", res.message || "Impossible d'enregistrer la vente.", "error", 4500);
   }
 }
 
@@ -6244,7 +6495,7 @@ async function executeDirectSale() {
   const mode = document.querySelector('input[name="directPayMode"]:checked')?.value || 'especes';
   const discount = parseFloat(document.getElementById('posDiscountInput').value) || 0;
   const motifRemise = document.getElementById('posDiscountMotifInput').value.trim();
-  const received = parseFloat(document.getElementById('directCashReceived').value) || 0;
+  const rawReceived = (document.getElementById('directCashReceived')?.value || '').trim();
   const momoPhone = document.getElementById('directMomoPhone')?.value || '';
   const momoRef = document.getElementById('directMomoRef')?.value || '';
 
@@ -6252,42 +6503,35 @@ async function executeDirectSale() {
   currentPosCart.forEach(it => { totalGross += ((Number(it.prix_unitaire_ttc) || 0) * (Number(it.quantite) || 0)); });
   const totalNet = Math.max(0, Math.round(totalGross - discount));
 
-  // Si le montant payé en espèces est inférieur au total à payer : confirmation in-app
-  if (mode === 'especes' && received < totalNet) {
-    const manque = totalNet - received;
-    const convertToCredit = await openAppConfirmDialog({
-      title: 'Paiement partiel — Vente à crédit ?',
-      message: `Le montant reçu (${received.toLocaleString()} FCFA) est inférieur au total net à payer (${totalNet.toLocaleString()} FCFA).\n\nReste non payé : ${manque.toLocaleString()} FCFA.\n\nSouhaitez-vous enregistrer cette transaction comme une Vente à Crédit avec date d'échéance ?`,
-      confirmText: 'Basculer en Vente à Crédit',
-      cancelText: 'Corriger le montant',
-      variant: 'warning',
-      icon: 'fa-hand-holding-dollar'
-    });
-    if (convertToCredit) {
-      openCreditConfirmModal(totalNet, received);
-      return;
-    } else {
-      document.getElementById('directCashReceived').focus();
-      return;
-    }
+  const received = rawReceived !== '' ? (parseFloat(rawReceived) || 0) : totalNet;
+
+  // Si un montant partiel a été saisi (0 < received < totalNet) : ouvrir directement "Enregistrer l'avance"
+  if (rawReceived !== '' && received > 0 && received < totalNet) {
+    openCreditConfirmModal(totalNet, received);
+    return;
+  }
+  // Si 0 explicitement saisi : ouvrir "Payer plus tard"
+  if (rawReceived !== '' && received === 0 && totalNet > 0) {
+    openCreditConfirmModal(totalNet, 0);
+    return;
   }
 
   const change = (mode === 'especes') ? Math.max(0, received - totalNet) : 0;
   const commCode = document.getElementById('posCommercialCodeInput')?.value.trim();
 
-  // Confirmation avant d'enregistrer la vente
+  // Confirmation avant d'enregistrer la vente intégralement réglée
   showTransactionConfirmModal({
     title: "Confirmation d'Encaissement Vente",
-    opBadge: "Vente Directe Boutique",
+    opBadge: "Vente Boutique",
     amount: totalNet,
     details: [
       { label: "Client", value: `<strong>${clientObj.name}</strong>` },
-      { label: "Articles au panier", value: `${currentPosCart.length} article(s) différent(s)` },
+      { label: "Articles au panier", value: `${currentPosCart.length} article(s)` },
       { label: "Mode de règlement", value: `<span class="status-pill blue">${mode.toUpperCase()}</span>` },
       ...(discount > 0 ? [{ label: "Déduction temporaire accordée", value: `-${discount.toLocaleString()} FCFA (${motifRemise || 'Remise'})` }] : []),
       ...(activePosCommercial ? [{ label: "Apporteur / Commercial", value: `<strong>${activePosCommercial.name}</strong> (Code: ${activePosCommercial.code_promo})` }] : []),
       ...(mode === 'especes' ? [
-        { label: "Espèces reçues", value: `${received.toLocaleString()} FCFA` },
+        { label: "Montant reçu", value: `${received.toLocaleString()} FCFA` },
         { label: "Monnaie à rendre", value: `<strong>${change.toLocaleString()} FCFA</strong>`, highlight: 'green' }
       ] : [
         { label: "Téléphone Mobile Money", value: momoPhone || '-' },
@@ -6302,7 +6546,7 @@ async function executeDirectSale() {
         motif_remise: motifRemise,
         mode_reglement: mode,
         montant_recu: received,
-        montant_paye_immediat: received,
+        montant_paye_immediat: totalNet,
         is_credit_sale: false,
         commercial_code: commCode || (activePosCommercial ? activePosCommercial.code_promo : ''),
         momo_phone: momoPhone,
@@ -6323,24 +6567,12 @@ async function executeDirectSale() {
 
         showAppToast(
           "Vente Enregistrée",
-          `Facture ${res.invoiceNumber} enregistrée. Encaissement de ${totalNet.toLocaleString()} FCFA validé.` +
-          (res.has_backorder ? " (Des articles manquants ont été envoyés en approvisionnement usine)." : ""),
+          `Facture ${res.invoiceNumber} enregistrée (${totalNet.toLocaleString()} FCFA).`,
           "success",
           5000
         );
 
-        showReceiptCountdownModal({
-          title: "🧾 Vente Enregistrée avec Succès !",
-          message: `
-            Facture N° : <strong>${res.invoiceNumber}</strong><br>
-            Montant réglé : <strong>${totalNet.toLocaleString()} FCFA</strong> (${mode.toUpperCase()})<br>
-            ${change > 0 ? `Monnaie rendue : <strong>${change.toLocaleString()} FCFA</strong><br>` : ''}
-            ${res.has_backorder ? `<span style="color:#c2410c; font-weight:700;"><i class="fa-solid fa-truck"></i> Reliquat usine envoyé en commandes fournisseurs.</span>` : ''}
-          `,
-          onPrint: () => {
-            viewPrintReceipt('invoice', res.sale);
-          }
-        });
+        await handlePostSaleFollowUp(res, "Vente Enregistrée avec Succès !");
       } else {
         showAppToast("Erreur", res.message || "Erreur lors de la vente.", "error");
       }
@@ -7986,22 +8218,18 @@ async function loadDailyCash() {
                 : `<span class="status-pill purple">${r.mode_paiement}</span>`);
 
           const tr = document.createElement('tr');
-          const cliMatch = findClientRecord(r.client_id, r.client_name);
-          if (cliMatch) {
-            tr.className = 'clickable-detail-row';
-            tr.title = 'Double-cliquer pour ouvrir la fiche client';
-            tr.ondblclick = () => navigateTo('client-detail', { id: cliMatch.id });
-          }
+          tr.className = 'clickable-detail-row';
+          tr.title = 'Double-cliquer pour ouvrir la fiche complète de la vente';
+          tr.ondblclick = () => navigateTo('sale-detail', { id: r.id || r.invoice_number });
           tr.innerHTML = `
             <td>${r.date ? new Date(r.date).toLocaleTimeString('fr-FR', {hour:'2-digit', minute:'2-digit'}) : '-'}</td>
-            <td><strong>${r.invoice_number}</strong></td>
+            <td>${renderSaleLink(r.id || r.invoice_number, r.invoice_number)}</td>
             <td>${renderClientLink(r.client_id, r.client_name || 'Client Comptoir')}</td>
             <td>${modeBadge}</td>
             <td style="text-align:right;"><strong style="color:#059669;">+${Number(r.montant_paye).toLocaleString()} FCFA</strong></td>
             <td style="text-align:center;"><span style="font-size:11px; color:#64748b;">${escapeDialogHtml(r.type_vente || '')}</span></td>
             <td style="text-align:center;">
-              <span class="status-pill blue" style="font-family:monospace; font-size:10.5px; padding:1px 6px; margin-right:4px;">${escapeDialogHtml(r.vendeur_code || computeClientUserAcronym(r.vendeur_name || r.vendeuse || 'OP'))}</span>
-              <span style="font-size:11.5px; font-weight:600; color:#1e3a8a;">${escapeDialogHtml(r.vendeur_name || r.vendeuse || 'Boutique')}</span>
+              ${renderUserLink(null, r.vendeur_name || r.vendeuse || 'Boutique', r.vendeur_code || computeClientUserAcronym(r.vendeur_name || r.vendeuse || 'OP'))}
             </td>
           `;
           tbodyReceipts.appendChild(tr);
@@ -11745,28 +11973,38 @@ function renderPendingBackordersTable() {
   }
 
   tbody.innerHTML = pendingBackordersList.map(b => `
-    <tr>
+    <tr class="${b.sale_id ? 'clickable-detail-row' : ''}" ${b.sale_id ? `ondblclick="navigateTo('sale-detail', { id: '${b.sale_id}' })" title="Double-cliquer pour ouvrir la fiche vente"` : ''}>
       <td>${b.date ? new Date(b.date).toLocaleDateString('fr-FR') : '-'}</td>
       <td>
-        <strong>${b.client_name}</strong>
-        ${b.client_phone ? `<div style="font-size:11px; color:#64748b;">${b.client_phone}</div>` : ''}
+        ${renderClientLink(b.client_id, b.client_name)}
+        ${b.client_phone ? `<div style="font-size:11px; color:#64748b;">${escapeDialogHtml(b.client_phone)}</div>` : ''}
       </td>
-      <td><strong>${b.product_name}</strong></td>
+      <td>${renderProductLink(b.product_id, b.product_name)}</td>
       <td style="text-align:center;">
         <span class="badge" style="background:#fee2e2; color:#b91c1c; font-weight:700;">
-          ${b.quantite} ${b.unite || ''}
+          ${b.quantite} ${escapeDialogHtml(b.unite || '')}
         </span>
       </td>
-      <td><span style="font-family:monospace; font-size:11px;">${b.invoice_number || b.order_number || '-'}</span></td>
+      <td>${b.sale_id ? renderSaleLink(b.sale_id, b.invoice_number) : `<span style="font-family:monospace; font-size:11px;">${escapeDialogHtml(b.invoice_number || b.order_number || '-')}</span>`}</td>
       <td>
         <span class="status-pill ${b.statut === 'PRET_POUR_LIVRAISON' ? 'green' : (b.statut === 'COMMANDE_CHEZ_FOURNISSEUR' ? 'blue' : 'orange')}">
-          ${b.statut === 'PRET_POUR_LIVRAISON' ? 'Prêt en magasin' : (b.statut === 'COMMANDE_CHEZ_FOURNISSEUR' ? 'Commandé usine' : 'À commander')}
+          ${b.statut === 'PRET_POUR_LIVRAISON' ? '📦 Prêt en magasin' : (b.statut === 'COMMANDE_CHEZ_FOURNISSEUR' ? '⏳ Commandé usine' : '⚠️ À commander')}
         </span>
       </td>
-      <td style="text-align:center;">
-        <button class="btn btn-sm btn-outline-primary" style="padding:2px 8px; font-size:11px;" onclick="addBackorderToSupplierOrder('${b.product_id}', '${(b.product_name || '').replace(/'/g, "\\'")}', ${b.quantite})">
-          <i class="fa-solid fa-cart-plus"></i> Commander
-        </button>
+      <td style="text-align:center; white-space:nowrap;" onclick="event.stopPropagation()">
+        ${b.sale_id && b.statut === 'EN_ATTENTE_COMMANDE_FOURNISSEUR' ? `
+          <button class="btn btn-sm btn-primary" style="padding:2px 8px; font-size:11px;" onclick="openPostSaleSupplierDispatchModal('${b.sale_id}')">
+            <i class="fa-solid fa-truck-fast"></i> Commander
+          </button>
+        ` : (b.sale_id ? `
+          <button class="btn btn-sm btn-outline-primary" style="padding:2px 8px; font-size:11px;" onclick="navigateTo('sale-detail', { id: '${b.sale_id}' })">
+            <i class="fa-solid fa-eye"></i> Suivre
+          </button>
+        ` : `
+          <button class="btn btn-sm btn-outline-primary" style="padding:2px 8px; font-size:11px;" onclick="addBackorderToSupplierOrder('${b.product_id}', '${(b.product_name || '').replace(/'/g, "\\'")}', ${b.quantite})">
+            <i class="fa-solid fa-cart-plus"></i> Commander
+          </button>
+        `)}
       </td>
     </tr>
   `).join('');
@@ -11780,42 +12018,88 @@ function renderSupplierOrdersTable() {
   const filtered = supplierOrdersList.filter(o => 
     (o.order_number && o.order_number.toLowerCase().includes(search)) ||
     (o.supplier_name && o.supplier_name.toLowerCase().includes(search)) ||
+    (o.client_name && o.client_name.toLowerCase().includes(search)) ||
+    (o.invoice_number && o.invoice_number.toLowerCase().includes(search)) ||
     (o.motif && o.motif.toLowerCase().includes(search))
   );
 
   if (filtered.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:20px; color:#64748b;">Aucun bon de commande fournisseur enregistré.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:20px; color:#64748b;">Aucun bon de commande fournisseur enregistré.</td></tr>';
     return;
   }
 
   tbody.innerHTML = filtered.map(o => {
+    const isClosed = Boolean(o.cloture || o.statut_livraison_client === 'LIVRE_CLOTURE');
     const isRecu = (o.statut === 'RECU');
     const supRec = findSupplierRecord(o.supplier_id, o.supplier_name);
-    const dblAttr = supRec ? `class="clickable-detail-row" ondblclick="navigateTo('fournisseur-detail', { id: '${supRec.id}' })" title="Double-cliquer pour ouvrir la fiche fournisseur"` : '';
+    const dblAttr = o.sale_id
+      ? `class="clickable-detail-row" ondblclick="navigateTo('sale-detail', { id: '${o.sale_id}' })" title="Double-cliquer pour ouvrir la vente liée"`
+      : (supRec ? `class="clickable-detail-row" ondblclick="navigateTo('fournisseur-detail', { id: '${supRec.id}' })" title="Double-cliquer pour ouvrir la fiche fournisseur"` : '');
+
+    const totalAchat = Number(o.total_ht) || 0;
+    const avanceFourn = Number(o.montant_avance_verse) || 0;
+    const salePayHtml = o.invoice_number
+      ? (o.linked_sale_remaining > 0
+          ? `<span class="status-pill amber" style="font-size:10px; margin-top:2px;">Vente : Reste ${Number(o.linked_sale_remaining).toLocaleString()} F</span>`
+          : `<span class="status-pill green" style="font-size:10px; margin-top:2px;">Vente : Soldée</span>`)
+      : '';
+
+    const statusBadge = isClosed
+      ? '<span class="status-pill green">✓ Livré &amp; Clôturé</span>'
+      : (isRecu
+          ? '<span class="status-pill blue">📦 Réceptionné (Prêt client)</span>'
+          : '<span class="status-pill amber">⏳ Commandé usine</span>');
+
+    const articlesHtml = (o.articles || []).map(a =>
+      `${renderProductLink(a.product_id, a.name)} <span style="color:#64748b;">(×${a.quantite})</span>`
+    ).join(', ');
+
     return `
       <tr ${dblAttr}>
-        <td><strong>${o.order_number}</strong></td>
-        <td>${renderSupplierLink(o.supplier_id, o.supplier_name)}</td>
-        <td>${o.date_commande ? new Date(o.date_commande).toLocaleDateString('fr-FR') : '-'}</td>
         <td>
-          <span style="font-size:12px;">${(o.articles || []).length} référence(s)</span>
-          <div style="font-size:11px; color:#64748b;">${(o.articles || []).map(a => `${a.name} (x${a.quantite})`).join(', ').slice(0, 50)}...</div>
+          <strong>${escapeDialogHtml(o.order_number)}</strong>
+          <div style="font-size:11px; color:#64748b;">${o.date_commande ? new Date(o.date_commande).toLocaleDateString('fr-FR') : '-'}</div>
         </td>
-        <td style="text-align:right;"><strong>${Number(o.total_ht || 0).toLocaleString()} F</strong></td>
-        <td>${o.livraison_prevue || '-'}</td>
+        <td>${renderSupplierLink(o.supplier_id, o.supplier_name)}</td>
+        <td>
+          ${o.invoice_number ? `<div>${renderSaleLink(o.sale_id || o.invoice_number, o.invoice_number)}</div>` : '<span style="color:#94a3b8; font-size:11px;">Réappro stock</span>'}
+          ${o.client_name ? `<div style="font-size:11.5px;">${renderClientLink(o.client_id, o.client_name)}</div>` : ''}
+          ${salePayHtml}
+        </td>
+        <td>
+          <div style="font-size:12px;">${articlesHtml || '-'}</div>
+        </td>
+        <td style="text-align:right; white-space:nowrap;">
+          <div><strong>${totalAchat.toLocaleString()} F</strong></div>
+          <div style="font-size:11px; color:${avanceFourn > 0 ? '#0f766e' : '#64748b'};">Versé : ${avanceFourn.toLocaleString()} F</div>
+        </td>
         <td style="text-align:center;">
-          <span class="status-pill ${isRecu ? 'green' : 'orange'}">
-            ${isRecu ? '✓ Réceptionné' : '⏳ En commande'}
-          </span>
+          ${statusBadge}
+          ${o.livraison_prevue && !isClosed ? `<div style="font-size:10.5px; color:#64748b; margin-top:2px;">Prév. ${escapeDialogHtml(o.livraison_prevue)}</div>` : ''}
         </td>
-        <td style="text-align:center; white-space:nowrap;">
-          ${!isRecu ? `
-            <button class="btn btn-sm btn-success" style="padding:3px 8px; font-size:11px; margin-right:4px;" onclick="receiveSupplierOrder('${o.id}')" title="Réceptionner le stock & recalculer le PUMP">
-              <i class="fa-solid fa-box-open"></i> Réceptionner
-            </button>
-          ` : `
-            <span style="font-size:11px; color:#15803d; font-weight:600;"><i class="fa-solid fa-check"></i> Stock entré</span>
-          `}
+        <td style="text-align:center; white-space:nowrap;" onclick="event.stopPropagation()">
+          <div style="display:flex; gap:4px; justify-content:center; flex-wrap:wrap;">
+            ${!isRecu && !isClosed ? `
+              <button class="btn btn-sm btn-primary" style="padding:3px 7px; font-size:11px;" onclick="receiveSupplierOrder('${o.id}')" title="Marquer réceptionné de l'usine (prêt pour le client)">
+                <i class="fa-solid fa-box-open"></i> Réceptionner
+              </button>
+            ` : ''}
+            ${!isClosed && o.sale_id ? `
+              <button class="btn btn-sm btn-success" style="padding:3px 7px; font-size:11px;" onclick="deliverSupplierOrderToClient('${o.id}')" title="Le client a récupéré : marquer livré & clôturer">
+                <i class="fa-solid fa-check-double"></i> Livré client
+              </button>
+            ` : ''}
+            ${!isClosed ? `
+              <button class="btn btn-sm btn-outline-warning" style="padding:3px 7px; font-size:11px;" onclick="openSupplierOrderPaymentModal('${o.id}')" title="Enregistrer un versement au fournisseur">
+                <i class="fa-solid fa-money-bill-transfer"></i>
+              </button>
+            ` : ''}
+            ${o.sale_id && isRecu && !isClosed ? `
+              <button class="btn btn-sm" style="padding:3px 7px; font-size:11px; background:#16a34a; color:#fff;" onclick="sendSaleWhatsAppReminder('ready', '${o.sale_id}')" title="Informer le client par WhatsApp que sa commande est prête">
+                <i class="fa-brands fa-whatsapp"></i>
+              </button>
+            ` : ''}
+          </div>
         </td>
       </tr>
     `;
@@ -11973,12 +12257,12 @@ async function submitNewSupplierOrder() {
 }
 
 async function receiveSupplierOrder(orderId) {
-  const order = supplierOrdersList.find(o => o.id === orderId);
+  const order = supplierOrdersList.find(o => o.id === orderId) || activeDetailSaleLinkedOrders.find(o => o.id === orderId);
   if (!order) return;
 
   const ok = await openAppConfirmDialog({
     title: `Réceptionner ${order.order_number}`,
-    message: `Confirmez-vous la réception physique du stock pour le bon de commande ${order.order_number} (${order.supplier_name}) ?\n\nCette action va :\n1. Incrémenter les stocks en boutique\n2. Recalculer le PUMP de chaque lot\n3. Mettre à disposition les articles commandés par les clients.`,
+    message: `Confirmez-vous la réception physique du stock pour le bon de commande ${order.order_number} (${order.supplier_name}) ?\n\nCette action va :\n1. Incrémenter les stocks en boutique\n2. Recalculer le PUMP de chaque lot\n3. Passer les articles liés en statut « Prêt à récupérer » pour le client.`,
     confirmText: 'Confirmer la réception',
     variant: 'success',
     icon: 'fa-truck-ramp-box'
@@ -11988,9 +12272,10 @@ async function receiveSupplierOrder(orderId) {
   const res = await api(`/api/supplier-orders/${orderId}/receive`, 'POST');
   if (res.success) {
     showAppToast("Stock Réceptionné", res.message, "success", 5000);
-    await loadSupplierOrders();
-    await loadPosCatalog();
-    await loadStockInventory();
+    await Promise.all([loadSupplierOrders(), loadSalesHistory(), loadPosCatalog(), loadStockInventory()]);
+    if (activeDetailSaleId && document.getElementById('viewSaleDetail')?.style.display !== 'none') {
+      await openSaleDetailPage(activeDetailSaleId, false);
+    }
   } else {
     showAppToast("Erreur de réception", res.message || "Erreur de réception.", "error", 4500);
   }
@@ -12528,18 +12813,22 @@ function openClientDetailPage(clientId, pushHash = true) {
     } else {
       if (counterSales) counterSales.innerText = `${clientSales.length} facture(s)`;
       tbodySales.innerHTML = clientSales.map(s => {
-        const resteDu = Number(s.credit_reste_a_payer || 0);
+        const fin = computeSaleFinancialsClient(s);
+        const resteDu = fin.resteClient;
         const mode = (s.reglement && s.reglement.mode ? s.reglement.mode : 'especes').toUpperCase();
         return `
-          <tr>
-            <td><strong style="color:#1e3a8a;">${s.invoice_number}</strong></td>
+          <tr class="clickable-detail-row" ondblclick="navigateTo('sale-detail', { id: '${s.id}' })" title="Double-cliquer pour ouvrir le détail de la vente">
+            <td>${renderSaleLink(s, s.invoice_number)}</td>
             <td><small>${new Date(s.date).toLocaleString('fr-FR')}</small></td>
-            <td style="text-align:right; font-weight:700;">${Number(s.total_ttc).toLocaleString()} FCFA</td>
-            <td style="text-align:right; color:#059669;">${Number(s.montant_paye_immediat !== undefined ? s.montant_paye_immediat : s.total_ttc).toLocaleString()} FCFA</td>
-            <td style="text-align:right; font-weight:700; color:${resteDu > 0 ? '#dc2626' : '#64748b'};">${resteDu > 0 ? Number(resteDu).toLocaleString() + ' F' : '-'}</td>
+            <td style="text-align:right; font-weight:700;">${fin.totalVente.toLocaleString()} FCFA</td>
+            <td style="text-align:right; color:#059669;">${fin.montantPayeClient.toLocaleString()} FCFA</td>
+            <td style="text-align:right; font-weight:700; color:${resteDu > 0 ? '#dc2626' : '#64748b'};">${resteDu > 0 ? resteDu.toLocaleString() + ' F' : '-'}</td>
             <td><span class="status-pill gray">${mode}</span></td>
-            <td style="text-align:center;"><span class="status-pill ${resteDu > 0 ? 'amber' : 'green'}">${resteDu > 0 ? 'Crédit En Cours' : 'Réglé'}</span></td>
-            <td style="text-align:center;">
+            <td style="text-align:center;"><span class="status-pill ${resteDu > 0 ? 'amber' : 'green'}">${resteDu > 0 ? 'Avance / Reste dû' : 'Soldé'}</span></td>
+            <td style="text-align:center; white-space:nowrap;" onclick="event.stopPropagation()">
+              <button class="btn btn-sm btn-outline-primary" style="padding:2px 6px; font-size:11px;" onclick="navigateTo('sale-detail', { id: '${s.id}' })" title="Voir détail vente">
+                <i class="fa-solid fa-eye"></i>
+              </button>
               <button class="btn btn-sm btn-outline-secondary" style="padding:2px 6px; font-size:11px;" onclick="printSaleById('${s.id}')" title="Imprimer ou Afficher Facture">
                 <i class="fa-solid fa-print"></i> Reçu
               </button>
@@ -12559,8 +12848,8 @@ function openClientDetailPage(clientId, pushHash = true) {
       tbodyCredits.innerHTML = clientCredits.map(c => {
         const isSolde = c.statut === 'SOLDE';
         return `
-          <tr>
-            <td><strong>${c.invoice_number || '-'}</strong></td>
+          <tr ${c.sale_id || c.invoice_number ? `class="clickable-detail-row" ondblclick="navigateTo('sale-detail', { id: '${c.sale_id || c.invoice_number}' })" title="Double-cliquer pour ouvrir la vente"` : ''}>
+            <td>${c.invoice_number ? renderSaleLink(c.sale_id || c.invoice_number, c.invoice_number) : '-'}</td>
             <td>${c.date_vente ? new Date(c.date_vente).toLocaleDateString('fr-FR') : '-'}</td>
             <td><span class="badge" style="background:#fef3c7; color:#b45309;">${c.date_echeance ? new Date(c.date_echeance).toLocaleDateString('fr-FR') : 'Non définie'}</span></td>
             <td style="text-align:right;">${Number(c.montant_credit_initial || 0).toLocaleString()} FCFA</td>
@@ -12933,10 +13222,12 @@ function renderCreditsTable() {
   tbody.innerHTML = filtered.map(c => {
     const isSolde = (c.statut === 'SOLDE');
     const cliRec = findClientRecord(c.client_id, c.client_name);
-    const dblAttr = cliRec ? `class="clickable-detail-row" ondblclick="navigateTo('client-detail', { id: '${cliRec.id}' })" title="Double-cliquer pour ouvrir la fiche client"` : '';
+    const dblAttr = (c.sale_id || c.invoice_number)
+      ? `class="clickable-detail-row" ondblclick="navigateTo('sale-detail', { id: '${c.sale_id || c.invoice_number}' })" title="Double-cliquer pour ouvrir la fiche complète de la vente"`
+      : (cliRec ? `class="clickable-detail-row" ondblclick="navigateTo('client-detail', { id: '${cliRec.id}' })" title="Double-cliquer pour ouvrir la fiche client"` : '');
     return `
       <tr ${dblAttr}>
-        <td><strong>${c.invoice_number || '-'}</strong></td>
+        <td>${c.invoice_number ? renderSaleLink(c.sale_id || c.invoice_number, c.invoice_number) : '-'}</td>
         <td>${c.date_vente ? new Date(c.date_vente).toLocaleDateString('fr-FR') : '-'}</td>
         <td>
           ${renderClientLink(c.client_id, c.client_name)}
@@ -15924,5 +16215,762 @@ async function saveManageEntityLinks() {
     } else {
       showAppToast('Erreur', res.message || 'Impossible de mettre à jour les articles liés.', 'error');
     }
+  }
+}
+
+/* ==========================================================================
+   FICHE DÉTAIL VENTE (#sale-detail) + DISPATCH MULTI-FOURNISSEURS + LIVRAISONS
+   + VERSEMENTS CLIENT / FOURNISSEUR + RAPPELS WHATSAPP
+   ========================================================================== */
+let activeDetailSaleId = null;
+let activeDetailSaleObj = null;
+let activeDetailSaleLinkedOrders = [];
+let dispatchSaleContext = null;
+let dispatchRowState = [];
+let dispatchAdvanceBySup = {};
+
+async function openSaleDetailPage(saleIdOrInv, pushHash = true) {
+  if (!saleIdOrInv) return;
+
+  // Charger les données à jour depuis le serveur
+  const [saleRes] = await Promise.all([
+    api(`/api/sales/${encodeURIComponent(saleIdOrInv)}`),
+    (!Array.isArray(suppliersList) || suppliersList.length === 0) ? loadSuppliers() : Promise.resolve(),
+    (!Array.isArray(productsList) || productsList.length === 0) ? loadStockInventory() : Promise.resolve()
+  ]);
+
+  let sale = (saleRes && saleRes.success && saleRes.sale) ? saleRes.sale : findSaleRecord(saleIdOrInv);
+  if (!sale) {
+    showAppToast('Vente introuvable', 'Impossible de charger les détails de cette vente.', 'warning');
+    return;
+  }
+
+  activeDetailSaleId = sale.id;
+  activeDetailSaleObj = sale;
+  activeDetailSaleLinkedOrders = (saleRes && Array.isArray(saleRes.linked_supplier_orders))
+    ? saleRes.linked_supplier_orders
+    : (supplierOrdersList || []).filter(o => o.sale_id === sale.id || o.invoice_number === sale.invoice_number);
+
+  switchTab('tab-sales-history', true);
+  const listWrap = document.getElementById('viewSalesHistoryList');
+  const detailView = document.getElementById('viewSaleDetail');
+  if (listWrap) listWrap.style.display = 'none';
+  if (detailView) detailView.style.display = 'block';
+
+  renderSaleDetailPage(sale, activeDetailSaleLinkedOrders);
+
+  if (pushHash) {
+    const targetHash = `#sale-detail?id=${encodeURIComponent(sale.id)}`;
+    if (window.location.hash !== targetHash) {
+      if (history.pushState) history.pushState(null, null, targetHash);
+      else window.location.hash = targetHash;
+    }
+  }
+}
+
+function renderSaleDetailPage(sale, linkedOrders = []) {
+  if (!sale) return;
+  const fin = computeSaleFinancialsClient(sale, linkedOrders);
+
+  const numEl = document.getElementById('saleDetailInvoiceNum');
+  if (numEl) numEl.innerText = sale.invoice_number || sale.id;
+
+  const payBadge = document.getElementById('saleDetailPayBadge');
+  if (payBadge) {
+    if (fin.resteClient <= 0) {
+      payBadge.className = 'status-pill green';
+      payBadge.innerText = '✓ SOLDÉ';
+    } else if (fin.montantPayeClient > 0) {
+      payBadge.className = 'status-pill amber';
+      payBadge.innerText = `AVANCE — Reste ${fin.resteClient.toLocaleString()} F`;
+    } else {
+      payBadge.className = 'status-pill red';
+      payBadge.innerText = `À PAYER (${fin.resteClient.toLocaleString()} F)`;
+    }
+  }
+
+  const delivBadge = document.getElementById('saleDetailDeliveryBadge');
+  if (delivBadge) {
+    if (fin.totalItems > 0 && fin.deliveredCount === fin.totalItems) {
+      delivBadge.className = 'status-pill green';
+      delivBadge.innerText = `✓ LIVRÉ (${fin.deliveredCount}/${fin.totalItems})`;
+    } else if (fin.readyCount > 0 && fin.toOrderCount === 0 && fin.orderedCount === 0) {
+      delivBadge.className = 'status-pill blue';
+      delivBadge.innerText = `📦 PRÊT À RÉCUPÉRER (${fin.deliveredCount}/${fin.totalItems})`;
+    } else if (fin.orderedCount > 0) {
+      delivBadge.className = 'status-pill amber';
+      delivBadge.innerText = `⏳ COMMANDÉ USINE (${fin.deliveredCount}/${fin.totalItems})`;
+    } else {
+      delivBadge.className = 'status-pill red';
+      delivBadge.innerText = `⚠️ À COMMANDER (${fin.deliveredCount}/${fin.totalItems})`;
+    }
+  }
+
+  const metaLine = document.getElementById('saleDetailMetaLine');
+  if (metaLine) {
+    const dateStr = sale.date ? new Date(sale.date).toLocaleString('fr-FR') : '-';
+    const cliPhone = sale.client && sale.client.phone ? ` (${escapeDialogHtml(sale.client.phone)})` : '';
+    metaLine.innerHTML = `
+      <span><i class="fa-regular fa-clock"></i> ${escapeDialogHtml(dateStr)}</span>
+      <span>Client : ${renderClientLink(sale.client, sale.client ? sale.client.name : 'Client Comptoir')}${cliPhone}</span>
+      <span>Vendeur : ${renderUserLink(sale.vendeur_id, sale.vendeur_name || 'Boutique', sale.vendeur_code || computeClientUserAcronym(sale.vendeur_name || 'OP'))}</span>
+      ${sale.bon_sortie_id ? `<span>BS : <strong>${escapeDialogHtml(sale.bon_sortie_id)}</strong></span>` : ''}
+    `;
+  }
+
+  // Boutons contextuels en-tête
+  const btnRecPay = document.getElementById('btnSaleDetailRecordPay');
+  const btnWaPay = document.getElementById('btnSaleDetailWaPay');
+  const btnDeliverAll = document.getElementById('btnSaleDetailDeliverAll');
+  if (btnRecPay) btnRecPay.style.display = fin.resteClient > 0 ? 'inline-flex' : 'none';
+  if (btnWaPay) btnWaPay.style.display = fin.resteClient > 0 ? 'inline-flex' : 'none';
+  if (btnDeliverAll) btnDeliverAll.style.display = (fin.deliveredCount < fin.totalItems) ? 'inline-flex' : 'none';
+
+  // KPIs Financiers & Marges
+  const elTot = document.getElementById('saleDetailTotalVente');
+  const elRem = document.getElementById('saleDetailRemiseHint');
+  const elPaid = document.getElementById('saleDetailClientPaid');
+  const elDue = document.getElementById('saleDetailClientDue');
+  const elBuy = document.getElementById('saleDetailPurchaseCost');
+  const elSupPaid = document.getElementById('saleDetailSupplierPaid');
+  const elMargin = document.getElementById('saleDetailPotentialMargin');
+  const elNetCash = document.getElementById('saleDetailNetCash');
+
+  if (elTot) elTot.innerText = `${fin.totalVente.toLocaleString()} FCFA`;
+  if (elRem) elRem.innerText = Number(sale.remise_fcfa) > 0 ? `Dont remise accordée : -${Number(sale.remise_fcfa).toLocaleString()} F` : `Mode : ${formatPaymentModeLabel(sale.reglement && sale.reglement.mode)}`;
+  if (elPaid) elPaid.innerText = `${fin.montantPayeClient.toLocaleString()} FCFA`;
+  if (elDue) {
+    elDue.innerText = fin.resteClient > 0 ? `Reste à payer : ${fin.resteClient.toLocaleString()} FCFA` : 'Intégralement réglé ✓';
+    elDue.style.color = fin.resteClient > 0 ? '#dc2626' : '#15803d';
+  }
+  if (elBuy) elBuy.innerText = `${fin.coutAchat.toLocaleString()} FCFA`;
+  if (elSupPaid) elSupPaid.innerText = `Versé aux fournisseurs : ${fin.verseFournisseurs.toLocaleString()} FCFA`;
+  if (elMargin) {
+    const sign = fin.margePotentielle >= 0 ? '+' : '';
+    elMargin.innerText = `${sign}${fin.margePotentielle.toLocaleString()} FCFA`;
+    elMargin.style.color = fin.margePotentielle >= 0 ? '#0f766e' : '#dc2626';
+  }
+  if (elNetCash) {
+    const matLabel = fin.resteClient === 0 ? 'Marge matérialisée' : 'Net actuel en caisse (Client − Fourn.)';
+    elNetCash.innerText = `${matLabel} : ${fin.netEnCaisse.toLocaleString()} FCFA`;
+  }
+
+  // Bloc 1 : Articles de la vente
+  const items = Array.isArray(sale.items) ? sale.items : [];
+  const itemsCounter = document.getElementById('saleDetailItemsCounter');
+  if (itemsCounter) itemsCounter.innerText = `${items.length} article(s) • ${fin.deliveredCount} livré(s)`;
+  const selAllCb = document.getElementById('saleDetailSelectAllItems');
+  if (selAllCb) selAllCb.checked = false;
+
+  const tbodyItems = document.getElementById('tbodySaleDetailItems');
+  if (tbodyItems) {
+    tbodyItems.innerHTML = items.map((it, idx) => {
+      const qty = Number(it.quantite) || 0;
+      const prod = !it.is_prestation ? findProductRecord(it.product_id, it.name) : null;
+      const unitBuy = Number(it.prix_achat_unitaire) || Number(it.prix_achat_ht) || (prod ? (Number(prod.prix_achat_ht) || Number(prod.pump) || 0) : 0);
+      const unitSell = Number(it.prix_unitaire_ttc) || 0;
+      const lineBuy = Math.round(unitBuy * qty);
+      const lineSell = Math.round(unitSell * qty);
+      const lineMargin = lineSell - lineBuy;
+      const st = String(it.statut_livraison || ((it.is_prestation || Number(it.quantite_a_commander || 0) === 0) ? 'LIVRE' : 'A_COMMANDER')).toUpperCase();
+      const isDelivered = st === 'LIVRE';
+      const supHtml = it.supplier_name || it.supplier_id
+        ? `${renderSupplierLink(it.supplier_id, it.supplier_name || '')}${it.supplier_order_number ? `<div style="font-size:10.5px; color:#64748b; font-family:monospace;">${escapeDialogHtml(it.supplier_order_number)}</div>` : ''}`
+        : '<span style="color:#94a3b8; font-size:11px;">—</span>';
+
+      return `
+        <tr>
+          <td style="text-align:center;">
+            <input type="checkbox" class="sale-detail-item-cb" value="${idx}" ${isDelivered ? 'disabled' : ''}>
+          </td>
+          <td>
+            ${renderProductLink(it.product_id, it.name)}
+            ${(it.format || it.code) ? `<div style="font-size:11px; color:#64748b;">${escapeDialogHtml([it.format, it.code].filter(Boolean).join(' • '))}</div>` : ''}
+          </td>
+          <td style="text-align:center;"><strong>${qty}</strong> ${escapeDialogHtml(it.unite_vente || '')}</td>
+          <td style="text-align:right;">${unitBuy > 0 ? unitBuy.toLocaleString() + ' F' : '—'}</td>
+          <td style="text-align:right;"><strong>${unitSell.toLocaleString()} F</strong><div style="font-size:10.5px; color:#64748b;">Tot: ${lineSell.toLocaleString()} F</div></td>
+          <td style="text-align:right; font-weight:700; color:${lineMargin >= 0 ? '#0f766e' : '#dc2626'};">${unitBuy > 0 ? ((lineMargin >= 0 ? '+' : '') + lineMargin.toLocaleString() + ' F') : '—'}</td>
+          <td>${supHtml}</td>
+          <td style="text-align:center;">
+            ${getItemDeliveryBadgeHtml(st)}
+            ${it.date_livraison ? `<div style="font-size:10px; color:#64748b; margin-top:2px;">${new Date(it.date_livraison).toLocaleDateString('fr-FR')}</div>` : ''}
+          </td>
+          <td style="text-align:center; white-space:nowrap;">
+            ${!isDelivered ? `
+              ${st !== 'PRET_A_LIVRER' ? `
+                <button type="button" class="btn btn-sm btn-outline-primary" style="padding:2px 6px; font-size:10.5px; margin-right:3px;" onclick="markSingleSaleItemStatus(${idx}, 'PRET_A_LIVRER')" title="Marquer réceptionné & prêt pour retrait client">
+                  Prêt
+                </button>
+              ` : ''}
+              <button type="button" class="btn btn-sm btn-success" style="padding:2px 7px; font-size:10.5px;" onclick="markSingleSaleItemStatus(${idx}, 'LIVRE')" title="Marquer cet article livré au client">
+                <i class="fa-solid fa-check"></i> Livré
+              </button>
+            ` : '<span style="color:#15803d; font-size:11px; font-weight:700;">Clôturé</span>'}
+          </td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  // Bloc 2 : Commandes Fournisseurs liées
+  const ordersCounter = document.getElementById('saleDetailOrdersCounter');
+  if (ordersCounter) ordersCounter.innerText = `${linkedOrders.length} commande(s)`;
+  const tbodyOrders = document.getElementById('tbodySaleDetailLinkedOrders');
+  if (tbodyOrders) {
+    if (linkedOrders.length === 0) {
+      tbodyOrders.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:16px; color:#64748b;">Aucune commande fournisseur encore passée pour cette vente. Cliquez sur « + Commander chez Fournisseur(s) » ci-dessus si nécessaire.</td></tr>';
+    } else {
+      tbodyOrders.innerHTML = linkedOrders.map(o => {
+        const isClosed = Boolean(o.cloture || o.statut_livraison_client === 'LIVRE_CLOTURE');
+        const isRecu = o.statut === 'RECU';
+        const stBadge = isClosed
+          ? '<span class="status-pill green">✓ Livré &amp; Clôturé</span>'
+          : (isRecu ? '<span class="status-pill blue">📦 Réceptionné (Prêt)</span>' : '<span class="status-pill amber">⏳ Commandé</span>');
+        const arts = (o.articles || []).map(a => `${renderProductLink(a.product_id, a.name)} (×${a.quantite})`).join(', ');
+        return `
+          <tr>
+            <td><strong>${escapeDialogHtml(o.order_number)}</strong><div style="font-size:10.5px; color:#64748b;">${o.date_commande ? new Date(o.date_commande).toLocaleDateString('fr-FR') : ''}</div></td>
+            <td>${renderSupplierLink(o.supplier_id, o.supplier_name)}</td>
+            <td style="font-size:12px;">${arts}</td>
+            <td style="text-align:right;"><strong>${Number(o.total_ht || 0).toLocaleString()} F</strong></td>
+            <td style="text-align:right; color:#0f766e; font-weight:700;">${Number(o.montant_avance_verse || 0).toLocaleString()} F</td>
+            <td style="text-align:center;">${stBadge}</td>
+            <td style="text-align:center; white-space:nowrap;">
+              ${!isRecu && !isClosed ? `<button type="button" class="btn btn-sm btn-primary" style="padding:2px 7px; font-size:11px; margin-right:3px;" onclick="receiveSupplierOrder('${o.id}')">Réceptionner</button>` : ''}
+              ${!isClosed ? `<button type="button" class="btn btn-sm btn-success" style="padding:2px 7px; font-size:11px; margin-right:3px;" onclick="deliverSupplierOrderToClient('${o.id}')">Livré client</button>` : ''}
+              ${!isClosed ? `<button type="button" class="btn btn-sm btn-outline-warning" style="padding:2px 6px; font-size:11px;" onclick="openSupplierOrderPaymentModal('${o.id}')" title="Verser au fournisseur"><i class="fa-solid fa-money-bill-transfer"></i></button>` : ''}
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+  }
+
+  // Bloc 3 : Historique des versements client
+  const tbodyPay = document.getElementById('tbodySaleDetailPayments');
+  if (tbodyPay) {
+    let payments = Array.isArray(sale.paiements_client) ? sale.paiements_client : [];
+    if (payments.length === 0 && fin.montantPayeClient > 0) {
+      payments = [{
+        numero: 1,
+        date: sale.date,
+        montant: fin.montantPayeClient,
+        mode: (sale.reglement && sale.reglement.mode) || 'especes',
+        motif: fin.resteClient > 0 ? 'Avance initiale client' : 'Règlement intégral',
+        user_id: sale.vendeur_id,
+        user_name: sale.vendeur_name || 'Boutique',
+        user_code: sale.vendeur_code || computeClientUserAcronym(sale.vendeur_name || 'OP')
+      }];
+    }
+    if (payments.length === 0) {
+      tbodyPay.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:14px; color:#64748b;">Aucun versement encaissé pour le moment (Paiement différé / Payer plus tard).</td></tr>';
+    } else {
+      tbodyPay.innerHTML = payments.map((p, i) => `
+        <tr>
+          <td><strong>#${p.numero || (i + 1)}</strong></td>
+          <td><small>${p.date ? new Date(p.date).toLocaleString('fr-FR') : '-'}</small></td>
+          <td style="text-align:right;"><strong style="color:#15803d;">+${Number(p.montant || 0).toLocaleString()} FCFA</strong></td>
+          <td><span class="status-pill gray">${escapeDialogHtml(formatPaymentModeLabel(p.mode))}</span></td>
+          <td>${escapeDialogHtml(p.motif || '-')}${p.reference_piece ? ` <small style="color:#64748b;">(${escapeDialogHtml(p.reference_piece)})</small>` : ''}</td>
+          <td>${renderUserLink(p.user_id, p.user_name || 'Boutique', p.user_code || '')}</td>
+        </tr>
+      `).join('');
+    }
+  }
+}
+
+function printActiveSaleDetailReceipt() {
+  if (activeDetailSaleObj) {
+    viewPrintReceipt('invoice', activeDetailSaleObj);
+  }
+}
+
+function toggleAllSaleDetailItemChecks(checked) {
+  document.querySelectorAll('.sale-detail-item-cb:not(:disabled)').forEach(cb => { cb.checked = checked; });
+}
+
+async function markSingleSaleItemStatus(idx, nextStatus) {
+  if (!activeDetailSaleId) return;
+  const res = await api(`/api/sales/${encodeURIComponent(activeDetailSaleId)}/delivery`, 'PUT', {
+    item_indices: [idx],
+    statut: nextStatus
+  });
+  if (res.success) {
+    showAppToast('Suivi livraison mis à jour', res.message, 'success', 3500);
+    await Promise.all([loadSalesHistory(), loadSupplierOrders()]);
+    await openSaleDetailPage(activeDetailSaleId, false);
+  } else {
+    showAppToast('Erreur', res.message || 'Impossible de mettre à jour cet article.', 'error');
+  }
+}
+
+async function markSelectedSaleItemsDelivered() {
+  if (!activeDetailSaleId) return;
+  const selected = Array.from(document.querySelectorAll('.sale-detail-item-cb:checked')).map(cb => Number(cb.value));
+  if (selected.length === 0) {
+    showAppToast('Aucune sélection', 'Cochez au moins un article non livré dans le tableau.', 'warning');
+    return;
+  }
+  const res = await api(`/api/sales/${encodeURIComponent(activeDetailSaleId)}/delivery`, 'PUT', {
+    item_indices: selected,
+    statut: 'LIVRE'
+  });
+  if (res.success) {
+    showAppToast('Articles livrés', res.message, 'success', 3500);
+    await Promise.all([loadSalesHistory(), loadSupplierOrders()]);
+    await openSaleDetailPage(activeDetailSaleId, false);
+  } else {
+    showAppToast('Erreur', res.message || 'Impossible de clôturer la sélection.', 'error');
+  }
+}
+
+async function markAllSaleItemsDelivered() {
+  if (!activeDetailSaleId) return;
+  const ok = await openAppConfirmDialog({
+    title: 'Livrer tous les articles & clôturer',
+    message: 'Confirmez-vous que le client a récupéré l\'ensemble des articles de cette vente ?\nLes commandes fournisseurs liées seront automatiquement clôturées.',
+    confirmText: 'Tout marquer livré',
+    variant: 'primary',
+    icon: 'fa-box-open'
+  });
+  if (!ok) return;
+  const res = await api(`/api/sales/${encodeURIComponent(activeDetailSaleId)}/delivery`, 'PUT', {
+    item_indices: 'all',
+    statut: 'LIVRE'
+  });
+  if (res.success) {
+    showAppToast('Vente livrée & clôturée', res.message, 'success', 4000);
+    await Promise.all([loadSalesHistory(), loadSupplierOrders()]);
+    await openSaleDetailPage(activeDetailSaleId, false);
+  } else {
+    showAppToast('Erreur', res.message || 'Erreur lors de la clôture.', 'error');
+  }
+}
+
+async function openSaleClientPaymentModal() {
+  if (!activeDetailSaleObj) return;
+  const fin = computeSaleFinancialsClient(activeDetailSaleObj, activeDetailSaleLinkedOrders);
+  if (fin.resteClient <= 0) {
+    showAppToast('Facture soldée', 'Cette vente est déjà intégralement payée.', 'info');
+    return;
+  }
+  const form = await openAppFormDialog({
+    title: `Encaisser un versement — ${activeDetailSaleObj.invoice_number}`,
+    message: `Client : ${activeDetailSaleObj.client ? activeDetailSaleObj.client.name : ''} • Reste à payer : ${fin.resteClient.toLocaleString()} FCFA.`,
+    confirmText: 'Enregistrer le versement',
+    icon: 'fa-hand-holding-dollar',
+    fields: [
+      { name: 'montant', label: 'Montant versé par le client (FCFA)', type: 'number', required: true, value: String(fin.resteClient), placeholder: 'Ex: 144500' },
+      { name: 'mode_reglement', label: 'Mode de règlement (especes / momo / orange_money / virement)', value: 'especes', placeholder: 'especes' },
+      { name: 'reference_piece', label: 'Référence transaction (Optionnel)', value: '', placeholder: 'Ex: ID MoMo / OM' },
+      { name: 'motif', label: 'Motif / Note (Optionnel)', value: 'Complément règlement client', placeholder: 'Solde final ou acompte' }
+    ],
+    validate: (vals) => {
+      const m = Number(vals.montant);
+      if (!m || m <= 0) return 'Veuillez saisir un montant supérieur à 0 FCFA.';
+      return null;
+    }
+  });
+  if (!form) return;
+
+  const res = await api(`/api/sales/${encodeURIComponent(activeDetailSaleObj.id)}/payment`, 'POST', {
+    montant: Number(form.montant),
+    mode_reglement: (form.mode_reglement || 'especes').trim().toLowerCase(),
+    reference_piece: (form.reference_piece || '').trim(),
+    motif: (form.motif || '').trim()
+  });
+  if (res.success) {
+    showAppToast('Versement enregistré', res.message, 'success', 4500);
+    await Promise.all([loadSalesHistory(), loadDailyCash(), loadClientCredits(), loadClients()]);
+    await openSaleDetailPage(activeDetailSaleObj.id, false);
+  } else {
+    showAppToast('Erreur', res.message || 'Impossible d\'enregistrer le versement.', 'error');
+  }
+}
+
+async function openSupplierOrderPaymentModal(orderId) {
+  const order = (supplierOrdersList || []).find(o => o.id === orderId) || activeDetailSaleLinkedOrders.find(o => o.id === orderId);
+  if (!order) return;
+  const totalBuy = Number(order.total_ht) || 0;
+  const paidSoFar = Number(order.montant_avance_verse) || 0;
+  const remaining = Math.max(0, totalBuy - paidSoFar);
+
+  const form = await openAppFormDialog({
+    title: `Versement Fournisseur — ${order.order_number}`,
+    message: `Fournisseur : ${order.supplier_name} • Coût total : ${totalBuy.toLocaleString()} F • Déjà versé : ${paidSoFar.toLocaleString()} F.`,
+    confirmText: 'Enregistrer le versement',
+    icon: 'fa-money-bill-transfer',
+    fields: [
+      { name: 'montant', label: 'Montant versé au fournisseur (FCFA)', type: 'number', required: true, value: remaining > 0 ? String(remaining) : '', placeholder: 'Ex: 1300000' },
+      { name: 'mode_reglement', label: 'Mode (especes / momo / orange_money / virement)', value: 'especes' },
+      { name: 'motif', label: 'Motif (Optionnel)', value: `Avance / Règlement ${order.supplier_name}` }
+    ],
+    validate: (vals) => (Number(vals.montant) > 0 ? null : 'Veuillez saisir un montant valide.')
+  });
+  if (!form) return;
+
+  const res = await api(`/api/supplier-orders/${encodeURIComponent(orderId)}/payment`, 'POST', {
+    montant: Number(form.montant),
+    mode_reglement: (form.mode_reglement || 'especes').trim(),
+    motif: (form.motif || '').trim()
+  });
+  if (res.success) {
+    showAppToast('Versement fournisseur enregistré', res.message, 'success', 3500);
+    await loadSupplierOrders();
+    if (activeDetailSaleId && document.getElementById('viewSaleDetail')?.style.display !== 'none') {
+      await openSaleDetailPage(activeDetailSaleId, false);
+    }
+  } else {
+    showAppToast('Erreur', res.message || 'Impossible d\'enregistrer ce versement.', 'error');
+  }
+}
+
+async function deliverSupplierOrderToClient(orderId) {
+  const ok = await openAppConfirmDialog({
+    title: 'Marquer livré au client & clôturer',
+    message: 'Confirmez-vous que la marchandise de cette commande fournisseur a été remise au client ?\nLa commande sera clôturée et les articles correspondants sur la vente seront marqués Livrés.',
+    confirmText: 'Confirmer Livré & Clôturer',
+    variant: 'primary',
+    icon: 'fa-check-double'
+  });
+  if (!ok) return;
+
+  const res = await api(`/api/supplier-orders/${encodeURIComponent(orderId)}/deliver-client`, 'POST', {});
+  if (res.success) {
+    showAppToast('Commande clôturée', res.message, 'success', 4000);
+    await Promise.all([loadSupplierOrders(), loadSalesHistory()]);
+    if (activeDetailSaleId && document.getElementById('viewSaleDetail')?.style.display !== 'none') {
+      await openSaleDetailPage(activeDetailSaleId, false);
+    }
+  } else {
+    showAppToast('Erreur', res.message || 'Impossible de clôturer cette commande.', 'error');
+  }
+}
+
+async function sendSaleWhatsAppReminder(kind = 'payment', overrideSaleId = null) {
+  let sale = activeDetailSaleObj;
+  if (overrideSaleId) {
+    sale = findSaleRecord(overrideSaleId);
+    if (!sale) {
+      const r = await api(`/api/sales/${encodeURIComponent(overrideSaleId)}`);
+      if (r && r.success && r.sale) sale = r.sale;
+    }
+  }
+  if (!sale) return;
+
+  const clientName = (sale.client && sale.client.name) || 'Client';
+  const rawPhone = (sale.client && sale.client.phone) || '';
+  const cleanPhone = typeof sanitizeWaPhone === 'function'
+    ? sanitizeWaPhone(rawPhone)
+    : String(rawPhone || '').replace(/\D/g, '');
+  const compName = (companySettings && companySettings.name) || 'GRUND MATERIALS';
+  const site = (companySettings && companySettings.physical_site) || (typeof getDefaultPhysicalSite === 'function' ? getDefaultPhysicalSite() : 'Douala');
+  const fin = computeSaleFinancialsClient(sale);
+
+  let msg = '';
+  if (kind === 'payment') {
+    msg = `Bonjour ${clientName},\n\n` +
+      `Nous revenons vers vous concernant votre facture *${sale.invoice_number}* chez *${compName}*.\n\n` +
+      `• Total Facture : *${fin.totalVente.toLocaleString()} FCFA*\n` +
+      `• Avance déjà versée : *${fin.montantPayeClient.toLocaleString()} FCFA*\n` +
+      `• Reste à régler : *${fin.resteClient.toLocaleString()} FCFA*\n\n` +
+      `Vous pouvez passer solder le reliquat quand vous le souhaitez à notre boutique (${site}) ou par Mobile Money.\n` +
+      `Merci pour votre confiance !`;
+  } else {
+    const itemsList = (sale.items || []).map(it => `• ${it.name} (×${it.quantite} ${it.unite_vente || ''})`).join('\n');
+    msg = `Bonjour ${clientName},\n\n` +
+      `Bonne nouvelle ! Votre commande (Facture *${sale.invoice_number}*) est *PRÊTE* et disponible pour récupération chez *${compName}*.\n\n` +
+      `${itemsList}\n\n` +
+      (fin.resteClient > 0 ? `Pour rappel, le solde restant à régler est de *${fin.resteClient.toLocaleString()} FCFA*.\n\n` : '') +
+      `Adresse : ${site}.\n` +
+      `À très bientôt !`;
+  }
+
+  const url = cleanPhone
+    ? `https://api.whatsapp.com/send?phone=${encodeURIComponent(cleanPhone)}&text=${encodeURIComponent(msg)}`
+    : `https://api.whatsapp.com/send?text=${encodeURIComponent(msg)}`;
+  window.open(url, '_blank', 'noopener,noreferrer');
+}
+
+/* ==========================================================================
+   MODAL POST-VENTE : DISPATCH COMMANDES MULTI-FOURNISSEURS
+   ========================================================================== */
+async function openPostSaleSupplierDispatchModal(saleOrId) {
+  let sale = (saleOrId && typeof saleOrId === 'object') ? saleOrId : findSaleRecord(saleOrId);
+  if (!sale && typeof saleOrId === 'string') {
+    const r = await api(`/api/sales/${encodeURIComponent(saleOrId)}`);
+    if (r && r.success && r.sale) sale = r.sale;
+  }
+  if (!sale) return;
+
+  if (!Array.isArray(suppliersList) || suppliersList.length === 0) {
+    await loadSuppliers();
+  }
+
+  dispatchSaleContext = sale;
+  dispatchAdvanceBySup = {};
+
+  const items = Array.isArray(sale.items) ? sale.items : [];
+  const hasAnyBackorder = items.some(it => {
+    const st = String(it.statut_livraison || ((Number(it.quantite_a_commander) > 0) ? 'A_COMMANDER' : 'LIVRE'));
+    return !it.is_prestation && st === 'A_COMMANDER';
+  });
+
+  dispatchRowState = items.map((it, idx) => {
+    const prod = !it.is_prestation ? findProductRecord(it.product_id, it.name) : null;
+    const linkedSupIds = prod && typeof getProductSupplierIds === 'function' ? getProductSupplierIds(prod) : [];
+    const defaultSupId = it.supplier_id || linkedSupIds[0] || (suppliersList[0] ? suppliersList[0].id : '');
+    const qtyToOrder = Number(it.quantite_a_commander) > 0 ? Number(it.quantite_a_commander) : (Number(it.quantite) || 1);
+    const unitBuy = Number(it.prix_achat_unitaire) || Number(it.prix_achat_ht) || (prod ? (Number(prod.prix_achat_ht) || Number(prod.pump) || 0) : 0);
+    const st = String(it.statut_livraison || ((Number(it.quantite_a_commander) > 0) ? 'A_COMMANDER' : 'LIVRE'));
+    const alreadyOrdered = (st === 'COMMANDE' || st === 'PRET_A_LIVRER' || st === 'LIVRE') && Boolean(it.supplier_order_id);
+    const defaultChecked = !it.is_prestation && !alreadyOrdered && (hasAnyBackorder ? st === 'A_COMMANDER' : true);
+
+    return {
+      item_index: idx,
+      product_id: it.product_id,
+      name: it.name,
+      format: it.format || '',
+      unite: it.unite_vente || '',
+      checked: defaultChecked,
+      alreadyOrdered,
+      supplier_id: defaultSupId,
+      quantite: qtyToOrder,
+      prix_achat_unitaire: unitBuy,
+      prix_vente_unitaire: Number(it.prix_unitaire_ttc) || 0
+    };
+  });
+
+  const titleEl = document.getElementById('dispatchSaleInvoiceTitle');
+  if (titleEl) titleEl.innerText = sale.invoice_number || sale.id;
+
+  const fin = computeSaleFinancialsClient(sale);
+  const banner = document.getElementById('dispatchSaleContextBanner');
+  if (banner) {
+    banner.innerHTML = `
+      <strong>Client :</strong> ${escapeDialogHtml(sale.client ? sale.client.name : 'Client Comptoir')}
+      &nbsp;•&nbsp; <strong>Total Vente :</strong> ${fin.totalVente.toLocaleString()} FCFA
+      &nbsp;•&nbsp; <strong>Avance Encaissée Client :</strong> <span style="color:#15803d; font-weight:800;">${fin.montantPayeClient.toLocaleString()} FCFA</span>
+      ${fin.resteClient > 0 ? `&nbsp;•&nbsp; <strong>Reste Client :</strong> <span style="color:#dc2626; font-weight:800;">${fin.resteClient.toLocaleString()} FCFA</span>` : ''}
+      <div style="font-size:11.5px; color:#334155; margin-top:3px;">
+        Choisissez le fournisseur de chaque article (plusieurs fournisseurs possibles : une commande séparée en statut <strong>COMMANDÉ</strong> sera générée par fournisseur).
+      </div>
+    `;
+  }
+
+  const delivEl = document.getElementById('dispatchDeliveryDateInput');
+  if (delivEl) delivEl.value = '';
+  const notesEl = document.getElementById('dispatchNotesInput');
+  if (notesEl) notesEl.value = '';
+
+  renderPostSaleDispatchRows();
+  document.getElementById('modalPostSaleSupplierDispatch').style.display = 'flex';
+}
+
+function closePostSaleSupplierDispatchModal() {
+  const m = document.getElementById('modalPostSaleSupplierDispatch');
+  if (m) m.style.display = 'none';
+}
+
+function printDispatchSaleReceiptNow() {
+  if (dispatchSaleContext) {
+    viewPrintReceipt('invoice', dispatchSaleContext);
+  }
+}
+
+function openDispatchSaleDetailNow() {
+  const id = dispatchSaleContext && dispatchSaleContext.id;
+  closePostSaleSupplierDispatchModal();
+  if (id) navigateTo('sale-detail', { id });
+}
+
+function renderPostSaleDispatchRows() {
+  const tbody = document.getElementById('tbodyDispatchOrderRows');
+  if (!tbody) return;
+
+  const supOpts = (suppliersList || []).map(s =>
+    `<option value="${escapeDialogHtml(s.id)}">${escapeDialogHtml(s.name)}${s.city ? ' (' + escapeDialogHtml(s.city) + ')' : ''}</option>`
+  ).join('');
+
+  tbody.innerHTML = dispatchRowState.map((row, idx) => {
+    const lineBuy = Math.round((Number(row.quantite) || 0) * (Number(row.prix_achat_unitaire) || 0));
+    return `
+      <tr style="${row.alreadyOrdered ? 'opacity:0.6; background:#f8fafc;' : ''}">
+        <td style="text-align:center;">
+          <input type="checkbox" ${row.checked ? 'checked' : ''} ${row.alreadyOrdered ? 'disabled' : ''} onchange="onDispatchRowToggle(${idx}, this.checked)">
+        </td>
+        <td>
+          <strong>${escapeDialogHtml(row.name)}</strong>
+          ${row.format ? `<div style="font-size:11px; color:#64748b;">${escapeDialogHtml(row.format)}</div>` : ''}
+          ${row.alreadyOrdered ? '<span class="status-pill blue" style="font-size:10px;">Déjà commandé</span>' : ''}
+        </td>
+        <td>
+          <input type="number" class="form-control" style="padding:4px 6px; font-size:12px; text-align:center;" value="${row.quantite}" min="0.1" step="any" ${row.alreadyOrdered ? 'disabled' : ''} oninput="onDispatchRowField(${idx}, 'quantite', this.value)">
+        </td>
+        <td>
+          <select class="form-control" style="padding:4px 6px; font-size:12px;" ${row.alreadyOrdered ? 'disabled' : ''} onchange="onDispatchRowField(${idx}, 'supplier_id', this.value)" id="dispatchSupSel_${idx}">
+            <option value="">-- Choisir fournisseur --</option>
+            ${supOpts}
+          </select>
+        </td>
+        <td>
+          <input type="number" class="form-control" style="padding:4px 6px; font-size:12px; text-align:right;" value="${row.prix_achat_unitaire}" min="0" ${row.alreadyOrdered ? 'disabled' : ''} oninput="onDispatchRowField(${idx}, 'prix_achat_unitaire', this.value)">
+        </td>
+        <td style="text-align:right; font-weight:700;" id="dispatchLineTotal_${idx}">${lineBuy.toLocaleString()} F</td>
+      </tr>
+    `;
+  }).join('');
+
+  dispatchRowState.forEach((row, idx) => {
+    const sel = document.getElementById(`dispatchSupSel_${idx}`);
+    if (sel && row.supplier_id) sel.value = row.supplier_id;
+  });
+
+  recomputeDispatchModalSummary(true);
+}
+
+function onDispatchRowToggle(idx, checked) {
+  if (!dispatchRowState[idx]) return;
+  dispatchRowState[idx].checked = checked;
+  recomputeDispatchModalSummary(true);
+}
+
+function onDispatchRowField(idx, field, val) {
+  if (!dispatchRowState[idx]) return;
+  if (field === 'supplier_id') {
+    dispatchRowState[idx].supplier_id = val;
+    recomputeDispatchModalSummary(true);
+    return;
+  }
+  dispatchRowState[idx][field] = parseFloat(val) || 0;
+  const lineEl = document.getElementById(`dispatchLineTotal_${idx}`);
+  if (lineEl) {
+    const tot = Math.round((Number(dispatchRowState[idx].quantite) || 0) * (Number(dispatchRowState[idx].prix_achat_unitaire) || 0));
+    lineEl.innerText = `${tot.toLocaleString()} F`;
+  }
+  recomputeDispatchModalSummary(true);
+}
+
+function onDispatchSupplierAdvanceInput(supKey, val) {
+  dispatchAdvanceBySup[supKey] = Math.max(0, parseFloat(val) || 0);
+  recomputeDispatchModalSummary(false);
+}
+
+function recomputeDispatchModalSummary(rebuildAdvanceInputs = false) {
+  if (!dispatchSaleContext) return;
+  const fin = computeSaleFinancialsClient(dispatchSaleContext);
+  const checkedRows = dispatchRowState.filter(r => r.checked && !r.alreadyOrdered);
+
+  // Regrouper par fournisseur
+  const supGroups = new Map();
+  let totalPurchase = 0;
+  checkedRows.forEach(r => {
+    const key = r.supplier_id || 'UNASSIGNED';
+    const sup = (suppliersList || []).find(s => s.id === r.supplier_id);
+    const label = sup ? sup.name : 'Fournisseur non sélectionné';
+    const lineBuy = Math.round((Number(r.quantite) || 0) * (Number(r.prix_achat_unitaire) || 0));
+    totalPurchase += lineBuy;
+    if (!supGroups.has(key)) supGroups.set(key, { key, label, totalBuy: 0, count: 0 });
+    const g = supGroups.get(key);
+    g.totalBuy += lineBuy;
+    g.count++;
+  });
+
+  if (rebuildAdvanceInputs) {
+    const listEl = document.getElementById('dispatchSupplierAdvancesList');
+    if (listEl) {
+      if (supGroups.size === 0) {
+        listEl.innerHTML = '<div style="font-size:12px; color:#64748b;">Cochez au moins un article ci-dessus pour préparer la commande fournisseur.</div>';
+      } else {
+        const singleGroup = supGroups.size === 1;
+        listEl.innerHTML = Array.from(supGroups.values()).map(g => {
+          if (dispatchAdvanceBySup[g.key] === undefined) {
+            dispatchAdvanceBySup[g.key] = singleGroup ? Math.min(fin.montantPayeClient, g.totalBuy) : 0;
+          }
+          const val = dispatchAdvanceBySup[g.key];
+          return `
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; background:#fff; padding:7px 10px; border-radius:6px; border:1px solid #fde68a;">
+              <div style="font-size:12px;">
+                <strong>${escapeDialogHtml(g.label)}</strong>
+                <span style="color:#64748b;"> (${g.count} article(s) • Achat : ${g.totalBuy.toLocaleString()} F)</span>
+              </div>
+              <div style="display:flex; align-items:center; gap:6px;">
+                <label style="font-size:11px; color:#92400e; margin:0; font-weight:700;">Avance reversée :</label>
+                <input type="number" class="form-control" style="width:140px; padding:4px 8px; font-size:12.5px; text-align:right; font-weight:700;" value="${val}" min="0" oninput="onDispatchSupplierAdvanceInput('${escapeDialogHtml(g.key)}', this.value)">
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+    }
+  }
+
+  let totalSupAdvances = 0;
+  supGroups.forEach((_, key) => {
+    totalSupAdvances += Number(dispatchAdvanceBySup[key]) || 0;
+  });
+
+  const potentialMargin = fin.totalVente - totalPurchase;
+  const netCash = fin.montantPayeClient - totalSupAdvances;
+
+  const elSale = document.getElementById('dispatchSumSale');
+  const elBuy = document.getElementById('dispatchSumPurchase');
+  const elMar = document.getElementById('dispatchSumMargin');
+  const elNet = document.getElementById('dispatchSumNetCash');
+  if (elSale) elSale.innerText = `${fin.totalVente.toLocaleString()} FCFA`;
+  if (elBuy) elBuy.innerText = `${totalPurchase.toLocaleString()} FCFA`;
+  if (elMar) {
+    elMar.innerText = `${potentialMargin >= 0 ? '+' : ''}${potentialMargin.toLocaleString()} FCFA`;
+    elMar.style.color = potentialMargin >= 0 ? '#0f766e' : '#dc2626';
+  }
+  if (elNet) {
+    elNet.innerText = `${netCash.toLocaleString()} FCFA`;
+    elNet.style.color = netCash >= 0 ? '#15803d' : '#dc2626';
+  }
+}
+
+async function submitPostSaleSupplierDispatch() {
+  if (!dispatchSaleContext) return;
+  const selected = dispatchRowState.filter(r => r.checked && !r.alreadyOrdered);
+  if (selected.length === 0) {
+    showAppToast('Aucun article sélectionné', 'Cochez au moins un article à commander chez un fournisseur.', 'warning');
+    return;
+  }
+  const missingSup = selected.find(r => !r.supplier_id);
+  if (missingSup) {
+    showAppToast('Fournisseur requis', `Veuillez sélectionner un fournisseur pour « ${missingSup.name} ».`, 'warning');
+    return;
+  }
+
+  const assignments = selected.map(r => {
+    const sup = (suppliersList || []).find(s => s.id === r.supplier_id);
+    return {
+      item_index: r.item_index,
+      product_id: r.product_id,
+      name: r.name,
+      supplier_id: r.supplier_id,
+      supplier_name: sup ? sup.name : 'Fournisseur Usine',
+      quantite: Number(r.quantite) || 1,
+      prix_achat_unitaire: Number(r.prix_achat_unitaire) || 0
+    };
+  });
+
+  const payload = {
+    assignments,
+    supplier_advances: dispatchAdvanceBySup,
+    livraison_prevue: (document.getElementById('dispatchDeliveryDateInput')?.value || '').trim(),
+    notes: (document.getElementById('dispatchNotesInput')?.value || '').trim()
+  };
+
+  const saleId = dispatchSaleContext.id;
+  const res = await api(`/api/sales/${encodeURIComponent(saleId)}/dispatch-supplier-orders`, 'POST', payload);
+  if (res.success) {
+    closePostSaleSupplierDispatchModal();
+    await Promise.all([loadSalesHistory(), loadSupplierOrders()]);
+    showAppToast('Commande(s) Passée(s)', res.message || 'Commandes fournisseurs enregistrées en statut COMMANDÉ.', 'success', 4500);
+    navigateTo('sale-detail', { id: saleId });
+  } else {
+    showAppToast('Erreur', res.message || 'Impossible de générer les commandes fournisseurs.', 'error');
   }
 }

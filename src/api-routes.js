@@ -2557,16 +2557,31 @@ app.post('/api/sales/direct', (req, res) => {
 
     gross_ttc += (unitTtc * requestedQty);
 
+    const prodObj = isService ? null : products.find(p => p.id === it.product_id);
+    const unitPurchase = isService ? 0 : (Number(it.prix_achat_unitaire) || Number(it.prix_achat_ht) || (prodObj ? (Number(prodObj.prix_achat_ht) || Number(prodObj.pump) || 0) : 0));
+    const defaultSupId = prodObj ? (prodObj.fournisseur_id || (Array.isArray(prodObj.supplier_ids) && prodObj.supplier_ids[0]) || '') : '';
+    const itemDeliveryStatus = isService
+      ? 'LIVRE'
+      : (manquant > 0 ? 'A_COMMANDER' : 'LIVRE');
+
     splitItems.push({
       ...it,
       is_prestation: isService,
+      prix_achat_unitaire: unitPurchase,
+      cout_achat_total: Math.round(unitPurchase * requestedQty),
       prix_unitaire_ttc: unitTtc,
       prix_unitaire_ht: unitHt,
       total_ttc: Math.round(unitTtc * requestedQty),
       total_ht: Math.round(unitHt * requestedQty),
       quantite_demandee: requestedQty,
       quantite_dispo: dispo,
-      quantite_a_commander: manquant
+      quantite_a_commander: manquant,
+      statut_livraison: itemDeliveryStatus,
+      supplier_id: defaultSupId,
+      supplier_name: '',
+      supplier_order_id: null,
+      supplier_order_number: null,
+      date_livraison: itemDeliveryStatus === 'LIVRE' ? nowISO : null
     });
   }
 
@@ -2714,7 +2729,21 @@ app.post('/api/sales/direct', (req, res) => {
     },
     is_credit: isCredit,
     statut_paiement: isCredit ? (montantPayeImmediat > 0 ? "PARTIEL" : "NON_PAYE") : "PAYE",
+    paiements_client: montantPayeImmediat > 0 ? [
+      {
+        numero: 1,
+        date: nowISO,
+        montant: montantPayeImmediat,
+        mode: mode_reglement || "especes",
+        reference_piece: transaction_ref || "",
+        motif: isCredit ? "Avance initiale client" : "Règlement intégral",
+        user_id: authUser ? authUser.id : null,
+        user_name: authUser ? authUser.name : "Boutique",
+        user_code: resolveUserAcronym(authUser)
+      }
+    ] : [],
     has_backorder: total_a_commander > 0,
+    statut_livraison_global: total_a_commander > 0 ? (total_dispo_boutique > 0 ? "PARTIEL" : "A_COMMANDER") : "LIVRE",
     total_dispo_boutique: total_dispo_boutique,
     total_a_commander: total_a_commander,
     besoins_fournisseur: besoinsFournisseur,
@@ -3300,6 +3329,38 @@ app.post('/api/orders/:id/deliver-client', (req, res) => {
   });
 });
 
+function recomputeSaleDeliveryState(sale) {
+  if (!sale || !Array.isArray(sale.items)) return sale;
+  let delivered = 0;
+  let ready = 0;
+  let ordered = 0;
+  let toOrder = 0;
+  sale.items.forEach(it => {
+    if (!it.statut_livraison) {
+      it.statut_livraison = (it.is_prestation || Number(it.quantite_a_commander || 0) === 0) ? 'LIVRE' : 'A_COMMANDER';
+    }
+    const st = String(it.statut_livraison).toUpperCase();
+    if (st === 'LIVRE') delivered++;
+    else if (st === 'PRET_A_LIVRER') ready++;
+    else if (st === 'COMMANDE') ordered++;
+    else toOrder++;
+  });
+  const total = sale.items.length;
+  if (total === 0 || delivered === total) {
+    sale.statut_livraison_global = 'LIVRE';
+  } else if (delivered > 0) {
+    sale.statut_livraison_global = 'PARTIEL';
+  } else if (ready === total) {
+    sale.statut_livraison_global = 'PRET_A_LIVRER';
+  } else if (ordered > 0 || ready > 0) {
+    sale.statut_livraison_global = 'COMMANDE';
+  } else {
+    sale.statut_livraison_global = 'A_COMMANDER';
+  }
+  sale.has_backorder = (toOrder + ordered + ready) > 0;
+  return sale;
+}
+
 app.get('/api/sales', (req, res) => {
   const authUser = getAuthUser(req);
   if (authUser && authUser.role === 'commercial') {
@@ -3313,7 +3374,390 @@ app.get('/api/sales/:id', (req, res) => {
   const sales = DB.getSales();
   const sale = sales.find(s => s.id === req.params.id || s.invoice_number === req.params.id);
   if (!sale) return res.status(404).json({ success: false, message: "Facture introuvable" });
-  res.json({ success: true, sale });
+  const supplierOrders = DB.getSupplierOrders().filter(o => o.sale_id === sale.id || o.invoice_number === sale.invoice_number);
+  res.json({ success: true, sale, linked_supplier_orders: supplierOrders });
+});
+
+// Dispatch multi-fournisseurs immédiatement après une vente (1 vente -> 1 ou plusieurs commandes fournisseurs)
+app.post('/api/sales/:id/dispatch-supplier-orders', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!userHasPermission(authUser, 'orders.manage') && !userHasPermission(authUser, 'pos.sell')) {
+    return res.status(403).json({ success: false, message: "Accès non autorisé pour passer une commande fournisseur." });
+  }
+  const sales = DB.getSales();
+  const saleIdx = sales.findIndex(s => s.id === req.params.id || s.invoice_number === req.params.id);
+  if (saleIdx === -1) return res.status(404).json({ success: false, message: "Vente introuvable." });
+
+  const sale = sales[saleIdx];
+  const assignments = Array.isArray(req.body && req.body.assignments) ? req.body.assignments : [];
+  const supplierAdvances = (req.body && req.body.supplier_advances && typeof req.body.supplier_advances === 'object')
+    ? req.body.supplier_advances
+    : {};
+  const livraisonPrevue = (req.body && req.body.livraison_prevue) ? String(req.body.livraison_prevue).trim() : '';
+  const globalNotes = (req.body && req.body.notes) ? String(req.body.notes).trim() : '';
+
+  if (assignments.length === 0) {
+    return res.status(400).json({ success: false, message: "Veuillez sélectionner au moins un article à commander." });
+  }
+
+  const suppliers = DB.getSuppliers();
+  const supplierOrders = DB.getSupplierOrders();
+  const nowISO = new Date().toISOString();
+  const year = new Date().getFullYear();
+  const month = String(new Date().getMonth() + 1).padStart(2, '0');
+
+  // Regrouper les articles par fournisseur distinct
+  const grouped = new Map();
+  assignments.forEach((a) => {
+    const supId = String(a.supplier_id || '').trim() || 'UNASSIGNED';
+    const supRec = suppliers.find(s => s.id === supId);
+    const supName = (a.supplier_name && String(a.supplier_name).trim()) || (supRec ? supRec.name : 'Fournisseur Usine');
+    if (!grouped.has(supId)) {
+      grouped.set(supId, { supplier_id: supId, supplier_name: supName, rows: [] });
+    }
+    grouped.get(supId).rows.push(a);
+  });
+
+  const createdOrders = [];
+  let seqOffset = 0;
+
+  grouped.forEach((group, supId) => {
+    seqOffset++;
+    const numCmd = `CMD-FOURN-${year}${month}-${String(supplierOrders.length + seqOffset).padStart(3, '0')}`;
+    const articles = [];
+    let totalAchat = 0;
+
+    group.rows.forEach((row) => {
+      const idx = Number(row.item_index);
+      const saleItem = (Array.isArray(sale.items) && !isNaN(idx) && sale.items[idx])
+        ? sale.items[idx]
+        : (sale.items || []).find(it => it.product_id === row.product_id);
+      const qty = Math.max(0.01, Number(row.quantite) || (saleItem ? (Number(saleItem.quantite_a_commander) || Number(saleItem.quantite) || 1) : 1));
+      const unitBuy = Math.max(0, Number(row.prix_achat_unitaire) || (saleItem ? (Number(saleItem.prix_achat_unitaire) || Number(saleItem.prix_achat_ht) || 0) : 0));
+      const lineTotal = Math.round(qty * unitBuy);
+      totalAchat += lineTotal;
+
+      articles.push({
+        item_index: !isNaN(idx) ? idx : null,
+        product_id: row.product_id || (saleItem ? saleItem.product_id : ''),
+        name: row.name || (saleItem ? saleItem.name : 'Article'),
+        code: saleItem ? (saleItem.code || '') : '',
+        format: saleItem ? (saleItem.format || '') : '',
+        unite: saleItem ? (saleItem.unite_vente || '') : '',
+        quantite: qty,
+        prix_achat_unitaire: unitBuy,
+        prix_vente_unitaire: saleItem ? (Number(saleItem.prix_unitaire_ttc) || 0) : 0,
+        total_achat: lineTotal
+      });
+    });
+
+    const rawAdvance = supplierAdvances[supId] !== undefined
+      ? Number(supplierAdvances[supId])
+      : Number(group.rows[0] && group.rows[0].montant_avance_fournisseur);
+    const advancePaid = Math.max(0, isNaN(rawAdvance) ? 0 : rawAdvance);
+    const orderId = `SF-${Date.now()}-${seqOffset}`;
+
+    const newOrder = {
+      id: orderId,
+      order_number: numCmd,
+      sale_id: sale.id,
+      invoice_number: sale.invoice_number,
+      client_id: sale.client ? (sale.client.id || '') : '',
+      client_name: sale.client ? (sale.client.name || 'Client') : 'Client',
+      client_phone: sale.client ? (sale.client.phone || '') : '',
+      supplier_id: group.supplier_id === 'UNASSIGNED' ? '' : group.supplier_id,
+      supplier_name: group.supplier_name,
+      date_commande: nowISO,
+      statut: 'COMMANDE',
+      statut_livraison_client: 'EN_ATTENTE',
+      cloture: false,
+      motif: globalNotes || `Commande client ${sale.client ? sale.client.name : ''} (${sale.invoice_number})`,
+      articles,
+      total_ht: totalAchat,
+      montant_avance_verse: advancePaid,
+      paiements_fournisseur: advancePaid > 0 ? [{
+        numero: 1,
+        date: nowISO,
+        montant: advancePaid,
+        mode: (sale.reglement && sale.reglement.mode) || 'especes',
+        motif: `Avance reversée au fournisseur (${sale.invoice_number})`,
+        user_id: authUser ? authUser.id : null,
+        user_name: authUser ? authUser.name : 'Boutique'
+      }] : [],
+      livraison_prevue: livraisonPrevue,
+      besoins_clients_inclus: articles.map(a => a.product_id).filter(Boolean),
+      cree_par: authUser ? authUser.name : 'Boutique',
+      cree_par_id: authUser ? authUser.id : null,
+      cree_par_code: resolveUserAcronym(authUser)
+    };
+
+    supplierOrders.push(newOrder);
+    createdOrders.push(newOrder);
+
+    // Mettre à jour les lignes de la vente liées à cette commande fournisseur
+    articles.forEach((art) => {
+      const targetItem = (art.item_index !== null && sale.items && sale.items[art.item_index])
+        ? sale.items[art.item_index]
+        : (sale.items || []).find(it => it.product_id === art.product_id);
+      if (targetItem) {
+        targetItem.statut_livraison = 'COMMANDE';
+        targetItem.supplier_id = newOrder.supplier_id;
+        targetItem.supplier_name = newOrder.supplier_name;
+        targetItem.supplier_order_id = newOrder.id;
+        targetItem.supplier_order_number = newOrder.order_number;
+        if (art.prix_achat_unitaire > 0) {
+          targetItem.prix_achat_unitaire = art.prix_achat_unitaire;
+          targetItem.cout_achat_total = Math.round(art.prix_achat_unitaire * (Number(targetItem.quantite) || art.quantite));
+        }
+      }
+      if (Array.isArray(sale.besoins_fournisseur)) {
+        sale.besoins_fournisseur.forEach(b => {
+          if (b.product_id === art.product_id) {
+            b.statut = 'COMMANDE_CHEZ_FOURNISSEUR';
+            b.fournisseur_cmd_id = newOrder.order_number;
+            b.supplier_order_id = newOrder.id;
+            b.supplier_name = newOrder.supplier_name;
+          }
+        });
+      }
+    });
+
+    DB.logAudit(
+      authUser,
+      'COMMANDE_FOURNISSEUR_VENTE',
+      `Commande ${numCmd} (${newOrder.supplier_name}) générée pour ${sale.invoice_number} (${sale.client ? sale.client.name : ''}) — Achat: ${totalAchat.toLocaleString()} F, Avance fournisseur: ${advancePaid.toLocaleString()} F`,
+      'STOCK'
+    );
+  });
+
+  recomputeSaleDeliveryState(sale);
+  sales[saleIdx] = sale;
+  DB.saveSupplierOrders(supplierOrders);
+  DB.saveSales(sales);
+
+  res.json({
+    success: true,
+    created_orders: createdOrders,
+    sale,
+    message: `${createdOrders.length} commande(s) fournisseur(s) enregistrée(s) en statut COMMANDÉ.`
+  });
+});
+
+// Mise à jour livraison par article (individuel, sélection multiple ou clôture complète)
+app.put('/api/sales/:id/delivery', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!userHasPermission(authUser, 'orders.manage') && !userHasPermission(authUser, 'pos.sell')) {
+    return res.status(403).json({ success: false, message: "Accès non autorisé pour mettre à jour la livraison." });
+  }
+  const sales = DB.getSales();
+  const saleIdx = sales.findIndex(s => s.id === req.params.id || s.invoice_number === req.params.id);
+  if (saleIdx === -1) return res.status(404).json({ success: false, message: "Vente introuvable." });
+
+  const sale = sales[saleIdx];
+  const { item_indices = 'all', statut = 'LIVRE' } = req.body || {};
+  const allowed = ['A_COMMANDER', 'COMMANDE', 'PRET_A_LIVRER', 'LIVRE'];
+  const nextStatus = String(statut || 'LIVRE').toUpperCase();
+  if (!allowed.includes(nextStatus)) {
+    return res.status(400).json({ success: false, message: "Statut de livraison invalide." });
+  }
+
+  const nowISO = new Date().toISOString();
+  const targetIndices = item_indices === 'all'
+    ? (sale.items || []).map((_, i) => i)
+    : (Array.isArray(item_indices) ? item_indices.map(Number).filter(n => !isNaN(n)) : []);
+
+  if (targetIndices.length === 0) {
+    return res.status(400).json({ success: false, message: "Aucun article sélectionné." });
+  }
+
+  const touchedProductIds = new Set();
+  const touchedOrderIds = new Set();
+
+  targetIndices.forEach((i) => {
+    const it = sale.items && sale.items[i];
+    if (!it) return;
+    it.statut_livraison = nextStatus;
+    if (nextStatus === 'LIVRE') {
+      it.date_livraison = nowISO;
+      it.livre_par = authUser ? authUser.name : 'Boutique';
+      it.quantite_dispo = Number(it.quantite) || Number(it.quantite_demandee) || 0;
+      it.quantite_a_commander = 0;
+    } else if (nextStatus === 'PRET_A_LIVRER') {
+      it.date_pret = nowISO;
+    }
+    if (it.product_id) touchedProductIds.add(it.product_id);
+    if (it.supplier_order_id) touchedOrderIds.add(it.supplier_order_id);
+  });
+
+  if (Array.isArray(sale.besoins_fournisseur)) {
+    sale.besoins_fournisseur.forEach(b => {
+      if (touchedProductIds.has(b.product_id)) {
+        if (nextStatus === 'LIVRE') b.statut = 'LIVRE';
+        else if (nextStatus === 'PRET_A_LIVRER') b.statut = 'PRET_POUR_LIVRAISON';
+        else if (nextStatus === 'COMMANDE') b.statut = 'COMMANDE_CHEZ_FOURNISSEUR';
+      }
+    });
+  }
+
+  recomputeSaleDeliveryState(sale);
+  sales[saleIdx] = sale;
+  DB.saveSales(sales);
+
+  // Auto-clôture des commandes fournisseurs liées dont tous les articles sont désormais livrés
+  let closedOrdersCount = 0;
+  const supplierOrders = DB.getSupplierOrders();
+  let ordersDirty = false;
+  supplierOrders.forEach(o => {
+    if (o.sale_id !== sale.id && !touchedOrderIds.has(o.id)) return;
+    const linkedItems = (sale.items || []).filter(it =>
+      it.supplier_order_id === o.id || (o.sale_id === sale.id && (o.articles || []).some(a => a.product_id === it.product_id))
+    );
+    if (linkedItems.length > 0 && linkedItems.every(it => it.statut_livraison === 'LIVRE')) {
+      o.statut_livraison_client = 'LIVRE_CLOTURE';
+      o.date_livraison_client = nowISO;
+      o.cloture = true;
+      o.cloture_par = authUser ? authUser.name : 'Boutique';
+      ordersDirty = true;
+      closedOrdersCount++;
+    } else if (nextStatus === 'PRET_A_LIVRER' && o.statut !== 'RECU') {
+      o.statut = 'RECU';
+      o.date_reception = o.date_reception || nowISO;
+      ordersDirty = true;
+    }
+  });
+  if (ordersDirty) DB.saveSupplierOrders(supplierOrders);
+
+  DB.logAudit(
+    authUser,
+    'LIVRAISON_VENTE',
+    `Mise à jour livraison ${sale.invoice_number} (${targetIndices.length} article(s) -> ${nextStatus})${closedOrdersCount ? ` • ${closedOrdersCount} commande(s) clôturée(s)` : ''}`,
+    'VENTE'
+  );
+
+  res.json({
+    success: true,
+    sale,
+    closed_orders_count: closedOrdersCount,
+    message: nextStatus === 'LIVRE'
+      ? `${targetIndices.length} article(s) marqué(s) livré(s)${closedOrdersCount ? ` et ${closedOrdersCount} commande(s) clôturée(s)` : ''}.`
+      : `Statut mis à jour (${nextStatus}) sur ${targetIndices.length} article(s).`
+  });
+});
+
+// Enregistrer un complément / versement client directement sur une vente (synchronisé avec client_credits & caisse)
+app.post('/api/sales/:id/payment', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!userHasPermission(authUser, 'credits.collect') && !userHasPermission(authUser, 'pos.sell')) {
+    return res.status(403).json({ success: false, message: "Accès non autorisé pour encaisser un règlement client." });
+  }
+  const sales = DB.getSales();
+  const saleIdx = sales.findIndex(s => s.id === req.params.id || s.invoice_number === req.params.id);
+  if (saleIdx === -1) return res.status(404).json({ success: false, message: "Vente introuvable." });
+
+  const sale = sales[saleIdx];
+  const { montant, mode_reglement = 'especes', reference_piece = '', motif = '' } = req.body || {};
+  const amount = Math.round(Number(montant) || 0);
+  if (amount <= 0) {
+    return res.status(400).json({ success: false, message: "Le montant du versement doit être supérieur à 0 FCFA." });
+  }
+
+  const nowISO = new Date().toISOString();
+  sale.reglement = sale.reglement || { mode: mode_reglement, montant_paye: 0, montant_credit: Number(sale.total_ttc) || 0 };
+  const totalTtc = Number(sale.total_ttc) || 0;
+  const prevPaid = Number(sale.reglement.montant_paye) || 0;
+  const nextPaid = Math.min(totalTtc, prevPaid + amount);
+  const actualApplied = Math.max(0, nextPaid - prevPaid);
+  const nextRemaining = Math.max(0, totalTtc - nextPaid);
+
+  sale.reglement.montant_paye = nextPaid;
+  sale.reglement.montant_credit = nextRemaining;
+  sale.statut_paiement = nextRemaining === 0 ? 'PAYE' : 'PARTIEL';
+  if (nextRemaining === 0) sale.date_solde = nowISO;
+
+  sale.paiements_client = Array.isArray(sale.paiements_client) ? sale.paiements_client : [];
+  if (sale.paiements_client.length === 0 && prevPaid > 0) {
+    sale.paiements_client.push({
+      numero: 1,
+      date: sale.date || nowISO,
+      montant: prevPaid,
+      mode: sale.reglement.mode || 'especes',
+      motif: 'Avance initiale client',
+      user_id: sale.vendeur_id || null,
+      user_name: sale.vendeur_name || 'Boutique',
+      user_code: sale.vendeur_code || resolveUserAcronym(sale.vendeur_name)
+    });
+  }
+  sale.paiements_client.push({
+    numero: sale.paiements_client.length + 1,
+    date: nowISO,
+    montant: actualApplied || amount,
+    mode: mode_reglement,
+    reference_piece: String(reference_piece || '').trim(),
+    motif: String(motif || '').trim() || (nextRemaining === 0 ? 'Solde final client' : 'Versement complémentaire client'),
+    user_id: authUser ? authUser.id : null,
+    user_name: authUser ? authUser.name : 'Boutique',
+    user_code: resolveUserAcronym(authUser)
+  });
+
+  sales[saleIdx] = sale;
+  DB.saveSales(sales);
+
+  // Synchroniser le dossier crédit client correspondant s'il existe
+  const credits = DB.getClientCredits();
+  const credit = credits.find(c => c.sale_id === sale.id || c.invoice_number === sale.invoice_number);
+  if (credit) {
+    credit.versements = credit.versements || [];
+    credit.versements.push({
+      numero: credit.versements.length + 1,
+      date: nowISO,
+      montant: actualApplied || amount,
+      mode: mode_reglement,
+      motif: String(motif || '').trim() || 'Complément règlement vente',
+      reference_piece: String(reference_piece || '').trim()
+    });
+    credit.montant_solde = (Number(credit.montant_solde) || 0) + (actualApplied || amount);
+    credit.solde_restant_du = nextRemaining;
+    if (nextRemaining === 0) {
+      credit.statut = 'SOLDE';
+      credit.date_solde = nowISO;
+    }
+    DB.saveClientCredits(credits);
+  }
+
+  if (sale.client && sale.client.id) {
+    const clients = DB.getClients();
+    const cli = clients.find(c => c.id === sale.client.id);
+    if (cli && Number(cli.encours_credit_fcfa) > 0) {
+      cli.encours_credit_fcfa = Math.max(0, Number(cli.encours_credit_fcfa) - (actualApplied || amount));
+      DB.saveClients(clients);
+    }
+  }
+
+  const cashSessions = DB.getCashSessions();
+  const activeSession = cashSessions.find(s => s.statut === 'OUVERTE');
+  if (activeSession) {
+    if (!activeSession.encaissements_par_mode[mode_reglement]) {
+      activeSession.encaissements_par_mode[mode_reglement] = 0;
+    }
+    activeSession.encaissements_par_mode[mode_reglement] += (actualApplied || amount);
+    activeSession.total_encaissements += (actualApplied || amount);
+    DB.saveCashSessions(cashSessions);
+  }
+
+  DB.logAudit(
+    authUser,
+    'VERSEMENT_VENTE_CLIENT',
+    `Versement client sur ${sale.invoice_number} (${sale.client ? sale.client.name : ''}) : +${(actualApplied || amount).toLocaleString()} FCFA (${mode_reglement}). Reste à payer : ${nextRemaining.toLocaleString()} FCFA`,
+    'FINANCE'
+  );
+
+  res.json({
+    success: true,
+    sale,
+    message: nextRemaining === 0
+      ? `Facture ${sale.invoice_number} intégralement soldée !`
+      : `Versement de ${(actualApplied || amount).toLocaleString()} FCFA enregistré. Reste à payer : ${nextRemaining.toLocaleString()} FCFA.`
+  });
 });
 
 // ==========================================
@@ -5421,24 +5865,34 @@ app.get('/api/supplier-orders', (req, res) => {
   const supplierOrders = DB.getSupplierOrders();
   const sales = DB.getSales();
   const customerOrders = DB.getCustomerOrders();
+  const products = DB.getProducts();
+
+  const salesById = new Map(sales.map(s => [s.id, s]));
+  const salesByInv = new Map(sales.map(s => [s.invoice_number, s]));
 
   const pendingBackorders = [];
   sales.forEach(s => {
     if (s.has_backorder && s.besoins_fournisseur) {
       s.besoins_fournisseur.forEach((b, idx) => {
+        if (b.statut === 'LIVRE') return;
+        const prod = products.find(p => p.id === b.product_id);
         pendingBackorders.push({
           id: `BSO-VENTE-${s.id}-${idx}`,
           source: 'VENTE',
           sale_id: s.id,
           invoice_number: s.invoice_number,
           date: s.date,
+          client_id: s.client ? (s.client.id || '') : '',
           client_name: s.client ? s.client.name : "Client",
           client_phone: s.client ? s.client.phone : "",
           product_id: b.product_id,
           product_name: b.product_name,
           quantite: b.quantite_manquante,
           unite: b.unite || "pièce",
-          statut: b.statut || "EN_ATTENTE_COMMANDE_FOURNISSEUR"
+          prix_achat_unitaire: prod ? (Number(prod.prix_achat_ht) || Number(prod.pump) || 0) : 0,
+          supplier_id: prod ? (prod.fournisseur_id || (Array.isArray(prod.supplier_ids) && prod.supplier_ids[0]) || '') : '',
+          statut: b.statut || "EN_ATTENTE_COMMANDE_FOURNISSEUR",
+          fournisseur_cmd_id: b.fournisseur_cmd_id || ''
         });
       });
     }
@@ -5453,6 +5907,7 @@ app.get('/api/supplier-orders', (req, res) => {
           order_id: o.id,
           order_number: o.order_number,
           date: o.date_commande,
+          client_id: o.client ? (o.client.id || '') : '',
           client_name: o.client ? o.client.name : "Client",
           client_phone: o.client ? o.client.phone : "",
           product_id: it.product_id,
@@ -5465,9 +5920,28 @@ app.get('/api/supplier-orders', (req, res) => {
     }
   });
 
+  const enrichedOrders = supplierOrders.slice().reverse().map(o => {
+    const linkedSale = (o.sale_id && salesById.get(o.sale_id)) || (o.invoice_number && salesByInv.get(o.invoice_number)) || null;
+    const saleTotal = linkedSale ? (Number(linkedSale.total_ttc) || 0) : 0;
+    const salePaid = linkedSale
+      ? (linkedSale.reglement && linkedSale.reglement.montant_paye !== undefined ? Number(linkedSale.reglement.montant_paye) : saleTotal)
+      : 0;
+    const saleRem = linkedSale
+      ? (linkedSale.reglement && linkedSale.reglement.montant_credit !== undefined ? Number(linkedSale.reglement.montant_credit) : Math.max(0, saleTotal - salePaid))
+      : 0;
+    return {
+      ...o,
+      linked_sale_status: linkedSale ? (linkedSale.statut_paiement || (saleRem > 0 ? 'PARTIEL' : 'PAYE')) : null,
+      linked_sale_total: saleTotal,
+      linked_sale_paid: salePaid,
+      linked_sale_remaining: saleRem,
+      linked_sale_client_phone: (linkedSale && linkedSale.client && linkedSale.client.phone) || o.client_phone || ''
+    };
+  });
+
   res.json({
     success: true,
-    orders: supplierOrders.slice().reverse(),
+    orders: enrichedOrders,
     pending_backorders: pendingBackorders
   });
 });
@@ -5585,9 +6059,21 @@ app.post('/api/supplier-orders/:id/receive', (req, res) => {
   const sales = DB.getSales();
   let updatedSales = false;
   sales.forEach(s => {
-    if (s.besoins_fournisseur) {
+    const matchesSale = !order.sale_id || s.id === order.sale_id;
+    if (matchesSale && Array.isArray(s.items)) {
+      s.items.forEach(it => {
+        const linked = it.supplier_order_id === order.id || (order.sale_id === s.id && order.articles.some(a => a.product_id === it.product_id));
+        if (linked && it.statut_livraison !== 'LIVRE') {
+          it.statut_livraison = 'PRET_A_LIVRER';
+          it.date_pret = nowISO;
+          updatedSales = true;
+        }
+      });
+      if (updatedSales) recomputeSaleDeliveryState(s);
+    }
+    if (matchesSale && s.besoins_fournisseur) {
       s.besoins_fournisseur.forEach(b => {
-        if (order.articles.some(a => a.product_id === b.product_id)) {
+        if (order.articles.some(a => a.product_id === b.product_id) && b.statut !== 'LIVRE') {
           b.statut = "PRET_POUR_LIVRAISON";
           updatedSales = true;
         }
@@ -5596,9 +6082,89 @@ app.post('/api/supplier-orders/:id/receive', (req, res) => {
   });
   if (updatedSales) DB.saveSales(sales);
 
-  DB.logAudit(authUser, "RECEPTION_COMMANDE_FOURNISSEUR", `Réception commande fournisseur ${order.order_number} (${order.supplier_name}) : stock réapprovisionné et PUMP recalculé.`, "STOCK");
+  DB.logAudit(authUser, "RECEPTION_COMMANDE_FOURNISSEUR", `Réception commande fournisseur ${order.order_number} (${order.supplier_name}) : stock réapprovisionné et articles prêts pour retrait client.`, "STOCK");
 
-  res.json({ success: true, message: `Commande fournisseur ${order.order_number} réceptionnée avec succès ! Stock mis à jour.`, order: order });
+  res.json({ success: true, message: `Commande fournisseur ${order.order_number} réceptionnée avec succès ! Les articles sont prêts pour le client.`, order: order });
+});
+
+// Enregistrer une avance / règlement reversé au fournisseur sur une commande fournisseur
+app.post('/api/supplier-orders/:id/payment', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!userHasPermission(authUser, 'orders.manage') && !userHasPermission(authUser, 'caisse.manage')) {
+    return res.status(403).json({ success: false, message: "Accès non autorisé." });
+  }
+  const supplierOrders = DB.getSupplierOrders();
+  const order = supplierOrders.find(o => o.id === req.params.id || o.order_number === req.params.id);
+  if (!order) return res.status(404).json({ success: false, message: "Commande fournisseur introuvable." });
+
+  const { montant, mode_reglement = 'especes', motif = '' } = req.body || {};
+  const amount = Math.round(Number(montant) || 0);
+  if (amount <= 0) return res.status(400).json({ success: false, message: "Montant invalide." });
+
+  const nowISO = new Date().toISOString();
+  order.paiements_fournisseur = Array.isArray(order.paiements_fournisseur) ? order.paiements_fournisseur : [];
+  order.paiements_fournisseur.push({
+    numero: order.paiements_fournisseur.length + 1,
+    date: nowISO,
+    montant: amount,
+    mode: mode_reglement,
+    motif: String(motif || '').trim() || `Règlement fournisseur ${order.supplier_name}`,
+    user_id: authUser ? authUser.id : null,
+    user_name: authUser ? authUser.name : 'Boutique'
+  });
+  order.montant_avance_verse = (Number(order.montant_avance_verse) || 0) + amount;
+  DB.saveSupplierOrders(supplierOrders);
+
+  DB.logAudit(authUser, "PAIEMENT_FOURNISSEUR", `Versement de ${amount.toLocaleString()} FCFA à ${order.supplier_name} (${order.order_number}). Total versé : ${order.montant_avance_verse.toLocaleString()} FCFA.`, "FINANCE");
+  res.json({ success: true, order, message: `Versement de ${amount.toLocaleString()} FCFA au fournisseur enregistré.` });
+});
+
+// Marquer une commande fournisseur livrée au client & clôturée (et mettre à jour la vente liée)
+app.post('/api/supplier-orders/:id/deliver-client', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!userHasPermission(authUser, 'orders.manage') && !userHasPermission(authUser, 'pos.sell')) {
+    return res.status(403).json({ success: false, message: "Accès non autorisé." });
+  }
+  const supplierOrders = DB.getSupplierOrders();
+  const order = supplierOrders.find(o => o.id === req.params.id || o.order_number === req.params.id);
+  if (!order) return res.status(404).json({ success: false, message: "Commande fournisseur introuvable." });
+
+  const nowISO = new Date().toISOString();
+  if (order.statut !== 'RECU') {
+    order.statut = 'RECU';
+    order.date_reception = nowISO;
+  }
+  order.statut_livraison_client = 'LIVRE_CLOTURE';
+  order.date_livraison_client = nowISO;
+  order.cloture = true;
+  order.cloture_par = authUser ? authUser.name : 'Boutique';
+  DB.saveSupplierOrders(supplierOrders);
+
+  if (order.sale_id || order.invoice_number) {
+    const sales = DB.getSales();
+    const sale = sales.find(s => s.id === order.sale_id || s.invoice_number === order.invoice_number);
+    if (sale) {
+      (sale.items || []).forEach(it => {
+        if (it.supplier_order_id === order.id || (order.articles || []).some(a => a.product_id === it.product_id)) {
+          it.statut_livraison = 'LIVRE';
+          it.date_livraison = nowISO;
+          it.livre_par = authUser ? authUser.name : 'Boutique';
+          it.quantite_dispo = Number(it.quantite) || 0;
+          it.quantite_a_commander = 0;
+        }
+      });
+      if (Array.isArray(sale.besoins_fournisseur)) {
+        sale.besoins_fournisseur.forEach(b => {
+          if ((order.articles || []).some(a => a.product_id === b.product_id)) b.statut = 'LIVRE';
+        });
+      }
+      recomputeSaleDeliveryState(sale);
+      DB.saveSales(sales);
+    }
+  }
+
+  DB.logAudit(authUser, "CLOTURE_COMMANDE_CLIENT", `Commande ${order.order_number} (${order.supplier_name}) marquée livrée au client et clôturée.`, "VENTE");
+  res.json({ success: true, order, message: `Commande ${order.order_number} marquée livrée au client et clôturée.` });
 });
 
 // ==========================================
@@ -5664,6 +6230,33 @@ app.post('/api/client-credits/:id/payment', (req, res) => {
     }
 
     DB.saveClientCredits(credits);
+
+    // Synchroniser aussi la vente liée (reglement.montant_paye / montant_credit / paiements_client)
+    if (credit.sale_id || credit.invoice_number) {
+      const sales = DB.getSales();
+      const linkedSale = sales.find(s => s.id === credit.sale_id || s.invoice_number === credit.invoice_number);
+      if (linkedSale) {
+        linkedSale.reglement = linkedSale.reglement || {};
+        const prevPaid = Number(linkedSale.reglement.montant_paye) || 0;
+        const tot = Number(linkedSale.total_ttc) || 0;
+        linkedSale.reglement.montant_paye = Math.min(tot, prevPaid + montantNum);
+        linkedSale.reglement.montant_credit = Math.max(0, tot - linkedSale.reglement.montant_paye);
+        linkedSale.statut_paiement = linkedSale.reglement.montant_credit === 0 ? 'PAYE' : 'PARTIEL';
+        linkedSale.paiements_client = Array.isArray(linkedSale.paiements_client) ? linkedSale.paiements_client : [];
+        linkedSale.paiements_client.push({
+          numero: linkedSale.paiements_client.length + 1,
+          date: nowISO,
+          montant: montantNum,
+          mode: mode_reglement,
+          motif: motif || "Règlement complémentaire client",
+          reference_piece: reference_piece || "",
+          user_id: authUser ? authUser.id : null,
+          user_name: authUser ? authUser.name : "Boutique",
+          user_code: resolveUserAcronym(authUser)
+        });
+        DB.saveSales(sales);
+      }
+    }
 
     if (credit.client_id) {
       const clients = DB.getClients();
