@@ -427,16 +427,24 @@ function initUniversalSearchableSelects() {
 async function apiWithDuplicateConfirm(endpoint, method, payload, entityLabel = 'cet enregistrement') {
   let res = await api(endpoint, method, payload);
   if (!res.success && res.duplicate_warning && Array.isArray(res.duplicates) && res.duplicates.length > 0) {
+    const isUpdate = ['PUT', 'PATCH'].includes(String(method || '').toUpperCase()) || Boolean(res.is_update);
     const lines = res.duplicates.map(d => {
       const meta = [d.phone, d.city].filter(Boolean).join(' • ');
       const why = (d.reasons || []).join(', ');
       return `• [${d.type}] ${d.name}${meta ? ' (' + meta + ')' : ''} — ${why}`;
     }).join('\n');
 
-    const proceed = await openAppConfirmDialog({
+    const proceed = await openAppConfirmDialog(isUpdate ? {
+      title: 'Information déjà présente sur une autre fiche',
+      message: `Les coordonnées modifiées correspondent aussi à une autre fiche existante :\n\n${lines}\n\nSouhaitez-vous tout de même enregistrer la modification sur ${entityLabel} ?\n(L'identifiant existant est conservé — aucune nouvelle fiche ne sera créée.)`,
+      confirmText: 'Enregistrer la modification',
+      cancelText: 'Annuler',
+      variant: 'warning',
+      icon: 'fa-triangle-exclamation'
+    } : {
       title: 'Doublon potentiel détecté',
-      message: `Un contact similaire existe déjà dans la plateforme :\n\n${lines}\n\nVoulez-vous tout de même enregistrer ${entityLabel} ?\n(Un nouvel identifiant séparé sera attribué.)`,
-      confirmText: 'Continuer et enregistrer',
+      message: `Un contact similaire existe déjà dans la plateforme :\n\n${lines}\n\nVoulez-vous tout de même créer ${entityLabel} ?\n(Un nouvel identifiant séparé sera attribué.)`,
+      confirmText: 'Continuer et créer',
       cancelText: 'Annuler',
       variant: 'warning',
       icon: 'fa-triangle-exclamation'
@@ -3717,6 +3725,7 @@ function renderUsersManagementSection() {
       <tr class="user-row-clickable" ondblclick="openUserDetailModal('${u.id}')" title="Double-cliquez pour consulter le profil complet">
         <td>
           <strong>${escapeDialogHtml(u.name)}</strong>
+          <span class="status-pill blue" style="font-family:monospace; font-size:10.5px; margin-left:5px; padding:1px 6px;" title="Code / Acronyme imprimé sur les reçus">${escapeDialogHtml(u.acronym || computeClientUserAcronym(u.name))}</span>
           ${u.email ? `<br><small style="color:#2563eb;"><i class="fa-solid fa-envelope"></i> ${escapeDialogHtml(u.email)}</small>` : ''}
           ${u.phone ? `<br><small style="color:#64748b;"><i class="fa-solid fa-phone"></i> ${escapeDialogHtml(u.phone)}</small>` : ''}
         </td>
@@ -3835,6 +3844,10 @@ function openUserDetailModal(userId) {
         <div class="user-detail-value">${u.phone ? escapeDialogHtml(u.phone) : '<span style="color:#94a3b8; font-weight:500;">Non renseigné</span>'}</div>
       </div>
       <div class="user-detail-item">
+        <div class="user-detail-label"><i class="fa-solid fa-tag text-primary"></i> Code / Acronyme (Reçu client)</div>
+        <div class="user-detail-value" style="font-family:monospace; font-weight:800; color:#1e3a8a;">${escapeDialogHtml(u.acronym || computeClientUserAcronym(u.name))}</div>
+      </div>
+      <div class="user-detail-item">
         <div class="user-detail-label"><i class="fa-solid fa-hashtag text-warning"></i> Code PIN (Caisse)</div>
         <div class="user-detail-value" style="font-family:monospace; letter-spacing:2px;">${u.pin ? escapeDialogHtml(u.pin) : '••••'}</div>
       </div>
@@ -3941,6 +3954,8 @@ function startEditUser(userId) {
   if (emailEl) emailEl.value = u.email || '';
   document.getElementById('newUserPasswordInput').value = '';
   document.getElementById('newUserPhoneInput').value = u.phone || '';
+  const acrEl = document.getElementById('newUserAcronymInput');
+  if (acrEl) acrEl.value = u.acronym || computeClientUserAcronym(u.name);
   document.getElementById('newUserPinInput').value = u.pin || '';
 
   renderUserRolesCheckboxes(getUserRolesArray(u));
@@ -3968,7 +3983,7 @@ function startEditUser(userId) {
 function cancelEditUser() {
   const idEl = document.getElementById('editUserId');
   if (idEl) idEl.value = '';
-  ['newUserNameInput', 'newUserUsernameInput', 'newUserEmailInput', 'newUserPasswordInput', 'newUserPhoneInput', 'newUserPinInput'].forEach(id => {
+  ['newUserNameInput', 'newUserUsernameInput', 'newUserEmailInput', 'newUserPasswordInput', 'newUserPhoneInput', 'newUserAcronymInput', 'newUserPinInput'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.value = '';
   });
@@ -4034,6 +4049,7 @@ async function submitNewUserForm() {
   const password = document.getElementById('newUserPasswordInput')?.value.trim() || '';
   const roles = getSelectedUserRoles();
   const phone = document.getElementById('newUserPhoneInput')?.value.trim();
+  const acronym = (document.getElementById('newUserAcronymInput')?.value || '').trim().toUpperCase();
   const pin = document.getElementById('newUserPinInput')?.value.trim();
   const partner_id = document.getElementById('newUserPartnerSelect')?.value || '';
 
@@ -4063,6 +4079,7 @@ async function submitNewUserForm() {
       email,
       roles,
       phone,
+      acronym,
       pin: pin || undefined,
       partner_id: isPlatformAdminUser() ? (partner_id || null) : undefined
     };
@@ -4076,6 +4093,7 @@ async function submitNewUserForm() {
       password,
       roles,
       phone,
+      acronym,
       pin: pin || undefined,
       partner_id: partner_id || undefined
     });
@@ -7980,8 +7998,11 @@ async function loadDailyCash() {
             <td>${renderClientLink(r.client_id, r.client_name || 'Client Comptoir')}</td>
             <td>${modeBadge}</td>
             <td style="text-align:right;"><strong style="color:#059669;">+${Number(r.montant_paye).toLocaleString()} FCFA</strong></td>
-            <td style="text-align:center;"><span style="font-size:11px; color:#64748b;">${r.type_vente}</span></td>
-            <td style="text-align:center;"><span style="font-size:11px; font-weight:600; color:#1e3a8a;">${r.vendeuse}</span></td>
+            <td style="text-align:center;"><span style="font-size:11px; color:#64748b;">${escapeDialogHtml(r.type_vente || '')}</span></td>
+            <td style="text-align:center;">
+              <span class="status-pill blue" style="font-family:monospace; font-size:10.5px; padding:1px 6px; margin-right:4px;">${escapeDialogHtml(r.vendeur_code || computeClientUserAcronym(r.vendeur_name || r.vendeuse || 'OP'))}</span>
+              <span style="font-size:11.5px; font-weight:600; color:#1e3a8a;">${escapeDialogHtml(r.vendeur_name || r.vendeuse || 'Boutique')}</span>
+            </td>
           `;
           tbodyReceipts.appendChild(tr);
         });
@@ -9888,76 +9909,362 @@ async function loadAuditLogs() {
 }
 
 // ====================================================================
-// 9. DOCUMENTS IMPRIMABLES (FACTURE, REÇU ACOMPTE, CARNET DE MENSUALITÉS)
+// 9. DOCUMENTS IMPRIMABLES — STANDARD INTERNATIONAL & OHADA
+//    (Code opérateur interne par acronyme, jamais le nom complet sur le reçu client)
 // ====================================================================
+function computeClientUserAcronym(name) {
+  const cleaned = String(name || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/(?:^|\s)(M\.|MR\.?|MME\.?|MLLE\.?|DR\.?|PR\.?|ETS\.?|STE\.?)(?=\s|$)/gi, ' ')
+    .replace(/[^A-Za-z0-9\s]/g, ' ')
+    .trim();
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  if (words.length >= 2) {
+    return words.slice(0, 3).map(w => w[0]).join('').toUpperCase();
+  }
+  if (words.length === 1) {
+    return words[0].slice(0, 3).toUpperCase();
+  }
+  return 'OP';
+}
+
+function resolveDocumentSellerCode(doc) {
+  if (!doc || typeof doc !== 'object') return 'OP';
+  if (doc.vendeur_code && String(doc.vendeur_code).trim()) {
+    return String(doc.vendeur_code).trim().toUpperCase();
+  }
+  if (doc.caissier_code && String(doc.caissier_code).trim()) {
+    return String(doc.caissier_code).trim().toUpperCase();
+  }
+  const allUsers = Array.isArray(usersList) ? usersList : [];
+  if (doc.vendeur_id) {
+    const byId = allUsers.find(u => u.id === doc.vendeur_id);
+    if (byId) return (byId.acronym || computeClientUserAcronym(byId.name)).toUpperCase();
+  }
+  const rawName = doc.vendeur_name || doc.caissier_name || doc.created_by || '';
+  if (rawName) {
+    const byName = allUsers.find(u => u.name && u.name.trim().toLowerCase() === String(rawName).trim().toLowerCase());
+    if (byName) return (byName.acronym || computeClientUserAcronym(byName.name)).toUpperCase();
+    return computeClientUserAcronym(rawName);
+  }
+  if (currentUser) {
+    return (currentUser.acronym || computeClientUserAcronym(currentUser.name)).toUpperCase();
+  }
+  return 'OP';
+}
+
+function numberToFrenchWords(num) {
+  const n = Math.round(Math.abs(Number(num) || 0));
+  if (n === 0) return 'zéro';
+
+  const units = ['', 'un', 'deux', 'trois', 'quatre', 'cinq', 'six', 'sept', 'huit', 'neuf',
+    'dix', 'onze', 'douze', 'treize', 'quatorze', 'quinze', 'seize', 'dix-sept', 'dix-huit', 'dix-neuf'];
+  const tens = ['', 'dix', 'vingt', 'trente', 'quarante', 'cinquante', 'soixante', 'soixante', 'quatre-vingt', 'quatre-vingt'];
+
+  const under100 = (val) => {
+    if (val < 20) return units[val];
+    const t = Math.floor(val / 10);
+    const u = val % 10;
+    if (t === 7 || t === 9) {
+      const rem = u + 10;
+      if (t === 7 && u === 1) return 'soixante et onze';
+      return `${tens[t]}-${units[rem]}`;
+    }
+    if (t === 8) {
+      if (u === 0) return 'quatre-vingts';
+      return `quatre-vingt-${units[u]}`;
+    }
+    if (u === 0) return tens[t];
+    if (u === 1) return `${tens[t]} et un`;
+    return `${tens[t]}-${units[u]}`;
+  };
+
+  const under1000 = (val) => {
+    const h = Math.floor(val / 100);
+    const rem = val % 100;
+    let out = '';
+    if (h > 0) {
+      out = h === 1 ? 'cent' : `${units[h]} cent${rem === 0 ? 's' : ''}`;
+    }
+    if (rem > 0) {
+      out = out ? `${out} ${under100(rem)}` : under100(rem);
+    }
+    return out;
+  };
+
+  const parts = [];
+  const billions = Math.floor(n / 1000000000);
+  const millions = Math.floor((n % 1000000000) / 1000000);
+  const thousands = Math.floor((n % 1000000) / 1000);
+  const rest = n % 1000;
+
+  if (billions > 0) {
+    parts.push(`${under1000(billions)} milliard${billions > 1 ? 's' : ''}`);
+  }
+  if (millions > 0) {
+    parts.push(`${under1000(millions)} million${millions > 1 ? 's' : ''}`);
+  }
+  if (thousands > 0) {
+    parts.push(thousands === 1 ? 'mille' : `${under1000(thousands).replace(/quatre-vingts$/, 'quatre-vingt').replace(/cents$/, 'cent')} mille`);
+  }
+  if (rest > 0) {
+    parts.push(under1000(rest));
+  }
+  return parts.join(' ').trim();
+}
+
+function formatPaymentModeLabel(mode) {
+  const m = String(mode || 'especes').toLowerCase();
+  if (m === 'especes' || m === 'cash') return 'Espèces';
+  if (m.includes('momo')) return 'MTN Mobile Money';
+  if (m.includes('orange')) return 'Orange Money';
+  if (m.includes('virement')) return 'Virement Bancaire';
+  if (m.includes('cheque')) return 'Chèque';
+  if (m.includes('credit')) return 'Vente à Crédit';
+  return mode ? String(mode).toUpperCase() : 'Espèces';
+}
+
+function getInvoiceLogoHtml(isWatermark = false) {
+  return `<img src="/img/logo-grund.png" alt="GRUND MATERIALS"${isWatermark ? ' aria-hidden="true"' : ''}>`;
+}
+
+function renderInvoiceBrandHeader({ comp, docBadge, docNumber, docDateStr, sellerCode, extraMetaHtml = '' }) {
+  const compName = escapeDialogHtml(comp.name || 'GRUND MATERIALS');
+  const slogan = escapeDialogHtml(comp.slogan || 'Matériaux de Construction, Carrelage & Couverture');
+  const site = escapeDialogHtml(comp.physical_site || (typeof getDefaultPhysicalSite === 'function' ? getDefaultPhysicalSite() : '') || '');
+  const address = escapeDialogHtml(comp.address || 'Douala, Cameroun');
+  const fullLoc = site && !address.toLowerCase().includes(site.toLowerCase()) ? `${site} • ${address}` : (site || address);
+  const phone = escapeDialogHtml(comp.phone || '');
+  const email = escapeDialogHtml(comp.email || '');
+  const fiscalParts = [];
+  if (comp.niu) fiscalParts.push(`<strong>NIU :</strong> ${escapeDialogHtml(comp.niu)}`);
+  if (comp.rccm) fiscalParts.push(`<strong>RCCM :</strong> ${escapeDialogHtml(comp.rccm)}`);
+
+  return `
+    <div class="inv-top-header">
+      <div class="inv-brand-block">
+        <div class="inv-brand-emblem">${getInvoiceLogoHtml(false)}</div>
+        <div>
+          <h2 class="inv-brand-name">${compName}</h2>
+          <div class="inv-brand-slogan">${slogan}</div>
+          <div class="inv-brand-contact">
+            <div>${fullLoc}</div>
+            <div>
+              ${phone ? `Tél. : <strong>${phone}</strong>` : ''}
+              ${phone && email ? ' &nbsp;|&nbsp; ' : ''}
+              ${email ? `E-mail : ${email}` : ''}
+            </div>
+            ${fiscalParts.length > 0 ? `<div style="margin-top:2px;">${fiscalParts.join(' &nbsp;•&nbsp; ')}</div>` : ''}
+          </div>
+        </div>
+      </div>
+      <div class="inv-doc-meta">
+        <div class="inv-doc-pill">${escapeDialogHtml(docBadge)}</div>
+        <div class="inv-doc-number">N° ${escapeDialogHtml(docNumber || '---')}</div>
+        <div class="inv-doc-date">Date : <strong>${escapeDialogHtml(docDateStr)}</strong></div>
+        <div class="inv-operator-chip" title="Code opérateur interne">Réf. Vendeur : ${escapeDialogHtml(sellerCode)}</div>
+        ${extraMetaHtml}
+      </div>
+    </div>
+  `;
+}
+
+let activePrintAutoStampKey = 'PAYE_LIVRE';
+
+function buildInvoiceStampHtml(stampKey, compName) {
+  const companyLabel = escapeDialogHtml((compName || 'GRUND MATERIALS').toUpperCase());
+  const resolvedKey = stampKey === 'auto' ? activePrintAutoStampKey : stampKey;
+  if (!resolvedKey || resolvedKey === 'NONE') return '';
+
+  const map = {
+    NON_LIVRE: { label: 'NON LIVRÉ', cls: '' },
+    LIVRE: { label: 'LIVRÉ', cls: 'stamp-green' },
+    PAYE_LIVRE: { label: 'PAYÉ & LIVRÉ', cls: 'stamp-green' },
+    PARTIEL: { label: 'PAIEMENT PARTIEL', cls: 'stamp-amber' }
+  };
+  const cfg = map[resolvedKey] || map.NON_LIVRE;
+  return `
+    <div class="inv-stamp ${cfg.cls}">
+      <div class="inv-stamp-company">${companyLabel}</div>
+      <div class="inv-stamp-label">${cfg.label}</div>
+    </div>
+  `;
+}
+
+function updatePrintDocStamp(val) {
+  const zone = document.getElementById('invDynamicStampZone');
+  if (!zone) return;
+  const comp = companySettings || {};
+  zone.innerHTML = buildInvoiceStampHtml(val || 'auto', comp.name || 'GRUND MATERIALS');
+}
+
 function viewPrintReceipt(type, dataOrId) {
   const container = document.getElementById('printContent');
   const comp = companySettings || {};
+  const stampCtrlWrap = document.getElementById('printStampControlWrap');
+  const stampSel = document.getElementById('printStampSelect');
+
+  if (stampCtrlWrap) stampCtrlWrap.style.display = (type === 'invoice' || type === 'order_deposit' || type === 'final_invoice') ? 'inline-flex' : 'none';
+  if (stampSel) stampSel.value = 'auto';
 
   if (type === 'invoice') {
     const sale = dataOrId;
+    const sellerCode = resolveDocumentSellerCode(sale);
+    const items = Array.isArray(sale.items) ? sale.items : [];
+    const grossTotal = items.reduce((acc, it) => acc + Math.round((Number(it.prix_unitaire_ttc) || 0) * (Number(it.quantite) || 0)), 0);
+    const remise = Number(sale.remise_fcfa) || 0;
+    const totalNet = Number(sale.total_ttc) || Math.max(0, grossTotal - remise);
+    const reg = sale.reglement || {};
+    const montantPaye = reg.montant_paye !== undefined ? Number(reg.montant_paye) : totalNet;
+    const resteAPayer = reg.montant_credit !== undefined ? Number(reg.montant_credit) : Math.max(0, totalNet - montantPaye);
+    const reliquat = Number(reg.reliquat_monnaie) || 0;
+
+    const isUnDelivered = Boolean(sale.has_backorder || Number(sale.total_a_commander) > 0);
+    activePrintAutoStampKey = isUnDelivered
+      ? 'NON_LIVRE'
+      : (resteAPayer > 0 ? 'PARTIEL' : 'PAYE_LIVRE');
+
+    const dateObj = sale.date ? new Date(sale.date) : new Date();
+    const dateStr = `${dateObj.toLocaleDateString('fr-FR')} • ${dateObj.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`;
+    const fillerCount = Math.max(0, 4 - items.length);
+    const fillerRows = Array.from({ length: fillerCount }).map(() => '<tr class="inv-filler-row"><td></td><td></td><td></td><td></td></tr>').join('');
+
+    const clientName = (sale.client && sale.client.name) || 'Client Comptoir Particulier';
+    const clientPhone = (sale.client && sale.client.phone) || '';
+    const clientAddr = [sale.client && sale.client.address, sale.client && sale.client.city].filter(Boolean).join(', ');
+    const legalFooter = escapeDialogHtml(comp.ticket_footer || 'Les marchandises vendues et livrées ne sont ni reprises ni échangées après contrôle à la sortie. Nous déclinons toute responsabilité pour les dommages survenus lors du transport assuré par le client.');
+
     container.innerHTML = `
-      <div class="print-doc">
-        <div class="print-header">
-          <div>
-            <h2 style="font-size:20px; font-weight:800; color:#1e3a8a;">${comp.name}</h2>
-            <div style="font-size:12px; color:#475569;">${comp.slogan}</div>
-            <div style="font-size:12px; margin-top:4px;">${comp.address} • Tél: ${comp.phone}</div>
+      <div class="inv-doc">
+        ${renderInvoiceBrandHeader({
+          comp,
+          docBadge: 'FACTURE',
+          docNumber: sale.invoice_number || sale.id,
+          docDateStr: dateStr,
+          sellerCode
+        })}
+
+        <div class="inv-client-bar">
+          <div class="inv-client-left">
+            <div style="font-size:11px; text-transform:uppercase; letter-spacing:0.5px; color:#64748b; font-weight:700;">DOIT / CLIENT</div>
+            <div style="font-size:15px; font-weight:800; color:#0f172a; margin-top:2px;">${escapeDialogHtml(clientName)}</div>
+            <div style="font-size:12px; color:#334155; margin-top:2px;">
+              ${clientPhone ? `Tél. : <strong>${escapeDialogHtml(clientPhone)}</strong>` : ''}
+              ${clientPhone && clientAddr ? ' &nbsp;•&nbsp; ' : ''}
+              ${clientAddr ? escapeDialogHtml(clientAddr) : ''}
+            </div>
           </div>
-          <div style="text-align:right; font-size:12px;">
-            <strong>NUI :</strong> ${comp.niu}<br>
-            <strong>RCCM :</strong> ${comp.rccm}<br>
-            <strong>MoMo :</strong> ${comp.momo_merchant}
+          <div class="inv-client-right">
+            <div>Règlement : <strong>${escapeDialogHtml(formatPaymentModeLabel(reg.mode))}</strong></div>
+            ${sale.bon_sortie_id ? `<div>Bon de sortie : <strong>${escapeDialogHtml(sale.bon_sortie_id)}</strong></div>` : ''}
+            ${reg.date_echeance ? `<div style="color:#dc2626;">Échéance solde : <strong>${escapeDialogHtml(reg.date_echeance)}</strong></div>` : ''}
           </div>
         </div>
 
-        <div style="display:flex; justify-content:space-between; background:#f8fafc; padding:10px; border-radius:6px; margin:14px 0;">
-          <div>
-            <strong>FACTURE DE VENTE N° ${sale.invoice_number}</strong><br>
-            Date : ${new Date(sale.date).toLocaleString('fr-FR')}<br>
-            Vendeuse : ${sale.vendeur_name}
+        <div class="inv-table-wrap">
+          <div class="inv-watermark">
+            ${getInvoiceLogoHtml(true)}
+            <div class="inv-watermark-text">${escapeDialogHtml(comp.name || 'GRUND MATERIALS')}</div>
           </div>
-          <div style="text-align:right;">
-            Client : <strong>${sale.client.name}</strong><br>
-            Règlement : <strong>${sale.reglement.mode.toUpperCase()}</strong>
-          </div>
-        </div>
-
-        <table class="print-table">
-          <thead><tr><th>Article</th><th>Qté</th><th>P.U TTC</th><th>Total TTC</th></tr></thead>
-          <tbody>
-            ${sale.items.map(it => `
+          <table class="inv-table">
+            <thead>
               <tr>
-                <td><strong>${it.name}</strong> (${it.format || it.code})</td>
-                <td style="text-align:center;">${it.quantite} ${it.unite_vente || ''}</td>
-                <td style="text-align:right;">${Number(it.prix_unitaire_ttc).toLocaleString()} F</td>
-                <td style="text-align:right;"><strong>${Number(it.prix_unitaire_ttc * it.quantite).toLocaleString()} F</strong></td>
+                <th style="text-align:left; width:48%;">Désignations</th>
+                <th style="text-align:center; width:14%;">Qté</th>
+                <th style="text-align:right; width:18%;">P.U (FCFA)</th>
+                <th style="text-align:right; width:20%;">P. Total (FCFA)</th>
               </tr>
-            `).join('')}
-          </tbody>
-        </table>
-
-        ${sale.remise_fcfa > 0 ? `
-          <div style="text-align:right; font-size:12px; color:#b45309; margin-top:6px;">
-            Déduction temporaire accordée : -${Number(sale.remise_fcfa).toLocaleString()} FCFA (${sale.motif_remise || 'Remise promotionnelle'})
-          </div>
-        ` : ''}
-
-        <div style="text-align:right; font-size:16px; font-weight:800; margin-top:10px; color:#1e3a8a;">
-          TOTAL PAYÉ : ${Number(sale.total_ttc).toLocaleString()} FCFA
+            </thead>
+            <tbody>
+              ${items.map(it => {
+                const qty = Number(it.quantite) || 0;
+                const pu = Number(it.prix_unitaire_ttc) || 0;
+                const lineTotal = Math.round(pu * qty);
+                const subInfo = [it.format, it.code].filter(Boolean).join(' • ');
+                const backorderNote = (Number(it.quantite_a_commander) > 0)
+                  ? `<div style="font-size:10.5px; color:#1d4ed8; font-weight:700; margin-top:2px;">À livrer / Commande : ${Number(it.quantite_a_commander)} ${escapeDialogHtml(it.unite_vente || '')}</div>`
+                  : '';
+                return `
+                  <tr>
+                    <td>
+                      <strong>${escapeDialogHtml(it.name || '')}</strong>
+                      ${subInfo ? `<div style="font-size:11px; color:#475569;">${escapeDialogHtml(subInfo)}</div>` : ''}
+                      ${backorderNote}
+                    </td>
+                    <td style="text-align:center; font-weight:700;">${qty} ${escapeDialogHtml(it.unite_vente || '')}</td>
+                    <td style="text-align:right;">${pu.toLocaleString('fr-FR')}</td>
+                    <td style="text-align:right;"><strong>${lineTotal.toLocaleString('fr-FR')}</strong></td>
+                  </tr>
+                `;
+              }).join('')}
+              ${fillerRows}
+            </tbody>
+          </table>
         </div>
-        <div style="text-align:center; font-size:11px; margin-top:24px; color:#64748b;">
-          ${comp.ticket_footer || 'Merci de votre confiance !'}
+
+        <div class="inv-summary-row">
+          <div class="inv-stamp-zone" id="invDynamicStampZone">
+            ${buildInvoiceStampHtml('auto', comp.name || 'GRUND MATERIALS')}
+          </div>
+          <div class="inv-totals-box">
+            ${remise > 0 ? `
+              <div class="inv-total-line">
+                <span>Sous-total Brut</span>
+                <strong>${grossTotal.toLocaleString('fr-FR')} FCFA</strong>
+              </div>
+              <div class="inv-total-line" style="color:#b45309;">
+                <span>Remise${sale.motif_remise ? ` (${escapeDialogHtml(sale.motif_remise)})` : ''}</span>
+                <strong>− ${remise.toLocaleString('fr-FR')} FCFA</strong>
+              </div>
+            ` : ''}
+            <div class="inv-total-line grand">
+              <span>TOTAL NET</span>
+              <span>${totalNet.toLocaleString('fr-FR')} FCFA</span>
+            </div>
+            <div class="inv-total-line paid">
+              <span>Avance / Montant Versé (Av.)</span>
+              <span>${montantPaye.toLocaleString('fr-FR')} FCFA</span>
+            </div>
+            ${resteAPayer > 0 ? `
+              <div class="inv-total-line due">
+                <span>Reste à Payer (R.)</span>
+                <span>${resteAPayer.toLocaleString('fr-FR')} FCFA</span>
+              </div>
+            ` : ''}
+            ${reliquat > 0 ? `
+              <div class="inv-total-line">
+                <span>Monnaie rendue</span>
+                <strong>${reliquat.toLocaleString('fr-FR')} FCFA</strong>
+              </div>
+            ` : ''}
+          </div>
+        </div>
+
+        <div class="inv-legal-notes">
+          ${legalFooter}
+          ${(comp.momo_merchant || comp.om_merchant) ? `<div style="margin-top:3px; color:#334155;"><strong>Paiements Mobile :</strong> ${comp.momo_merchant ? `MTN MoMo : ${escapeDialogHtml(comp.momo_merchant)}` : ''}${comp.momo_merchant && comp.om_merchant ? ' • ' : ''}${comp.om_merchant ? `Orange Money : ${escapeDialogHtml(comp.om_merchant)}` : ''}</div>` : ''}
+        </div>
+
+        <div class="inv-signatures">
+          <div class="inv-sig-col">
+            <div class="inv-sig-title">Le Client</div>
+            <div class="inv-sig-sub">Lu et approuvé</div>
+          </div>
+          <div class="inv-sig-col">
+            <div class="inv-sig-title">Le Vendeur / Cachet</div>
+            <div class="inv-sig-sub">Code opérateur : <strong>${escapeDialogHtml(sellerCode)}</strong></div>
+          </div>
         </div>
       </div>
     `;
-  } 
+  }
   else if (type === 'order_deposit') {
-    const order = (typeof dataOrId === 'object' && dataOrId !== null) 
-      ? dataOrId 
+    const order = (typeof dataOrId === 'object' && dataOrId !== null)
+      ? dataOrId
       : customerOrdersList.find(o => o.id === dataOrId);
     if (!order) return;
 
+    const sellerCode = resolveDocumentSellerCode(order);
     const isLayaway = (order.type_commande === 'PLAN_EPARGNE_MENSUALITES');
     const versements = (order.versements && order.versements.length > 0) ? order.versements : [
       {
@@ -9968,84 +10275,110 @@ function viewPrintReceipt(type, dataOrId) {
         motif: 'Acompte initial de réservation'
       }
     ];
+    const totalOrder = Number(order.total_ttc) || 0;
+    const totalPaid = Number(order.cumul_versements || order.acompte_verse) || 0;
+    const remaining = Number(order.solde_restant) || Math.max(0, totalOrder - totalPaid);
+    activePrintAutoStampKey = remaining === 0 ? 'PAYE_LIVRE' : 'NON_LIVRE';
 
     container.innerHTML = `
-      <div class="print-doc">
-        <div class="print-header">
-          <div>
-            <h2 style="font-size:20px; font-weight:800; color:#1e3a8a;">${comp.name}</h2>
-            <div style="font-size:12px; color:#475569;">${comp.slogan}</div>
-            <div style="font-size:12px; margin-top:4px;">${comp.address} • Tél: ${comp.phone}</div>
+      <div class="inv-doc">
+        ${renderInvoiceBrandHeader({
+          comp,
+          docBadge: isLayaway ? "CARNET MENSUALITÉS" : "REÇU D'ACOMPTE",
+          docNumber: order.order_number,
+          docDateStr: new Date(order.date_commande || Date.now()).toLocaleDateString('fr-FR'),
+          sellerCode
+        })}
+
+        <div class="inv-client-bar">
+          <div class="inv-client-left">
+            <div style="font-size:11px; text-transform:uppercase; color:#64748b; font-weight:700;">DOIT / CLIENT</div>
+            <div style="font-size:15px; font-weight:800; color:#0f172a;">${escapeDialogHtml(order.client?.name || '')}</div>
+            ${order.client?.phone ? `<div style="font-size:12px;">Tél. : <strong>${escapeDialogHtml(order.client.phone)}</strong></div>` : ''}
           </div>
-          <div style="text-align:right; font-size:12px;">
-            <strong>${isLayaway ? "CARNET D'ÉPARGNE MENSUALITÉS" : "REÇU D'ACOMPTE CLIENT"}</strong><br>
-            Commande N° <strong>${order.order_number}</strong><br>
-            Date d'ouverture : ${new Date(order.date_commande || Date.now()).toLocaleDateString('fr-FR')}
+          <div class="inv-client-right">
+            ${isLayaway
+              ? `<div style="color:#b45309; font-weight:700;">Paiement par mensualités</div><div>Enlèvement à solde nul</div>`
+              : `<div>Délai estimé : <strong>${order.delai_estime_jours || 2} jours</strong></div>`}
           </div>
         </div>
 
-        <div style="background:#fffbeb; border:1px solid #fde68a; padding:12px; border-radius:6px; margin:14px 0;">
-          <div style="font-size:13px;">Client : <strong>${order.client.name}</strong> (Tél: ${order.client.phone || '-'})</div>
-          <div style="font-size:12px; color:#b45309; margin-top:4px;">
-            ${isLayaway 
-              ? "<strong>Modalité :</strong> Paiement par mensualités. La marchandise est réservée et sera enlevée UNIQUEMENT à solde nul." 
-              : `Délai prévisionnel d'approvisionnement : <strong>${order.delai_estime_jours || 2} jours</strong>`}
+        <div class="inv-table-wrap">
+          <div class="inv-watermark">
+            ${getInvoiceLogoHtml(true)}
+            <div class="inv-watermark-text">${escapeDialogHtml(comp.name || 'GRUND MATERIALS')}</div>
           </div>
-        </div>
-
-        <table class="print-table">
-          <thead><tr><th>Désignation Article</th><th>Quantité</th><th>P.U TTC</th><th>Montant Total</th></tr></thead>
-          <tbody>
-            ${(order.items || []).map(it => `
+          <table class="inv-table">
+            <thead>
               <tr>
-                <td><strong>${it.name}</strong> ${it.format ? `(${it.format})` : ''}</td>
-                <td style="text-align:center;">${it.quantite} ${it.unite_vente || ''}</td>
-                <td style="text-align:right;">${Number(it.prix_unitaire_ttc).toLocaleString()} F</td>
-                <td style="text-align:right;">${Number(it.prix_unitaire_ttc * it.quantite).toLocaleString()} F</td>
+                <th style="text-align:left;">Désignations</th>
+                <th style="text-align:center;">Qté</th>
+                <th style="text-align:right;">P.U (FCFA)</th>
+                <th style="text-align:right;">P. Total (FCFA)</th>
               </tr>
-            `).join('')}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              ${(order.items || []).map(it => `
+                <tr>
+                  <td><strong>${escapeDialogHtml(it.name || '')}</strong> ${it.format ? `<span style="color:#475569;">(${escapeDialogHtml(it.format)})</span>` : ''}</td>
+                  <td style="text-align:center; font-weight:700;">${it.quantite} ${escapeDialogHtml(it.unite_vente || '')}</td>
+                  <td style="text-align:right;">${Number(it.prix_unitaire_ttc).toLocaleString('fr-FR')}</td>
+                  <td style="text-align:right;"><strong>${Number(it.prix_unitaire_ttc * it.quantite).toLocaleString('fr-FR')}</strong></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
 
-        <!-- Historique des tranches de mensualités versées -->
-        <div style="margin:16px 0;">
-          <h4 style="font-size:12px; font-weight:700; color:#1e3a8a; margin-bottom:6px;">Historique des Versements Reçus :</h4>
-          <table class="print-table" style="font-size:11px;">
-            <thead><tr><th>Tranche</th><th>Date & Heure</th><th>Montant Versé</th><th>Mode</th><th>Réf / Motif</th></tr></thead>
+        <div style="margin:12px 0;">
+          <div style="font-size:11.5px; font-weight:800; color:#1e3a8a; margin-bottom:5px; text-transform:uppercase;">Historique des Versements Reçus</div>
+          <table class="print-table" style="font-size:11.5px; margin:0;">
+            <thead><tr><th>Tranche</th><th>Date & Heure</th><th style="text-align:right;">Montant Versé</th><th>Mode</th><th>Réf / Motif</th></tr></thead>
             <tbody>
               ${versements.map((v, idx, arr) => {
                 const isLatest = (idx === arr.length - 1);
                 return `
-                <tr style="${isLatest ? 'background:#ecfdf5; font-weight:700;' : ''}">
-                  <td>
-                    Tranche N°${v.numero_tranche || (idx + 1)}
-                    ${isLatest ? '<span class="print-new-badge">Nouveau Versement Validé</span>' : ''}
-                  </td>
-                  <td>${new Date(v.date).toLocaleString('fr-FR')}</td>
-                  <td style="font-weight:800; color:#059669; text-align:right;">+${Number(v.montant).toLocaleString()} FCFA</td>
-                  <td><span style="text-transform:uppercase;">${v.mode || 'especes'}</span></td>
-                  <td>${v.motif || v.ref || '-'}</td>
-                </tr>
-              `;
+                  <tr style="${isLatest ? 'background:#ecfdf5; font-weight:700;' : ''}">
+                    <td>Tranche N°${v.numero_tranche || (idx + 1)}</td>
+                    <td>${new Date(v.date).toLocaleString('fr-FR')}</td>
+                    <td style="font-weight:800; color:#15803d; text-align:right;">+${Number(v.montant).toLocaleString('fr-FR')} FCFA</td>
+                    <td>${escapeDialogHtml(formatPaymentModeLabel(v.mode))}</td>
+                    <td>${escapeDialogHtml(v.motif || v.ref || '-')}</td>
+                  </tr>
+                `;
               }).join('')}
             </tbody>
           </table>
         </div>
 
-        <div style="display:flex; justify-content:flex-end; margin-top:16px;">
-          <div style="text-align:right; font-size:14px; min-width:300px;">
-            <div>Montant Total Commande : <strong>${Number(order.total_ttc).toLocaleString()} FCFA</strong></div>
-            <div style="color:#059669; font-weight:700;">Cumul des Avances Reçues : -${Number(order.cumul_versements || order.acompte_verse).toLocaleString()} FCFA</div>
-            <div style="color:${order.solde_restant === 0 ? '#059669' : '#dc2626'}; font-size:18px; font-weight:800; border-top:2px solid #000; padding-top:4px; margin-top:4px;">
-              SOLDE RESTANT : ${Number(order.solde_restant).toLocaleString()} FCFA
-              ${order.solde_restant === 0 ? '<div style="font-size:12px; color:#059669;">(SOLDE INTÉGRALEMENT PAYÉ)</div>' : ''}
+        <div class="inv-summary-row">
+          <div class="inv-stamp-zone" id="invDynamicStampZone">
+            ${buildInvoiceStampHtml('auto', comp.name || 'GRUND MATERIALS')}
+          </div>
+          <div class="inv-totals-box">
+            <div class="inv-total-line grand">
+              <span>TOTAL COMMANDE</span>
+              <span>${totalOrder.toLocaleString('fr-FR')} FCFA</span>
+            </div>
+            <div class="inv-total-line paid">
+              <span>Avances Reçues (Av.)</span>
+              <span>${totalPaid.toLocaleString('fr-FR')} FCFA</span>
+            </div>
+            <div class="inv-total-line ${remaining > 0 ? 'due' : 'paid'}">
+              <span>Reste à Payer (R.)</span>
+              <span>${remaining.toLocaleString('fr-FR')} FCFA</span>
             </div>
           </div>
         </div>
 
-        <div style="display:flex; justify-content:space-between; margin-top:40px; font-size:12px; text-align:center;">
-          <div style="width:200px; border-top:1px solid #333; padding-top:4px;">Signature / Cachet Boutique</div>
-          <div style="width:200px; border-top:1px solid #333; padding-top:4px;">Signature Client</div>
+        <div class="inv-signatures">
+          <div class="inv-sig-col">
+            <div class="inv-sig-title">Le Client</div>
+          </div>
+          <div class="inv-sig-col">
+            <div class="inv-sig-title">Le Vendeur / Cachet</div>
+            <div class="inv-sig-sub">Code opérateur : <strong>${escapeDialogHtml(sellerCode)}</strong></div>
+          </div>
         </div>
       </div>
     `;
@@ -10054,41 +10387,88 @@ function viewPrintReceipt(type, dataOrId) {
     const order = typeof dataOrId === 'string' ? customerOrdersList.find(o => o.id === dataOrId) : dataOrId;
     if (!order) return;
 
+    const sellerCode = resolveDocumentSellerCode(order);
+    const totalOrder = Number(order.total_ttc) || 0;
+    const totalPaid = Number(order.cumul_versements || totalOrder) || totalOrder;
+    activePrintAutoStampKey = 'PAYE_LIVRE';
+
     container.innerHTML = `
-      <div class="print-doc">
-        <div class="print-header">
-          <div>
-            <h2 style="font-size:20px; font-weight:800; color:#1e3a8a;">${comp.name}</h2>
-            <div style="font-size:12px; color:#475569;">${comp.address} • Tél: ${comp.phone}</div>
+      <div class="inv-doc">
+        ${renderInvoiceBrandHeader({
+          comp,
+          docBadge: 'FACTURE SOLDÉE',
+          docNumber: order.facture_numero || 'FAC-FINAL',
+          docDateStr: new Date().toLocaleDateString('fr-FR'),
+          sellerCode,
+          extraMetaHtml: `<div style="font-size:11px; color:#475569; margin-top:2px;">Commande : <strong>${escapeDialogHtml(order.order_number || '')}</strong></div>`
+        })}
+
+        <div class="inv-client-bar">
+          <div class="inv-client-left">
+            <div style="font-size:11px; text-transform:uppercase; color:#64748b; font-weight:700;">DOIT / CLIENT</div>
+            <div style="font-size:15px; font-weight:800; color:#0f172a;">${escapeDialogHtml(order.client?.name || '')}</div>
+            ${order.client?.phone ? `<div style="font-size:12px;">Tél. : <strong>${escapeDialogHtml(order.client.phone)}</strong></div>` : ''}
           </div>
-          <div style="text-align:right; font-size:12px;">
-            <strong>FACTURE FINALE SOLDÉE</strong><br>
-            Facture : <strong>${order.facture_numero || 'FAC-FINAL'}</strong><br>
-            Réf Commande : ${order.order_number}
+          <div class="inv-client-right">
+            <div style="color:#15803d; font-weight:800;">SOLDE INTÉGRALEMENT PAYÉ</div>
           </div>
         </div>
 
-        <div style="background:#ecfdf5; border:1px solid #a7f3d0; padding:10px; border-radius:6px; margin:14px 0;">
-          Client : <strong>${order.client.name}</strong> • Marchandise intégralement payée & enlevée.
-        </div>
-
-        <table class="print-table">
-          <thead><tr><th>Article</th><th>Quantité</th><th>Total TTC</th></tr></thead>
-          <tbody>
-            ${order.items.map(it => `
+        <div class="inv-table-wrap">
+          <div class="inv-watermark">
+            ${getInvoiceLogoHtml(true)}
+            <div class="inv-watermark-text">${escapeDialogHtml(comp.name || 'GRUND MATERIALS')}</div>
+          </div>
+          <table class="inv-table">
+            <thead>
               <tr>
-                <td><strong>${it.name}</strong></td>
-                <td style="text-align:center;">${it.quantite}</td>
-                <td style="text-align:right;">${Number(it.prix_unitaire_ttc * it.quantite).toLocaleString()} FCFA</td>
+                <th style="text-align:left;">Désignations</th>
+                <th style="text-align:center;">Qté</th>
+                <th style="text-align:right;">P.U (FCFA)</th>
+                <th style="text-align:right;">P. Total (FCFA)</th>
               </tr>
-            `).join('')}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              ${(order.items || []).map(it => `
+                <tr>
+                  <td><strong>${escapeDialogHtml(it.name || '')}</strong></td>
+                  <td style="text-align:center; font-weight:700;">${it.quantite} ${escapeDialogHtml(it.unite_vente || '')}</td>
+                  <td style="text-align:right;">${Number(it.prix_unitaire_ttc).toLocaleString('fr-FR')}</td>
+                  <td style="text-align:right;"><strong>${Number(it.prix_unitaire_ttc * it.quantite).toLocaleString('fr-FR')}</strong></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
 
-        <div style="text-align:right; font-size:14px; margin-top:14px;">
-          <div>Total Facture : <strong>${Number(order.total_ttc).toLocaleString()} FCFA</strong></div>
-          <div style="color:#059669; font-weight:700;">Cumul des Mensualités : ${Number(order.cumul_versements || order.total_ttc).toLocaleString()} FCFA</div>
-          <div style="font-size:18px; font-weight:800; color:#059669; margin-top:6px;">STATUT : SOLDE INTÉGRAL PAYÉ</div>
+        <div class="inv-summary-row">
+          <div class="inv-stamp-zone" id="invDynamicStampZone">
+            ${buildInvoiceStampHtml('auto', comp.name || 'GRUND MATERIALS')}
+          </div>
+          <div class="inv-totals-box">
+            <div class="inv-total-line grand">
+              <span>TOTAL FACTURE</span>
+              <span>${totalOrder.toLocaleString('fr-FR')} FCFA</span>
+            </div>
+            <div class="inv-total-line paid">
+              <span>Montant Réglé</span>
+              <span>${totalPaid.toLocaleString('fr-FR')} FCFA</span>
+            </div>
+            <div class="inv-total-line paid">
+              <span>Reste à Payer</span>
+              <span>0 FCFA</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="inv-signatures">
+          <div class="inv-sig-col">
+            <div class="inv-sig-title">Le Client</div>
+          </div>
+          <div class="inv-sig-col">
+            <div class="inv-sig-title">Le Vendeur / Cachet</div>
+            <div class="inv-sig-sub">Code opérateur : <strong>${escapeDialogHtml(sellerCode)}</strong></div>
+          </div>
         </div>
       </div>
     `;
@@ -10097,79 +10477,98 @@ function viewPrintReceipt(type, dataOrId) {
     const quote = typeof dataOrId === 'string' ? quotesList.find(q => q.id === dataOrId || q.quote_number === dataOrId) : dataOrId;
     if (!quote) return;
 
+    const sellerCode = resolveDocumentSellerCode(quote);
+    const totalNet = Number(quote.total_ttc) || 0;
+    const remise = Number(quote.remise_fcfa) || 0;
+
     container.innerHTML = `
-      <div class="print-doc">
-        <div class="print-header">
-          <div>
-            <h2 style="font-size:20px; font-weight:800; color:#1e3a8a;">${comp.name}</h2>
-            <div style="font-size:12px; color:#475569;">${comp.slogan}</div>
-            <div style="font-size:12px; margin-top:4px;">${comp.address} • Tél: ${comp.phone}</div>
+      <div class="inv-doc">
+        ${renderInvoiceBrandHeader({
+          comp,
+          docBadge: 'FACTURE PROFORMA',
+          docNumber: quote.quote_number,
+          docDateStr: new Date(quote.date).toLocaleDateString('fr-FR'),
+          sellerCode,
+          extraMetaHtml: `<div style="font-size:11px; color:#b45309; font-weight:700; margin-top:3px;">Validité : ${quote.validite_jours || 15} jours</div>`
+        })}
+
+        <div class="inv-client-bar">
+          <div class="inv-client-left">
+            <div style="font-size:11px; text-transform:uppercase; color:#64748b; font-weight:700;">DESTINATAIRE / CLIENT</div>
+            <div style="font-size:15px; font-weight:800; color:#0f172a;">${escapeDialogHtml(quote.client?.name || '')}</div>
+            <div style="font-size:12px; color:#334155;">
+              ${quote.client?.phone ? `Tél. : <strong>${escapeDialogHtml(quote.client.phone)}</strong>` : ''}
+              ${quote.client?.phone && quote.client?.city ? ' • ' : ''}
+              ${quote.client?.city ? escapeDialogHtml(quote.client.city) : ''}
+            </div>
           </div>
-          <div style="text-align:right; font-size:12px;">
-            <strong>FACTURE PROFORMA / DEVIS</strong><br>
-            N° Devis : <strong style="color:#1e3a8a; font-size:14px;">${quote.quote_number}</strong><br>
-            Date : ${new Date(quote.date).toLocaleDateString('fr-FR')}<br>
-            <span style="color:#b45309; font-weight:700;">Validité de l'offre : ${quote.validite_jours || 15} jours</span>
+          <div class="inv-client-right">
+            ${comp.momo_merchant ? `<div>MTN MoMo : <strong>${escapeDialogHtml(comp.momo_merchant)}</strong></div>` : ''}
+            ${comp.om_merchant ? `<div>Orange Money : <strong>${escapeDialogHtml(comp.om_merchant)}</strong></div>` : ''}
           </div>
         </div>
 
-        <div style="display:flex; justify-content:space-between; background:#f8fafc; border:1px solid #cbd5e1; padding:10px; border-radius:6px; margin:14px 0; font-size:12px;">
-          <div>
-            <strong>Destinataire :</strong> ${quote.client.name}<br>
-            ${quote.client.phone ? `Tél : ${quote.client.phone}<br>` : ''}
-            ${quote.client.city ? `Chantier / Ville : ${quote.client.city}<br>` : ''}
-            Établi par : <strong>${quote.vendeur_name}</strong>
+        <div class="inv-table-wrap">
+          <div class="inv-watermark">
+            ${getInvoiceLogoHtml(true)}
+            <div class="inv-watermark-text">${escapeDialogHtml(comp.name || 'GRUND MATERIALS')}</div>
           </div>
-          <div style="text-align:right;">
-            <strong>NUI :</strong> ${comp.niu}<br>
-            <strong>RCCM :</strong> ${comp.rccm}<br>
-            <strong>MTN MoMo :</strong> ${comp.momo_merchant}<br>
-            <strong>Orange Money :</strong> ${comp.om_merchant}
-          </div>
-        </div>
-
-        <table class="print-table">
-          <thead>
-            <tr>
-              <th>Désignation Article / Prestation</th>
-              <th>Format / Type</th>
-              <th style="text-align:center;">Qté</th>
-              <th style="text-align:right;">P.U HT</th>
-              <th style="text-align:right;">Total HT</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${quote.items.map(it => `
+          <table class="inv-table">
+            <thead>
               <tr>
-                <td><strong>${it.name || it.designation}</strong></td>
-                <td>${it.format || it.code || '-'}</td>
-                <td style="text-align:center;">${it.quantite} ${it.unite_vente || ''}</td>
-                <td style="text-align:right;">${Number(it.prix_unitaire_ht).toLocaleString()} F</td>
-                <td style="text-align:right;">${Number(it.prix_unitaire_ht * it.quantite).toLocaleString()} F</td>
+                <th style="text-align:left;">Désignations</th>
+                <th style="text-align:center;">Qté</th>
+                <th style="text-align:right;">P.U TTC (FCFA)</th>
+                <th style="text-align:right;">P. Total (FCFA)</th>
               </tr>
-            `).join('')}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              ${(quote.items || []).map(it => {
+                const pu = Number(it.prix_unitaire_ttc || Math.round((Number(it.prix_unitaire_ht) || 0) * 1.1925));
+                const qty = Number(it.quantite) || 0;
+                return `
+                  <tr>
+                    <td>
+                      <strong>${escapeDialogHtml(it.name || it.designation || '')}</strong>
+                      ${(it.format || it.code) ? `<div style="font-size:11px; color:#475569;">${escapeDialogHtml([it.format, it.code].filter(Boolean).join(' • '))}</div>` : ''}
+                    </td>
+                    <td style="text-align:center; font-weight:700;">${qty} ${escapeDialogHtml(it.unite_vente || '')}</td>
+                    <td style="text-align:right;">${pu.toLocaleString('fr-FR')}</td>
+                    <td style="text-align:right;"><strong>${Math.round(pu * qty).toLocaleString('fr-FR')}</strong></td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
 
-        <div style="display:flex; justify-content:space-between; margin-top:14px;">
-          <div style="font-size:12px; color:#475569; max-width:400px;">
-            ${quote.observations ? `<strong>Conditions & Notes :</strong> ${quote.observations}<br>` : ''}
-            <em>Ce devis est valable pendant ${quote.validite_jours || 15} jours à compter de sa date d'émission. Les prix s'entendent sous réserve de disponibilité des stocks ou variations usine.</em>
+        <div class="inv-summary-row">
+          <div style="flex:1; min-width:220px; font-size:11.5px; color:#475569;">
+            ${quote.observations ? `<div><strong>Observations :</strong> ${escapeDialogHtml(quote.observations)}</div>` : ''}
+            <div style="margin-top:4px;"><em>Offre valable ${quote.validite_jours || 15} jours à compter de la date d'émission, sous réserve de disponibilité des stocks.</em></div>
           </div>
-          <div style="text-align:right; font-size:13px; min-width:270px;">
-            <div>Total Brut HT : <strong>${Number(quote.total_ht).toLocaleString()} FCFA</strong></div>
-            ${quote.remise_fcfa > 0 ? `<div style="color:#dc2626;">Remise Accordée : -${Number(quote.remise_fcfa).toLocaleString()} FCFA ${quote.motif_remise ? `(${quote.motif_remise})` : ''}</div>` : ''}
-            <div>Net HT : <strong>${Number(quote.net_ht || (quote.total_ht - (quote.remise_fcfa || 0))).toLocaleString()} FCFA</strong></div>
-            <div>TVA (19,25%) : <strong>${Number(quote.tva_montant).toLocaleString()} FCFA</strong></div>
-            <div style="font-size:16px; font-weight:800; color:#1e3a8a; border-top:2px solid #000; padding-top:4px; margin-top:4px;">
-              TOTAL NET TTC : ${Number(quote.total_ttc).toLocaleString()} FCFA
+          <div class="inv-totals-box">
+            ${remise > 0 ? `
+              <div class="inv-total-line" style="color:#b45309;">
+                <span>Remise accordée</span>
+                <strong>− ${remise.toLocaleString('fr-FR')} FCFA</strong>
+              </div>
+            ` : ''}
+            <div class="inv-total-line grand">
+              <span>TOTAL NET PROFORMA</span>
+              <span>${totalNet.toLocaleString('fr-FR')} FCFA</span>
             </div>
           </div>
         </div>
 
-        <div style="display:flex; justify-content:space-between; margin-top:40px; font-size:12px; text-align:center;">
-          <div style="width:220px; border-top:1px solid #333; padding-top:4px;">Cachet & Signature ${comp.name || 'GRUND MATERIALS'}</div>
-          <div style="width:220px; border-top:1px solid #333; padding-top:4px;">Bon pour accord (Signature Client)</div>
+        <div class="inv-signatures">
+          <div class="inv-sig-col">
+            <div class="inv-sig-title">Bon pour accord (Client)</div>
+          </div>
+          <div class="inv-sig-col">
+            <div class="inv-sig-title">La Direction / Cachet</div>
+            <div class="inv-sig-sub">Code opérateur : <strong>${escapeDialogHtml(sellerCode)}</strong></div>
+          </div>
         </div>
       </div>
     `;
@@ -13033,7 +13432,7 @@ async function editClientQuick(clientId) {
   if (!c) return;
   const form = await openAppFormDialog({
     title: 'Modifier la fiche client',
-    message: `Mettez à jour les coordonnées du client « ${c.name || ''} ».`,
+    message: `Fiche existante (${c.id}) — Mettez à jour les coordonnées du client « ${c.name || ''} ».`,
     confirmText: 'Enregistrer',
     icon: 'fa-user-pen',
     fields: [
@@ -13085,7 +13484,7 @@ async function editSupplierQuick(supplierId) {
   if (!s) return;
   const form = await openAppFormDialog({
     title: 'Modifier le fournisseur',
-    message: `Mettez à jour les informations du fournisseur « ${s.name || ''} ».`,
+    message: `Fiche existante (${s.id}) — Mettez à jour les informations du fournisseur « ${s.name || ''} ».`,
     confirmText: 'Enregistrer',
     icon: 'fa-industry',
     fields: [

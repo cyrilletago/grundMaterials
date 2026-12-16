@@ -274,6 +274,66 @@ function normalizeGuideState(raw) {
   };
 }
 
+function normalizeUserAcronym(val) {
+  return String(val || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9-]/g, '')
+    .slice(0, 8);
+}
+
+function computeUserAcronym(name, existingUsers = [], excludeId = null) {
+  const cleaned = String(name || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/(?:^|\s)(M\.|MR\.?|MME\.?|MLLE\.?|DR\.?|PR\.?|ETS\.?|STE\.?)(?=\s|$)/gi, ' ')
+    .replace(/[^A-Za-z0-9\s]/g, ' ')
+    .trim();
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  let base = '';
+  if (words.length >= 2) {
+    base = words.slice(0, 3).map(w => w[0]).join('').toUpperCase();
+  } else if (words.length === 1) {
+    base = words[0].slice(0, 3).toUpperCase();
+  } else {
+    base = 'OP';
+  }
+  if (!existingUsers || existingUsers.length === 0) return base;
+
+  const taken = new Set(
+    existingUsers
+      .filter(u => u && (!excludeId || u.id !== excludeId))
+      .map(u => normalizeUserAcronym(u.acronym || ''))
+      .filter(Boolean)
+  );
+  if (!taken.has(base)) return base;
+  let n = 2;
+  while (taken.has(`${base}${n}`)) n++;
+  return `${base}${n}`.slice(0, 8);
+}
+
+function resolveUserAcronym(userOrIdOrName, allUsers = null) {
+  const users = Array.isArray(allUsers) ? allUsers : DB.getUsers();
+  if (userOrIdOrName && typeof userOrIdOrName === 'object') {
+    if (userOrIdOrName.acronym && normalizeUserAcronym(userOrIdOrName.acronym)) {
+      return normalizeUserAcronym(userOrIdOrName.acronym);
+    }
+    const found = users.find(u => u.id === userOrIdOrName.id);
+    if (found && found.acronym && normalizeUserAcronym(found.acronym)) {
+      return normalizeUserAcronym(found.acronym);
+    }
+    return computeUserAcronym(userOrIdOrName.name || userOrIdOrName.username || 'OP');
+  }
+  if (typeof userOrIdOrName === 'string' && userOrIdOrName.trim()) {
+    const key = userOrIdOrName.trim();
+    const found = users.find(u => u.id === key || (u.name && u.name.trim().toLowerCase() === key.toLowerCase()));
+    if (found) {
+      return normalizeUserAcronym(found.acronym) || computeUserAcronym(found.name);
+    }
+    return computeUserAcronym(key);
+  }
+  return 'OP';
+}
+
 function sanitizeUser(u, includePin = false) {
   if (!u) return null;
   const { password, pin, ...rest } = u;
@@ -282,6 +342,7 @@ function sanitizeUser(u, includePin = false) {
   const out = {
     ...rest,
     email: rest.email || '',
+    acronym: normalizeUserAcronym(rest.acronym) || computeUserAcronym(rest.name || rest.username || 'OP'),
     role: primaryRole,
     roles,
     roleLabel: rest.roleLabel || buildRoleLabel(roles),
@@ -603,7 +664,7 @@ app.post('/api/users', async (req, res) => {
     });
   }
 
-  const { name, username, email, password, role, roles, roleLabel, phone, pin, partner_id } = req.body || {};
+  const { name, username, email, acronym, password, role, roles, roleLabel, phone, pin, partner_id } = req.body || {};
   const cleanRoles = normalizeUserRoles(roles, role);
   if (!name || !username || cleanRoles.length === 0) {
     return res.status(400).json({ success: false, message: "Le nom, l'identifiant et au moins un rôle valide sont obligatoires." });
@@ -642,12 +703,23 @@ app.post('/api/users', async (req, res) => {
     return res.status(400).json({ success: false, message: "Ce nom d'utilisateur existe déjà." });
   }
 
+  let cleanAcronym = normalizeUserAcronym(acronym);
+  if (cleanAcronym) {
+    const dupAcr = users.find(u => normalizeUserAcronym(u.acronym || computeUserAcronym(u.name)) === cleanAcronym);
+    if (dupAcr) {
+      return res.status(400).json({ success: false, message: `L'acronyme / code "${cleanAcronym}" est déjà attribué à ${dupAcr.name}.` });
+    }
+  } else {
+    cleanAcronym = computeUserAcronym(name.trim(), users, null);
+  }
+
   const hashedPassword = await hashPassword(cleanPassword);
   const newUser = {
     id: "usr_" + Date.now(),
     name: name.trim(),
     username: username.trim().toLowerCase(),
     email: emailCheck.value,
+    acronym: cleanAcronym,
     password: hashedPassword,
     role: primaryRole,
     roles: cleanRoles,
@@ -821,10 +893,23 @@ app.put('/api/users/:id', async (req, res) => {
     });
   }
 
-  const { name, username, email, password, role, roles, roleLabel, phone, pin, partner_id } = req.body || {};
+  const { name, username, email, acronym, password, role, roles, roleLabel, phone, pin, partner_id } = req.body || {};
 
   if (name !== undefined && !String(name).trim()) {
     return res.status(400).json({ success: false, message: "Le nom complet ne peut pas être vide." });
+  }
+
+  if (acronym !== undefined) {
+    const cleanAcr = normalizeUserAcronym(acronym);
+    if (cleanAcr) {
+      const dupAcr = users.find((u, i) => i !== idx && normalizeUserAcronym(u.acronym || computeUserAcronym(u.name)) === cleanAcr);
+      if (dupAcr) {
+        return res.status(400).json({ success: false, message: `L'acronyme / code "${cleanAcr}" est déjà attribué à ${dupAcr.name}.` });
+      }
+      users[idx].acronym = cleanAcr;
+    } else {
+      users[idx].acronym = computeUserAcronym(name !== undefined ? String(name).trim() : users[idx].name, users, users[idx].id);
+    }
   }
 
   if (email !== undefined) {
@@ -1651,15 +1736,23 @@ function generateUniqueRecordId(prefix, existingList) {
   return candidate;
 }
 
-function findContactDuplicates({ entityType, excludeId = null, name = '', phone = '', niu = '', contribuable = '' }) {
+function findContactDuplicates({ entityType, excludeId = null, linkedIds = null, name = '', phone = '', niu = '', contribuable = '' }) {
   const targetName = normalizeContactName(name);
   const targetPhone = normalizeContactPhone(phone);
   const targetTax = normalizeContactName(niu || contribuable);
+  if (!targetName && !targetPhone && !targetTax) return [];
   const matches = [];
 
   const scan = (list, typeLabel, typeKey) => {
     (list || []).forEach(item => {
       if (typeKey === entityType && excludeId && item.id === excludeId) return;
+      if (linkedIds && linkedIds[typeKey] && item.id === linkedIds[typeKey]) return;
+      // Exclure également la fiche liée de la même personne dans un autre répertoire
+      if (excludeId) {
+        if (entityType === 'client' && typeKey === 'commercial' && item.client_id === excludeId) return;
+        if (entityType === 'supplier' && typeKey === 'client' && item.linked_supplier_id === excludeId) return;
+        if (entityType === 'commercial' && typeKey === 'client' && item.linked_commercial_id === excludeId) return;
+      }
       if (typeKey === 'client' && (item.is_default || item.id === 'CLI-001')) return;
       const reasons = [];
       if (targetName && targetName.length >= 2 && normalizeContactName(item.name) === targetName) {
@@ -1828,20 +1921,32 @@ app.put('/api/clients/:id', (req, res) => {
   const nextNiu = niu !== undefined ? String(niu).trim() : (clients[idx].niu || '');
 
   if (!force_duplicate) {
-    const duplicates = findContactDuplicates({
-      entityType: 'client',
-      excludeId: clients[idx].id,
-      name: nextName,
-      phone: nextPhone,
-      niu: nextNiu
-    });
-    if (duplicates.length > 0) {
-      return res.status(409).json({
-        success: false,
-        duplicate_warning: true,
-        duplicates,
-        message: "Un contact similaire existe déjà dans la plateforme."
+    const prev = clients[idx];
+    const nameChanged = normalizeContactName(nextName) !== normalizeContactName(prev.name);
+    const phoneChanged = normalizeContactPhone(nextPhone) !== normalizeContactPhone(prev.phone);
+    const niuChanged = normalizeContactName(nextNiu) !== normalizeContactName(prev.niu);
+    if (nameChanged || phoneChanged || niuChanged) {
+      const duplicates = findContactDuplicates({
+        entityType: 'client',
+        excludeId: prev.id,
+        linkedIds: {
+          supplier: prev.linked_supplier_id || null,
+          commercial: prev.linked_commercial_id || null
+        },
+        name: nameChanged ? nextName : '',
+        phone: phoneChanged ? nextPhone : '',
+        niu: niuChanged ? nextNiu : ''
       });
+      if (duplicates.length > 0) {
+        return res.status(409).json({
+          success: false,
+          duplicate_warning: true,
+          is_update: true,
+          record_id: prev.id,
+          duplicates,
+          message: "Les informations modifiées correspondent aussi à une autre fiche existante."
+        });
+      }
     }
   }
 
@@ -2070,20 +2175,28 @@ app.put('/api/suppliers/:id', (req, res) => {
   const nextTax = contribuable !== undefined ? String(contribuable).trim() : (suppliers[idx].contribuable || '');
 
   if (!force_duplicate) {
-    const duplicates = findContactDuplicates({
-      entityType: 'supplier',
-      excludeId: suppliers[idx].id,
-      name: nextName,
-      phone: nextPhone,
-      contribuable: nextTax
-    });
-    if (duplicates.length > 0) {
-      return res.status(409).json({
-        success: false,
-        duplicate_warning: true,
-        duplicates,
-        message: "Un contact similaire existe déjà dans la plateforme."
+    const prev = suppliers[idx];
+    const nameChanged = normalizeContactName(nextName) !== normalizeContactName(prev.name);
+    const phoneChanged = normalizeContactPhone(nextPhone) !== normalizeContactPhone(prev.phone);
+    const taxChanged = normalizeContactName(nextTax) !== normalizeContactName(prev.contribuable);
+    if (nameChanged || phoneChanged || taxChanged) {
+      const duplicates = findContactDuplicates({
+        entityType: 'supplier',
+        excludeId: prev.id,
+        name: nameChanged ? nextName : '',
+        phone: phoneChanged ? nextPhone : '',
+        contribuable: taxChanged ? nextTax : ''
       });
+      if (duplicates.length > 0) {
+        return res.status(409).json({
+          success: false,
+          duplicate_warning: true,
+          is_update: true,
+          record_id: prev.id,
+          duplicates,
+          message: "Les informations modifiées correspondent aussi à une autre fiche existante."
+        });
+      }
     }
   }
 
@@ -2199,6 +2312,7 @@ app.post('/api/sales/send-to-cashier', (req, res) => {
     date: new Date().toISOString(),
     vendeur_id: authUser ? authUser.id : "usr_vendeur_1",
     vendeur_name: authUser ? authUser.name : "Vendeur Comptoir",
+    vendeur_code: resolveUserAcronym(authUser),
     client: client || { name: "Client Comptoir Particulier" },
     depot_id: resolveStorageLocation(depot_id),
     items: items,
@@ -2282,8 +2396,10 @@ app.post('/api/sales/checkout', (req, res) => {
     date: nowISO,
     vendeur_id: pending.vendeur_id,
     vendeur_name: pending.vendeur_name,
+    vendeur_code: pending.vendeur_code || resolveUserAcronym(pending.vendeur_id || pending.vendeur_name),
     caissier_id: authUser ? authUser.id : "usr_caissier_1",
     caissier_name: authUser ? authUser.name : "Caissière Principale",
+    caissier_code: resolveUserAcronym(authUser),
     client: pending.client,
     depot_id: pending.depot_id,
     items: pending.items,
@@ -2570,10 +2686,12 @@ app.post('/api/sales/direct', (req, res) => {
     id: "SALE-" + Date.now(),
     invoice_number: invoiceNumber,
     date: nowISO,
-    vendeur_id: authUser ? authUser.id : "usr_employe_1",
-    vendeur_name: authUser ? authUser.name : "Employée Boutique",
-    caissier_id: authUser ? authUser.id : "usr_employe_1",
-    caissier_name: authUser ? authUser.name : "Employée Boutique",
+    vendeur_id: authUser ? authUser.id : null,
+    vendeur_name: authUser ? authUser.name : "Boutique",
+    vendeur_code: resolveUserAcronym(authUser),
+    caissier_id: authUser ? authUser.id : null,
+    caissier_name: authUser ? authUser.name : "Boutique",
+    caissier_code: resolveUserAcronym(authUser),
     client: client || { name: "Client Comptoir Particulier" },
     depot_id: resolveStorageLocation(req.body.depot_id),
     items: splitItems,
@@ -3065,7 +3183,10 @@ app.post('/api/orders/:id/deliver-client', (req, res) => {
     commande_id: order.order_number,
     date: nowISO,
     vendeur_name: order.created_by,
-    caissier_name: authUser ? authUser.name : "Employée Boutique",
+    vendeur_code: order.vendeur_code || resolveUserAcronym(order.created_by || authUser),
+    caissier_id: authUser ? authUser.id : null,
+    caissier_name: authUser ? authUser.name : "Boutique",
+    caissier_code: resolveUserAcronym(authUser),
     client: order.client,
     depot_id: resolveStorageLocation(req.body.depot_id),
     items: order.items,
@@ -3615,7 +3736,9 @@ app.post('/api/quotes', (req, res) => {
     quote_number: quoteNumber,
     date: new Date().toISOString(),
     validite_jours: Number(validite_jours) || 15,
-    vendeur_name: authUser ? authUser.name : "Employée Boutique",
+    vendeur_id: authUser ? authUser.id : null,
+    vendeur_name: authUser ? authUser.name : "Boutique",
+    vendeur_code: resolveUserAcronym(authUser),
     client: resolvedClient,
     items: normalizedItems,
     total_ht: total_ht,
@@ -3692,20 +3815,33 @@ app.get('/api/cash/status', (req, res) => {
 
   // Encaissements et règlements enregistrés aujourd'hui (Ventes comptoir, acomptes et crédits)
   const sales = DB.getSales();
+  const allUsers = DB.getUsers();
   const now = new Date();
   const todayStr = now.toISOString().split('T')[0];
   const todayReceipts = sales
     .filter(s => s.date && s.date.startsWith(todayStr))
-    .map(s => ({
-      id: s.id,
-      invoice_number: s.invoice_number,
-      date: s.date,
-      client_name: s.client ? s.client.name : "Client Comptoir",
-      mode_paiement: s.mode_paiement || 'especes',
-      montant_paye: Number(s.montant_paye !== undefined ? s.montant_paye : s.total_ttc) || 0,
-      type_vente: s.type_vente === 'credit' ? 'Acompte Vente à Crédit' : 'Vente Directe Comptoir',
-      vendeuse: s.vendeuse_name || 'Béatrice FOTSO'
-    }))
+    .map(s => {
+      const sellerName = s.vendeur_name || s.caissier_name || s.vendeuse_name || 'Boutique';
+      const sellerCode = s.vendeur_code || s.caissier_code || resolveUserAcronym(s.vendeur_id || sellerName, allUsers);
+      const paidAmt = (s.reglement && s.reglement.montant_paye !== undefined)
+        ? Number(s.reglement.montant_paye)
+        : Number(s.montant_paye !== undefined ? s.montant_paye : s.total_ttc);
+      return {
+        id: s.id,
+        invoice_number: s.invoice_number,
+        date: s.date,
+        client_id: s.client ? s.client.id : '',
+        client_name: s.client ? s.client.name : "Client Comptoir",
+        mode_paiement: (s.reglement && s.reglement.mode) || s.mode_paiement || 'especes',
+        montant_paye: paidAmt || 0,
+        type_vente: (s.is_credit || s.type_vente === 'credit')
+          ? 'Acompte Vente à Crédit'
+          : (s.has_backorder ? 'Vente Mixte / Commande' : 'Vente Directe Comptoir'),
+        vendeuse: sellerName,
+        vendeur_name: sellerName,
+        vendeur_code: sellerCode
+      };
+    })
     .reverse();
 
   res.json({ success: true, activeSession: active, todayExpenses: expenses, todayReceipts });
@@ -5119,19 +5255,26 @@ app.put('/api/commerciaux/:id', (req, res) => {
   const nextPhone = phone !== undefined ? phone.trim() : (comm.phone || '');
 
   if (!force_duplicate) {
-    const duplicates = findContactDuplicates({
-      entityType: 'commercial',
-      excludeId: comm.id,
-      name: nextName,
-      phone: nextPhone
-    });
-    if (duplicates.length > 0) {
-      return res.status(409).json({
-        success: false,
-        duplicate_warning: true,
-        duplicates,
-        message: "Un contact similaire existe déjà dans la plateforme."
+    const nameChanged = normalizeContactName(nextName) !== normalizeContactName(comm.name);
+    const phoneChanged = normalizeContactPhone(nextPhone) !== normalizeContactPhone(comm.phone);
+    if (nameChanged || phoneChanged) {
+      const duplicates = findContactDuplicates({
+        entityType: 'commercial',
+        excludeId: comm.id,
+        linkedIds: { client: comm.client_id || null },
+        name: nameChanged ? nextName : '',
+        phone: phoneChanged ? nextPhone : ''
       });
+      if (duplicates.length > 0) {
+        return res.status(409).json({
+          success: false,
+          duplicate_warning: true,
+          is_update: true,
+          record_id: comm.id,
+          duplicates,
+          message: "Les informations modifiées correspondent aussi à une autre fiche existante."
+        });
+      }
     }
   }
 
