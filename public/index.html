@@ -1649,34 +1649,43 @@
           </div>
 
           <div class="caisse-summary-grid">
+            <div class="caisse-summary-kpi kpi-encaisse">
+              <div class="kpi-label"><i class="fa-solid fa-money-bill-trend-up"></i> Encaissé Aujourd'hui</div>
+              <div class="kpi-value" id="caisseSumEncaisse">0 FCFA</div>
+              <div class="kpi-sub" id="caisseSumEncaisseSub">Ventes : 0 F • Mensualités : 0 F • Crédits : 0 F</div>
+            </div>
+
             <div class="caisse-summary-kpi kpi-sales">
               <div class="kpi-label"><i class="fa-solid fa-cart-shopping"></i> Vendu Aujourd'hui</div>
               <div class="kpi-value" id="caisseSumSales">0 FCFA</div>
-              <div class="kpi-sub" id="caisseSumSalesSub">0 vente • Encaissé : 0 F</div>
+              <div class="kpi-sub" id="caisseSumSalesSub">0 vente • Payé : 0 F • Reste jour : 0 F</div>
             </div>
 
             <div class="caisse-summary-kpi kpi-supplier">
-              <div class="kpi-label"><i class="fa-solid fa-truck-fast"></i> Commandes Fournisseurs</div>
+              <div class="kpi-label"><i class="fa-solid fa-truck-fast"></i> Commandes Fourn. &amp; Transport</div>
               <div class="kpi-value" id="caisseSumSupOrders">0 FCFA</div>
-              <div class="kpi-sub" id="caisseSumSupOrdersSub">0 commande • Versé : 0 F</div>
+              <div class="kpi-sub" id="caisseSumSupOrdersSub">0 cmd • Versé : 0 F • Transport : 0 F</div>
             </div>
 
             <div class="caisse-summary-kpi kpi-material">
               <div class="kpi-label"><i class="fa-solid fa-cubes"></i> Achat Matériel Vendu</div>
               <div class="kpi-value" id="caisseSumMatCost">0 FCFA</div>
-              <div class="kpi-sub" id="caisseSumMatCostSub">Stock : 0 F • Usine : 0 F</div>
+              <div class="kpi-sub" id="caisseSumMatCostSub">Stock boutique : 0 F • Fournisseurs : 0 F</div>
             </div>
 
-            <div class="caisse-summary-kpi kpi-transport">
-              <div class="kpi-label"><i class="fa-solid fa-truck"></i> Transport Commandes</div>
-              <div class="kpi-value" id="caisseSumTransport">0 FCFA</div>
-              <div class="kpi-sub" id="caisseSumTransportSub">Frais transport liés aux commandes</div>
+            <div class="caisse-summary-kpi kpi-receivables" onclick="scrollToCaissePendingBalances()" style="cursor:pointer;" title="Cliquer pour voir le détail des clients ayant un reste à solder">
+              <div class="kpi-label"><i class="fa-solid fa-hand-holding-dollar"></i> Reste à Solder Clients</div>
+              <div class="kpi-value" id="caisseSumReceivables">0 FCFA</div>
+              <div class="kpi-sub" id="caisseSumReceivablesSub">0 facture(s) • 0 mensualité(s)</div>
             </div>
 
             <div class="caisse-summary-kpi kpi-net-cash">
-              <div class="kpi-label"><i class="fa-solid fa-sack-dollar"></i> Reste Potentiel en Caisse</div>
+              <div class="kpi-label"><i class="fa-solid fa-sack-dollar"></i> Reste en Caisse Aujourd'hui</div>
               <div class="kpi-value" id="caisseSumPotentialCash">0 FCFA</div>
-              <div class="kpi-sub" id="caisseSumPotentialCashSub">Net réel actuel : 0 F</div>
+              <div class="kpi-sub" id="caisseSumPotentialCashSub">Encaissé − Fourn. − Transp. − Dép.</div>
+              <div class="kpi-margin-badge" id="caisseSumMarginBadge" title="Bénéfice net potentiel des ventes du jour : Vendu − Achat matériel (stock + usine) − Transport − Dépenses">
+                Marge nette ventes : <strong>0 FCFA</strong>
+              </div>
             </div>
           </div>
 
@@ -1847,6 +1856,44 @@
               </tr>
             </thead>
             <tbody id="tbodyDailyReceipts">
+              <!-- Rempli dynamiquement -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- SUIVI DES RESTES À SOLDER CLIENTS (FACTURES, CRÉDITS & MENSUALITÉS) -->
+      <div class="card caisse-block-pending" id="caissePendingBalancesCard" style="margin-top:0; border-top:3px solid #dc2626;">
+        <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <div class="card-title" style="margin:0;">
+              <i class="fa-solid fa-file-invoice-dollar" style="color:#dc2626;"></i> Restes à Solder Clients (Factures &amp; Mensualités)
+            </div>
+            <span class="status-pill red" id="caissePendingCountBadge" style="font-size:11px;">0 en attente</span>
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm btn-outline-primary" onclick="navigateTo('credits')" style="font-size:11.5px;">
+              <i class="fa-solid fa-handshake"></i> Tous les Crédits
+            </button>
+            <button type="button" class="btn btn-sm btn-outline-warning" onclick="navigateTo('mensualites')" style="font-size:11.5px;">
+              <i class="fa-solid fa-piggy-bank"></i> Plans Mensualités
+            </button>
+          </div>
+        </div>
+        <div class="table-responsive" style="max-height:280px; overflow-y:auto;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Référence</th>
+                <th>Client</th>
+                <th>Type</th>
+                <th style="text-align:right;">Total</th>
+                <th style="text-align:right;">Déjà Payé</th>
+                <th style="text-align:right;">Reste à Solder</th>
+                <th style="text-align:center;">Action</th>
+              </tr>
+            </thead>
+            <tbody id="tbodyCaissePendingBalances">
               <!-- Rempli dynamiquement -->
             </tbody>
           </table>

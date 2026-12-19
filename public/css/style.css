@@ -5851,17 +5851,19 @@ body.guide-hotspots-hidden .guide-hotspot-dot {
 .caisse-role-manager .caisse-block-summary   { order: 1; }
 .caisse-role-manager .caisse-block-treasury  { order: 2; }
 .caisse-role-manager .caisse-block-receipts  { order: 3; }
-.caisse-role-manager .caisse-block-shortcuts { order: 4; }
+.caisse-role-manager .caisse-block-pending   { order: 4; }
+.caisse-role-manager .caisse-block-shortcuts { order: 5; }
 
 /* Employé : Raccourcis rapides d'abord, puis Trésorerie & Synthèse du Jour */
 .caisse-role-employe .caisse-block-shortcuts { order: 1; }
 .caisse-role-employe .caisse-block-treasury  { order: 2; }
 .caisse-role-employe .caisse-block-summary   { order: 3; }
 .caisse-role-employe .caisse-block-receipts  { order: 4; }
+.caisse-role-employe .caisse-block-pending   { order: 5; }
 
 .caisse-summary-grid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -5901,6 +5903,14 @@ body.guide-hotspots-hidden .guide-hotspot-dot {
   line-height: 1.3;
 }
 
+.caisse-summary-kpi.kpi-encaisse {
+  background: linear-gradient(135deg, #ecfeff 0%, #f8fafc 100%);
+  border-color: #a5f3fc;
+  border-left: 4px solid #0891b2;
+}
+.caisse-summary-kpi.kpi-encaisse .kpi-label,
+.caisse-summary-kpi.kpi-encaisse .kpi-value { color: #0e7490; }
+
 .caisse-summary-kpi.kpi-sales {
   background: linear-gradient(135deg, #eff6ff 0%, #f8fafc 100%);
   border-color: #bfdbfe;
@@ -5908,6 +5918,31 @@ body.guide-hotspots-hidden .guide-hotspot-dot {
 }
 .caisse-summary-kpi.kpi-sales .kpi-label,
 .caisse-summary-kpi.kpi-sales .kpi-value { color: #1d4ed8; }
+
+.caisse-summary-kpi.kpi-receivables {
+  background: linear-gradient(135deg, #fef2f2 0%, #ffffff 100%);
+  border-color: #fecaca;
+  border-left: 4px solid #dc2626;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+.caisse-summary-kpi.kpi-receivables:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 3px 10px rgba(220, 38, 38, 0.12);
+}
+.caisse-summary-kpi.kpi-receivables .kpi-label,
+.caisse-summary-kpi.kpi-receivables .kpi-value { color: #b91c1c; }
+
+.kpi-margin-badge {
+  margin-top: 3px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: rgba(15, 118, 110, 0.09);
+  color: #0f766e;
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-block;
+  width: fit-content;
+}
 
 .caisse-summary-kpi.kpi-supplier {
   background: linear-gradient(135deg, #fffbeb 0%, #ffffff 100%);

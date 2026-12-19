@@ -8361,6 +8361,11 @@ function toggleCaisseSummaryPrivacy() {
   if (lastDailyCashSummary) renderDailyCashSummary(lastDailyCashSummary);
 }
 
+function scrollToCaissePendingBalances() {
+  const card = document.getElementById('caissePendingBalancesCard');
+  if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
 function renderDailyCashSummary(s) {
   if (!s) return;
   lastDailyCashSummary = s;
@@ -8378,8 +8383,16 @@ function renderDailyCashSummary(s) {
   const ventes = Number(s.ventes_jour_ttc) || 0;
   const nbVentes = Number(s.nb_ventes_jour) || 0;
   const encaisseVentes = Number(s.encaisse_ventes_jour) || 0;
+  const encaisseMensualites = Number(s.encaisse_mensualites_jour) || 0;
   const encaisseRelances = Number(s.encaisse_relances_jour) || 0;
-  const resteClient = Number(s.reste_client_jour) || 0;
+  const encaisseTotal = Number(s.encaisse_total_jour) || (encaisseVentes + encaisseMensualites + encaisseRelances);
+  const resteClientJour = Number(s.reste_client_jour) || 0;
+  const resteVentesTotal = Number(s.reste_a_solder_ventes_total) || 0;
+  const resteVentesCount = Number(s.reste_a_solder_ventes_count) || 0;
+  const resteMensTotal = Number(s.reste_a_solder_mensualites_total) || 0;
+  const resteMensCount = Number(s.reste_a_solder_mensualites_count) || 0;
+  const resteGlobal = Number(s.reste_a_solder_global) || (resteVentesTotal + resteMensTotal);
+
   const partSupOrders = Number(s.part_commandes_fournisseurs) || 0;
   const nbSupOrders = Number(s.nb_commandes_fournisseurs_jour) || 0;
   const verseFourn = Number(s.verse_fournisseurs_jour) || 0;
@@ -8387,31 +8400,38 @@ function renderDailyCashSummary(s) {
   const achatTotal = Number(s.cout_achat_materiel_vendu) || 0;
   const transport = Number(s.frais_transport_jour) || 0;
   const depenses = Number(s.depenses_boutique_jour) || 0;
-  const restePotentiel = Number(s.reste_potentiel_caisse) || 0;
-  const netReel = Number(s.net_reel_caisse_jour) || 0;
+  const margeNetteJour = Number(s.marge_nette_ventes_jour !== undefined ? s.marge_nette_ventes_jour : s.reste_potentiel_caisse) || 0;
+  const netReelCaisse = Number(s.net_reel_caisse_jour) || 0;
 
+  const elEnc = document.getElementById('caisseSumEncaisse');
+  const elEncSub = document.getElementById('caisseSumEncaisseSub');
   const elSales = document.getElementById('caisseSumSales');
   const elSalesSub = document.getElementById('caisseSumSalesSub');
   const elSup = document.getElementById('caisseSumSupOrders');
   const elSupSub = document.getElementById('caisseSumSupOrdersSub');
   const elMat = document.getElementById('caisseSumMatCost');
   const elMatSub = document.getElementById('caisseSumMatCostSub');
-  const elTr = document.getElementById('caisseSumTransport');
-  const elTrSub = document.getElementById('caisseSumTransportSub');
-  const elPot = document.getElementById('caisseSumPotentialCash');
-  const elPotSub = document.getElementById('caisseSumPotentialCashSub');
+  const elRec = document.getElementById('caisseSumReceivables');
+  const elRecSub = document.getElementById('caisseSumReceivablesSub');
+  const elCash = document.getElementById('caisseSumPotentialCash');
+  const elCashSub = document.getElementById('caisseSumPotentialCashSub');
+  const elMarginBadge = document.getElementById('caisseSumMarginBadge');
+
+  if (elEnc) elEnc.innerText = `${encaisseTotal.toLocaleString()} FCFA`;
+  if (elEncSub) {
+    elEncSub.innerText = `Ventes : ${encaisseVentes.toLocaleString()} F • Mensualités : ${encaisseMensualites.toLocaleString()} F • Crédits : ${encaisseRelances.toLocaleString()} F`;
+  }
 
   if (elSales) elSales.innerText = `${ventes.toLocaleString()} FCFA`;
   if (elSalesSub) {
-    const parts = [`${nbVentes} vente(s)`, `Encaissé : ${encaisseVentes.toLocaleString()} F`];
-    if (resteClient > 0) parts.push(`Reste client : ${resteClient.toLocaleString()} F`);
-    if (encaisseRelances > 0) parts.push(`+ Reliquats : ${encaisseRelances.toLocaleString()} F`);
+    const parts = [`${nbVentes} vente(s)`, `Payé : ${encaisseVentes.toLocaleString()} F`];
+    if (resteClientJour > 0) parts.push(`Reste jour : ${resteClientJour.toLocaleString()} F`);
     elSalesSub.innerText = parts.join(' • ');
   }
 
-  if (elSup) elSup.innerText = `${partSupOrders.toLocaleString()} FCFA`;
+  if (elSup) elSup.innerText = `${(partSupOrders + transport).toLocaleString()} FCFA`;
   if (elSupSub) {
-    elSupSub.innerText = `${nbSupOrders} commande(s) • Versé fournisseurs : ${verseFourn.toLocaleString()} F`;
+    elSupSub.innerText = `${nbSupOrders} cmd (${partSupOrders.toLocaleString()} F) • Versé : ${verseFourn.toLocaleString()} F • Transport : ${transport.toLocaleString()} F`;
   }
 
   if (elMat) elMat.innerText = `${achatTotal.toLocaleString()} FCFA`;
@@ -8419,61 +8439,129 @@ function renderDailyCashSummary(s) {
     elMatSub.innerText = `Stock boutique : ${achatStock.toLocaleString()} F • Fournisseurs : ${partSupOrders.toLocaleString()} F`;
   }
 
-  if (elTr) elTr.innerText = `${transport.toLocaleString()} FCFA`;
-  if (elTrSub) {
-    elTrSub.innerText = depenses > 0
-      ? `Commandes : ${transport.toLocaleString()} F • Petites dépenses : ${depenses.toLocaleString()} F`
-      : 'Frais transport liés aux commandes du jour';
+  if (elRec) elRec.innerText = `${resteGlobal.toLocaleString()} FCFA`;
+  if (elRecSub) {
+    const parts = [];
+    parts.push(`${resteVentesCount} facture(s) : ${resteVentesTotal.toLocaleString()} F${resteClientJour > 0 ? ` (jour : ${resteClientJour.toLocaleString()} F)` : ''}`);
+    if (resteMensCount > 0) parts.push(`${resteMensCount} mensualité(s) : ${resteMensTotal.toLocaleString()} F`);
+    elRecSub.innerText = parts.join(' • ');
   }
 
-  if (elPot) {
-    if (caisseSummaryPrivacyHidden) {
-      elPot.innerText = '••••••';
-      elPot.style.color = '#0f766e';
-    } else {
-      const sign = restePotentiel > 0 ? '+' : '';
-      elPot.innerText = `${sign}${restePotentiel.toLocaleString()} FCFA`;
-      elPot.style.color = restePotentiel >= 0 ? '#0f766e' : '#dc2626';
-    }
+  // Carte 6 : Flux réel en caisse aujourd'hui (Encaissé - Versé fourn. - Transport - Dépenses)
+  // + Badge séparé clairement intitulé "Marge nette ventes jour" (Vendu - Achat matériel stock & usine - Transport - Dépenses)
+  if (elCash) {
+    const sign = netReelCaisse > 0 ? '+' : '';
+    elCash.innerText = `${sign}${netReelCaisse.toLocaleString()} FCFA`;
+    elCash.style.color = netReelCaisse >= 0 ? '#0f766e' : '#dc2626';
   }
-  if (elPotSub) {
+  if (elCashSub) {
+    const parts = [`Encaissé ${encaisseTotal.toLocaleString()}`];
+    if (verseFourn > 0) parts.push(`Fourn. -${verseFourn.toLocaleString()}`);
+    if (transport > 0) parts.push(`Transp. -${transport.toLocaleString()}`);
+    if (depenses > 0) parts.push(`Dép. -${depenses.toLocaleString()}`);
+    elCashSub.innerText = parts.join(' • ');
+  }
+  if (elMarginBadge) {
     if (caisseSummaryPrivacyHidden) {
-      elPotSub.innerText = 'Net réel actuel : ••••••';
+      elMarginBadge.innerHTML = 'Marge nette ventes jour : <strong>••••••</strong>';
     } else {
-      const depNote = depenses > 0 ? ` (après -${depenses.toLocaleString()} F dépenses)` : '';
-      elPotSub.innerText = `Net réel actuel : ${netReel.toLocaleString()} F${depNote}`;
+      const mSign = margeNetteJour >= 0 ? '+' : '';
+      elMarginBadge.innerHTML = `Marge nette ventes jour : <strong style="color:${margeNetteJour >= 0 ? '#0f766e' : '#dc2626'};">${mSign}${margeNetteJour.toLocaleString()} F</strong>`;
     }
   }
 
-  // Barre visuelle proportionnelle (si ventes > 0)
+  // Barre visuelle proportionnelle des encaissements / ventes du jour
   const wrap = document.getElementById('caisseSummaryBreakdownWrap');
   const segMat = document.getElementById('csbSegMat');
   const segTr = document.getElementById('csbSegTr');
   const segNet = document.getElementById('csbSegNet');
   const legend = document.getElementById('caisseSummaryLegend');
   if (wrap && segMat && segTr && segNet && legend) {
-    if (ventes > 0) {
+    if (encaisseTotal > 0 || ventes > 0) {
       wrap.style.display = 'block';
+      const baseRef = Math.max(encaisseTotal, ventes);
       const costTrAndExp = transport + depenses;
-      const posNet = Math.max(0, restePotentiel);
-      const denom = Math.max(ventes, achatTotal + costTrAndExp + posNet);
-      const pctMat = Math.round((achatTotal / denom) * 100);
+      const posCash = Math.max(0, netReelCaisse);
+      const denom = Math.max(baseRef, verseFourn + costTrAndExp + posCash);
+      const pctFourn = Math.round((verseFourn / denom) * 100);
       const pctTr = Math.round((costTrAndExp / denom) * 100);
-      const pctNet = Math.max(0, 100 - pctMat - pctTr);
-      segMat.style.width = `${pctMat}%`;
+      const pctCash = Math.max(0, 100 - pctFourn - pctTr);
+      segMat.style.width = `${pctFourn}%`;
       segTr.style.width = `${pctTr}%`;
-      segNet.style.width = `${pctNet}%`;
+      segNet.style.width = `${pctCash}%`;
 
-      const netLabel = caisseSummaryPrivacyHidden ? '••••••' : `${restePotentiel.toLocaleString()} F (${pctNet}%)`;
+      const marginTxt = caisseSummaryPrivacyHidden ? '••••••' : `${margeNetteJour >= 0 ? '+' : ''}${margeNetteJour.toLocaleString()} F`;
       legend.innerHTML = `
-        <span class="caisse-summary-legend-item"><span class="caisse-summary-dot" style="background:#7c3aed;"></span> Achat matériel vendu : <strong>${achatTotal.toLocaleString()} F (${pctMat}%)</strong></span>
+        <span class="caisse-summary-legend-item"><span class="caisse-summary-dot" style="background:#7c3aed;"></span> Versé fournisseurs : <strong>${verseFourn.toLocaleString()} F (${pctFourn}%)</strong></span>
         <span class="caisse-summary-legend-item"><span class="caisse-summary-dot" style="background:#ea580c;"></span> Transport &amp; dépenses : <strong>${costTrAndExp.toLocaleString()} F (${pctTr}%)</strong></span>
-        <span class="caisse-summary-legend-item"><span class="caisse-summary-dot" style="background:#0f766e;"></span> Reste potentiel caisse : <strong>${netLabel}</strong></span>
+        <span class="caisse-summary-legend-item"><span class="caisse-summary-dot" style="background:#0f766e;"></span> Reste en caisse : <strong>${netReelCaisse.toLocaleString()} F (${pctCash}%)</strong></span>
+        <span class="caisse-summary-legend-item" style="color:#0f766e;"><i class="fa-solid fa-chart-line"></i> Marge nette ventes (après coût stock ${achatStock.toLocaleString()} F) : <strong>${marginTxt}</strong></span>
       `;
     } else {
       wrap.style.display = 'none';
     }
   }
+}
+
+function renderCaissePendingBalances(list) {
+  const tbody = document.getElementById('tbodyCaissePendingBalances');
+  const badge = document.getElementById('caissePendingCountBadge');
+  const items = Array.isArray(list) ? list : [];
+  if (badge) {
+    const totalReste = items.reduce((s, it) => s + (Number(it.reste) || 0), 0);
+    badge.innerText = `${items.length} dossier(s) • ${totalReste.toLocaleString()} FCFA`;
+  }
+  if (!tbody) return;
+  if (items.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:14px; color:#059669;"><i class="fa-solid fa-circle-check"></i> Aucun client en attente de règlement — tous les comptes sont soldés !</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = items.map(it => {
+    const isSale = it.kind === 'sale';
+    const isMens = it.kind === 'mensualite';
+    const refHtml = isSale
+      ? renderSaleLink(it.id, it.ref)
+      : (it.sale_id ? renderSaleLink(it.sale_id, it.ref) : `<strong>${escapeDialogHtml(it.ref)}</strong>`);
+    const typeBadge = isMens
+      ? '<span class="status-pill purple" style="font-size:10.5px;">Plan Mensualités</span>'
+      : '<span class="status-pill amber" style="font-size:10.5px;">Facture / Avance</span>';
+    const todayPill = it.is_today ? ' <span class="status-pill blue" style="font-size:9.5px; padding:1px 5px;">Aujourd\'hui</span>' : '';
+    const dateStr = it.date ? new Date(it.date).toLocaleDateString('fr-FR') : '-';
+
+    const actionHtml = isSale
+      ? `<button type="button" class="btn btn-sm btn-success" style="padding:2px 7px; font-size:11px; margin-right:3px;" onclick="navigateTo('sale-detail', { id: '${escapeDialogHtml(it.id)}' })" title="Ouvrir la vente pour encaisser le reste">
+           <i class="fa-solid fa-hand-holding-dollar"></i> Encaisser
+         </button>
+         <button type="button" class="btn btn-sm" style="padding:2px 6px; font-size:11px; background:#16a34a; color:#fff;" onclick="sendSaleWhatsAppReminder('payment', '${escapeDialogHtml(it.id)}')" title="Envoyer un rappel WhatsApp au client">
+           <i class="fa-brands fa-whatsapp"></i>
+         </button>`
+      : (isMens
+          ? `<button type="button" class="btn btn-sm btn-primary" style="padding:2px 7px; font-size:11px;" onclick="navigateTo('mensualites')" title="Encaisser une tranche de mensualité">
+               <i class="fa-solid fa-piggy-bank"></i> Encaisser tranche
+             </button>`
+          : `<button type="button" class="btn btn-sm btn-success" style="padding:2px 7px; font-size:11px;" onclick="navigateTo('credits')" title="Ouvrir le suivi des crédits">
+               <i class="fa-solid fa-hand-holding-dollar"></i> Encaisser
+             </button>`);
+
+    return `
+      <tr class="clickable-detail-row" ondblclick="${isSale ? `navigateTo('sale-detail', { id: '${escapeDialogHtml(it.id)}' })` : (isMens ? `navigateTo('mensualites')` : `navigateTo('credits')`)}">
+        <td>
+          ${refHtml}${todayPill}
+          <div style="font-size:10.5px; color:#64748b;">${dateStr}${it.echeance ? ` • Éch. ${escapeDialogHtml(it.echeance)}` : ''}</div>
+        </td>
+        <td>
+          ${renderClientLink(it.client_id, it.client_name)}
+          ${it.client_phone ? `<div style="font-size:10.5px; color:#64748b;">${escapeDialogHtml(it.client_phone)}</div>` : ''}
+        </td>
+        <td>${typeBadge}</td>
+        <td style="text-align:right;">${Number(it.total || 0).toLocaleString()} F</td>
+        <td style="text-align:right; color:#059669; font-weight:600;">${Number(it.paye || 0).toLocaleString()} F</td>
+        <td style="text-align:right;"><strong style="color:#dc2626;">${Number(it.reste || 0).toLocaleString()} FCFA</strong></td>
+        <td style="text-align:center; white-space:nowrap;" onclick="event.stopPropagation()">${actionHtml}</td>
+      </tr>
+    `;
+  }).join('');
 }
 
 async function loadDailyCash() {
@@ -8483,6 +8571,7 @@ async function loadDailyCash() {
     if (res.todaySummary) {
       renderDailyCashSummary(res.todaySummary);
     }
+    renderCaissePendingBalances(res.pendingClientBalances || []);
     const active = res.activeSession;
     if (active) {
       document.getElementById('caisseSoldeOuverture').innerText = Number(active.solde_ouverture).toLocaleString() + " FCFA";
@@ -8529,13 +8618,14 @@ async function loadDailyCash() {
                 ? '<span class="status-pill amber">Mobile Money</span>' 
                 : `<span class="status-pill purple">${r.mode_paiement}</span>`);
 
+          const isMensReceipt = r.kind === 'mensualite';
           const tr = document.createElement('tr');
           tr.className = 'clickable-detail-row';
-          tr.title = 'Double-cliquer pour ouvrir la fiche complète de la vente';
-          tr.ondblclick = () => navigateTo('sale-detail', { id: r.id || r.invoice_number });
+          tr.title = isMensReceipt ? 'Double-cliquer pour ouvrir les Plans Mensualités' : 'Double-cliquer pour ouvrir la fiche complète de la vente';
+          tr.ondblclick = () => isMensReceipt ? navigateTo('mensualites') : navigateTo('sale-detail', { id: r.id || r.invoice_number });
           tr.innerHTML = `
             <td>${r.date ? new Date(r.date).toLocaleTimeString('fr-FR', {hour:'2-digit', minute:'2-digit'}) : '-'}</td>
-            <td>${renderSaleLink(r.id || r.invoice_number, r.invoice_number)}</td>
+            <td>${isMensReceipt ? `<a href="#mensualites" class="entity-inline-link" onclick="event.stopPropagation(); navigateTo('mensualites'); return false;">${escapeDialogHtml(r.invoice_number)}</a>` : renderSaleLink(r.id || r.invoice_number, r.invoice_number)}</td>
             <td>${renderClientLink(r.client_id, r.client_name || 'Client Comptoir')}</td>
             <td>${modeBadge}</td>
             <td style="text-align:right;"><strong style="color:#059669;">+${Number(r.montant_paye).toLocaleString()} FCFA</strong></td>

@@ -4278,6 +4278,8 @@ app.get('/api/cash/status', (req, res) => {
   const allExpenses = DB.getCashExpenses();
   const sales = DB.getSales();
   const supplierOrders = DB.getSupplierOrders();
+  const customerOrders = DB.getCustomerOrders();
+  const clientCredits = DB.getClientCredits();
   const products = DB.getProducts();
   const allUsers = DB.getUsers();
 
@@ -4289,7 +4291,7 @@ app.get('/api/cash/status', (req, res) => {
   const todaySaleIds = new Set(todaySales.map(s => s.id));
   const todaySaleInvs = new Set(todaySales.map(s => s.invoice_number).filter(Boolean));
 
-  // Synthèse financière de la journée (Ventes, Commandes fournisseurs, Achat matériel, Transport, Reste potentiel)
+  // Synthèse financière de la journée (Encaissé, Vendu, Commandes fournisseurs, Achat matériel, Transport, Restes à solder, Reste en caisse & Marge)
   let ventesJourTtc = 0;
   let encaisseVentesJour = 0;
   let resteClientJour = 0;
@@ -4345,15 +4347,113 @@ app.get('/api/cash/status', (req, res) => {
     });
   });
 
-  // Encaissements supplémentaires reçus aujourd'hui sur des ventes de jours antérieurs
+  // Encaissements supplémentaires reçus aujourd'hui :
+  // 1) Règlements de crédits / reliquats sur des ventes antérieures
   let encaisseRelancesJour = 0;
+  const extraTodayReceipts = [];
+  const countedSalePaymentIds = new Set();
   sales.forEach(s => {
     if (!s || todaySaleIds.has(s.id)) return;
     (s.paiements_client || []).forEach(p => {
-      if (p && p.date && String(p.date).startsWith(todayStr)) {
-        encaisseRelancesJour += Number(p.montant) || 0;
+      if (p && p.date && String(p.date).startsWith(todayStr) && Number(p.montant) > 0) {
+        const amt = Number(p.montant) || 0;
+        encaisseRelancesJour += amt;
+        countedSalePaymentIds.add(s.id);
+        const uName = p.user_name || s.vendeur_name || 'Boutique';
+        extraTodayReceipts.push({
+          id: s.id,
+          invoice_number: s.invoice_number,
+          date: p.date,
+          client_id: s.client ? s.client.id : '',
+          client_name: s.client ? s.client.name : 'Client',
+          mode_paiement: p.mode || 'especes',
+          montant_paye: amt,
+          type_vente: 'Règlement Reliquat / Crédit',
+          kind: 'sale_payment',
+          vendeuse: uName,
+          vendeur_name: uName,
+          vendeur_code: p.user_code || resolveUserAcronym(p.user_id || uName, allUsers)
+        });
       }
     });
+  });
+  // Crédits clients non liés à une vente qui auraient eu un versement aujourd'hui
+  clientCredits.forEach(c => {
+    if (!c) return;
+    if (c.sale_id && (todaySaleIds.has(c.sale_id) || countedSalePaymentIds.has(c.sale_id))) return;
+    (c.versements || []).forEach(v => {
+      if (v && v.date && String(v.date).startsWith(todayStr) && Number(v.montant) > 0) {
+        const amt = Number(v.montant) || 0;
+        encaisseRelancesJour += amt;
+        extraTodayReceipts.push({
+          id: c.sale_id || c.id,
+          invoice_number: c.invoice_number || c.id,
+          date: v.date,
+          client_id: c.client_id || '',
+          client_name: c.client_name || 'Client',
+          mode_paiement: v.mode || 'especes',
+          montant_paye: amt,
+          type_vente: 'Règlement Crédit Client',
+          kind: 'credit_payment',
+          vendeuse: 'Boutique',
+          vendeur_name: 'Boutique',
+          vendeur_code: 'BQ'
+        });
+      }
+    });
+  });
+
+  // 2) Versements de Mensualités / Plans d'épargne matériaux encaissés aujourd'hui
+  let encaisseMensualitesJour = 0;
+  let nbMensualitesJour = 0;
+  customerOrders.forEach(ord => {
+    if (!ord) return;
+    const vers = Array.isArray(ord.versements) ? ord.versements : [];
+    if (vers.length > 0) {
+      vers.forEach(v => {
+        if (v && v.date && String(v.date).startsWith(todayStr) && Number(v.montant) > 0) {
+          const amt = Number(v.montant) || 0;
+          encaisseMensualitesJour += amt;
+          nbMensualitesJour++;
+          const uName = v.encaisse_par || ord.created_by || 'Boutique';
+          extraTodayReceipts.push({
+            id: ord.id,
+            invoice_number: ord.order_number || ord.id,
+            date: v.date,
+            client_id: ord.client ? ord.client.id : '',
+            client_name: ord.client ? ord.client.name : 'Client',
+            mode_paiement: v.mode || 'especes',
+            montant_paye: amt,
+            type_vente: ord.type_commande === 'PLAN_EPARGNE_MENSUALITES'
+              ? `Mensualité (Tranche #${v.numero_tranche || 1})`
+              : `Avance Commande (${ord.order_number})`,
+            kind: 'mensualite',
+            vendeuse: uName,
+            vendeur_name: uName,
+            vendeur_code: resolveUserAcronym(uName, allUsers)
+          });
+        }
+      });
+    } else if (ord.date_commande && String(ord.date_commande).startsWith(todayStr) && Number(ord.acompte_verse) > 0) {
+      const amt = Number(ord.acompte_verse) || 0;
+      encaisseMensualitesJour += amt;
+      nbMensualitesJour++;
+      const uName = ord.created_by || 'Boutique';
+      extraTodayReceipts.push({
+        id: ord.id,
+        invoice_number: ord.order_number || ord.id,
+        date: ord.date_commande,
+        client_id: ord.client ? ord.client.id : '',
+        client_name: ord.client ? ord.client.name : 'Client',
+        mode_paiement: (ord.acompte_reglement && ord.acompte_reglement.mode) || 'especes',
+        montant_paye: amt,
+        type_vente: ord.type_commande === 'PLAN_EPARGNE_MENSUALITES' ? 'Acompte Plan Mensualités' : 'Acompte Commande',
+        kind: 'mensualite',
+        vendeuse: uName,
+        vendeur_name: uName,
+        vendeur_code: resolveUserAcronym(uName, allUsers)
+      });
+    }
   });
 
   // Commandes fournisseurs de la journée (avances versées aujourd'hui + transport)
@@ -4383,13 +4483,100 @@ app.get('/api/cash/status', (req, res) => {
     });
   });
 
+  // Suivi consolidé des Restes à Solder Clients (toutes factures non soldées + crédits + plans mensualités actifs)
+  const pendingClientBalances = [];
+  const seenUnpaidSaleIds = new Set();
+  let resteASolderVentesTotal = 0;
+  let resteASolderVentesCount = 0;
+  let resteASolderMensualitesTotal = 0;
+  let resteASolderMensualitesCount = 0;
+
+  sales.forEach(s => {
+    if (!s) return;
+    const tot = Number(s.total_ttc) || 0;
+    const paid = (s.reglement && s.reglement.montant_paye !== undefined) ? Number(s.reglement.montant_paye) : tot;
+    const rest = (s.reglement && s.reglement.montant_credit !== undefined) ? Number(s.reglement.montant_credit) : Math.max(0, tot - paid);
+    if (rest > 0) {
+      seenUnpaidSaleIds.add(s.id);
+      resteASolderVentesTotal += rest;
+      resteASolderVentesCount++;
+      pendingClientBalances.push({
+        kind: 'sale',
+        id: s.id,
+        ref: s.invoice_number || s.id,
+        date: s.date,
+        is_today: Boolean(s.date && String(s.date).startsWith(todayStr)),
+        client_id: s.client ? s.client.id : '',
+        client_name: s.client ? s.client.name : 'Client',
+        client_phone: s.client ? (s.client.phone || '') : '',
+        total: tot,
+        paye: paid,
+        reste: rest,
+        echeance: (s.reglement && s.reglement.date_echeance) || ''
+      });
+    }
+  });
+
+  clientCredits.forEach(c => {
+    if (!c || c.statut === 'SOLDE') return;
+    if (c.sale_id && seenUnpaidSaleIds.has(c.sale_id)) return;
+    const rest = Number(c.solde_restant_du) || 0;
+    if (rest > 0) {
+      resteASolderVentesTotal += rest;
+      resteASolderVentesCount++;
+      pendingClientBalances.push({
+        kind: 'credit',
+        id: c.id,
+        sale_id: c.sale_id || '',
+        ref: c.invoice_number || c.id,
+        date: c.date_creation,
+        is_today: Boolean(c.date_creation && String(c.date_creation).startsWith(todayStr)),
+        client_id: c.client_id || '',
+        client_name: c.client_name || 'Client',
+        client_phone: c.client_phone || '',
+        total: Number(c.montant_total_facture) || rest,
+        paye: Number(c.montant_solde) || 0,
+        reste: rest,
+        echeance: c.date_echeance || ''
+      });
+    }
+  });
+
+  customerOrders.forEach(ord => {
+    if (!ord || ord.statut === 'LIVRE_ET_SOLDE' || ord.statut === 'ANNULEE') return;
+    const rest = Number(ord.solde_restant) || 0;
+    if (rest > 0) {
+      resteASolderMensualitesTotal += rest;
+      resteASolderMensualitesCount++;
+      pendingClientBalances.push({
+        kind: 'mensualite',
+        id: ord.id,
+        ref: ord.order_number || ord.id,
+        date: ord.date_commande,
+        is_today: Boolean(ord.date_commande && String(ord.date_commande).startsWith(todayStr)),
+        client_id: ord.client ? ord.client.id : '',
+        client_name: ord.client ? ord.client.name : 'Client',
+        client_phone: ord.client ? (ord.client.phone || '') : '',
+        total: Number(ord.total_ttc) || 0,
+        paye: Number(ord.cumul_versements !== undefined ? ord.cumul_versements : ord.acompte_verse) || 0,
+        reste: rest,
+        echeance: ord.date_livraison_prevue || ''
+      });
+    }
+  });
+
+  pendingClientBalances.sort((a, b) => {
+    if (a.is_today !== b.is_today) return a.is_today ? -1 : 1;
+    return (b.reste || 0) - (a.reste || 0);
+  });
+
   const depensesBoutiqueJour = todayExpenses.reduce((sum, e) => sum + (Number(e.montant) || 0), 0);
   const partCommandesFournisseurs = coutAchatCommandesVendu;
   const coutAchatMaterielVendu = coutAchatStockVendu + coutAchatCommandesVendu;
-  const encaisseTotalJour = encaisseVentesJour + encaisseRelancesJour;
-  // Reste potentiel en caisse (marge nette de la journée après coût matériel, commandes fournisseurs, transport et petites dépenses)
-  const restePotentielCaisse = ventesJourTtc - coutAchatMaterielVendu - fraisTransportJour - depensesBoutiqueJour;
-  // Net réel actuel en caisse sur les flux physiques du jour
+  const encaisseTotalJour = encaisseVentesJour + encaisseRelancesJour + encaisseMensualitesJour;
+  // Marge nette potentielle sur les ventes du jour (Vendu - Achat matériel stock & usine - Transport - Petites dépenses)
+  const margeNetteVentesJour = ventesJourTtc - coutAchatMaterielVendu - fraisTransportJour - depensesBoutiqueJour;
+  // Reste réel en caisse issu des flux physiques du jour (Encaissé total - Versé fournisseurs - Transport - Petites dépenses)
   const netReelCaisseJour = encaisseTotalJour - verseFournisseursJour - fraisTransportJour - depensesBoutiqueJour;
 
   const todaySummary = {
@@ -4398,8 +4585,15 @@ app.get('/api/cash/status', (req, res) => {
     ventes_jour_ttc: ventesJourTtc,
     encaisse_ventes_jour: encaisseVentesJour,
     encaisse_relances_jour: encaisseRelancesJour,
+    encaisse_mensualites_jour: encaisseMensualitesJour,
+    nb_mensualites_jour: nbMensualitesJour,
     encaisse_total_jour: encaisseTotalJour,
     reste_client_jour: resteClientJour,
+    reste_a_solder_ventes_total: resteASolderVentesTotal,
+    reste_a_solder_ventes_count: resteASolderVentesCount,
+    reste_a_solder_mensualites_total: resteASolderMensualitesTotal,
+    reste_a_solder_mensualites_count: resteASolderMensualitesCount,
+    reste_a_solder_global: resteASolderVentesTotal + resteASolderMensualitesTotal,
     part_commandes_fournisseurs: partCommandesFournisseurs,
     total_commandes_fournisseurs_jour: totalCommandesFournisseursCreesJour,
     nb_commandes_fournisseurs_jour: ordersLinkedToTodaySales.length || uniqueTodayOrders.length,
@@ -4408,37 +4602,47 @@ app.get('/api/cash/status', (req, res) => {
     cout_achat_materiel_vendu: coutAchatMaterielVendu,
     frais_transport_jour: fraisTransportJour,
     depenses_boutique_jour: depensesBoutiqueJour,
-    reste_potentiel_caisse: restePotentielCaisse,
+    reste_potentiel_caisse: margeNetteVentesJour,
+    marge_nette_ventes_jour: margeNetteVentesJour,
     net_reel_caisse_jour: netReelCaisseJour
   };
 
-  // Encaissements et règlements enregistrés aujourd'hui (Ventes comptoir, acomptes et crédits)
-  const todayReceipts = todaySales
-    .map(s => {
-      const sellerName = s.vendeur_name || s.caissier_name || s.vendeuse_name || 'Boutique';
-      const sellerCode = s.vendeur_code || s.caissier_code || resolveUserAcronym(s.vendeur_id || sellerName, allUsers);
-      const paidAmt = (s.reglement && s.reglement.montant_paye !== undefined)
-        ? Number(s.reglement.montant_paye)
-        : Number(s.montant_paye !== undefined ? s.montant_paye : s.total_ttc);
-      return {
-        id: s.id,
-        invoice_number: s.invoice_number,
-        date: s.date,
-        client_id: s.client ? s.client.id : '',
-        client_name: s.client ? s.client.name : "Client Comptoir",
-        mode_paiement: (s.reglement && s.reglement.mode) || s.mode_paiement || 'especes',
-        montant_paye: paidAmt || 0,
-        type_vente: (s.is_credit || s.type_vente === 'credit')
-          ? 'Acompte Vente à Crédit'
-          : (s.has_backorder ? 'Vente Mixte / Commande' : 'Vente Directe Comptoir'),
-        vendeuse: sellerName,
-        vendeur_name: sellerName,
-        vendeur_code: sellerCode
-      };
-    })
-    .reverse();
+  // Encaissements et règlements enregistrés aujourd'hui (Ventes comptoir, acomptes, crédits et mensualités)
+  const todaySaleReceipts = todaySales.map(s => {
+    const sellerName = s.vendeur_name || s.caissier_name || s.vendeuse_name || 'Boutique';
+    const sellerCode = s.vendeur_code || s.caissier_code || resolveUserAcronym(s.vendeur_id || sellerName, allUsers);
+    const paidAmt = (s.reglement && s.reglement.montant_paye !== undefined)
+      ? Number(s.reglement.montant_paye)
+      : Number(s.montant_paye !== undefined ? s.montant_paye : s.total_ttc);
+    const restAmt = (s.reglement && s.reglement.montant_credit !== undefined)
+      ? Number(s.reglement.montant_credit)
+      : Math.max(0, (Number(s.total_ttc) || 0) - paidAmt);
+    return {
+      id: s.id,
+      invoice_number: s.invoice_number,
+      date: s.date,
+      client_id: s.client ? s.client.id : '',
+      client_name: s.client ? s.client.name : "Client Comptoir",
+      mode_paiement: (s.reglement && s.reglement.mode) || s.mode_paiement || 'especes',
+      montant_paye: paidAmt || 0,
+      reste_a_payer: restAmt,
+      kind: 'sale',
+      type_vente: restAmt > 0
+        ? (paidAmt > 0 ? `Avance (Reste ${restAmt.toLocaleString()} F)` : `Payer plus tard (${restAmt.toLocaleString()} F)`)
+        : (s.has_backorder ? 'Vente Mixte / Commande' : 'Vente Directe Comptoir'),
+      vendeuse: sellerName,
+      vendeur_name: sellerName,
+      vendeur_code: sellerCode
+    };
+  });
 
-  res.json({ success: true, activeSession: active, todayExpenses, todayReceipts, todaySummary });
+  const todayReceipts = [...todaySaleReceipts, ...extraTodayReceipts].sort((a, b) => {
+    const ta = a.date ? new Date(a.date).getTime() : 0;
+    const tb = b.date ? new Date(b.date).getTime() : 0;
+    return tb - ta;
+  });
+
+  res.json({ success: true, activeSession: active, todayExpenses, todayReceipts, todaySummary, pendingClientBalances });
 });
 
 app.post('/api/cash/open', (req, res) => {
