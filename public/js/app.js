@@ -682,6 +682,11 @@ async function submitLoginForm(e) {
       canSwitchProfile = Boolean(data.canSwitchProfile);
       activePreviewRole = null;
       try { sessionStorage.removeItem('gm_admin_preview_role'); } catch (_) {}
+      // Réinitialiser le hash à la connexion afin d'ouvrir directement la page d'accueil du profil (Caisse du Jour)
+      try {
+        if (history.replaceState) history.replaceState(null, '', window.location.pathname + window.location.search);
+        else window.location.hash = '';
+      } catch (_) {}
       document.getElementById('loginPasswordInput').value = '';
       document.body.classList.remove('auth-locked');
       updateImpersonationBanner();
@@ -2201,18 +2206,37 @@ function computeSaleFinancialsClient(sale, linkedOrders = null) {
     : (Array.isArray(supplierOrdersList) ? supplierOrdersList.filter(o => o.sale_id === sale.id || o.invoice_number === sale.invoice_number) : []);
 
   let coutAchat = 0;
+  let coutAchatStock = 0;
+  let coutAchatCommandes = 0;
   items.forEach(it => {
+    if (!it || it.is_prestation) return;
     const qty = Number(it.quantite) || 0;
     const unitBuy = getItemUnitPurchaseCost(it);
-    coutAchat += Math.round(unitBuy * qty);
+    const lineCost = Math.round(unitBuy * qty);
+    coutAchat += lineCost;
+    const isSupItem = Boolean(
+      it.supplier_order_id ||
+      it.supplier_order_number ||
+      String(it.statut_livraison || '').toUpperCase() === 'A_COMMANDER' ||
+      String(it.statut_livraison || '').toUpperCase() === 'COMMANDE' ||
+      Number(it.quantite_a_commander || 0) > 0
+    );
+    if (isSupItem) coutAchatCommandes += lineCost;
+    else coutAchatStock += lineCost;
   });
   const ordersPurchaseSum = orders.reduce((acc, o) => acc + (Number(o.total_ht) || 0), 0);
-  if (coutAchat === 0 && ordersPurchaseSum > 0) coutAchat = ordersPurchaseSum;
+  if (coutAchat === 0 && ordersPurchaseSum > 0) {
+    coutAchat = ordersPurchaseSum;
+    coutAchatCommandes = ordersPurchaseSum;
+  }
 
   const fraisTransport = orders.reduce((acc, o) => acc + (Number(o.frais_transport) || 0), 0);
   const coutAchatAvecTransport = coutAchat + fraisTransport;
   const verseFournisseurs = orders.reduce((acc, o) => acc + (Number(o.montant_avance_verse) || 0), 0);
   const margePotentielle = totalVente - coutAchatAvecTransport;
+  // Marge matérialisée : lorsque la vente est soldée par le client, la marge réalisée est exactement la marge nette (Total vente - Achat stock - Achat commandes - Transport).
+  // Tant que le client n'a pas soldé, elle reste en attente et on suit le net actuel en caisse (encaissé client - versé fournisseurs - transport).
+  const margeMaterialisee = resteClient <= 0 ? margePotentielle : null;
   const netEnCaisse = montantPayeClient - verseFournisseurs - fraisTransport;
 
   let deliveredCount = 0;
@@ -2232,10 +2256,13 @@ function computeSaleFinancialsClient(sale, linkedOrders = null) {
     montantPayeClient,
     resteClient,
     coutAchat,
+    coutAchatStock,
+    coutAchatCommandes,
     fraisTransport,
     coutAchatAvecTransport,
     verseFournisseurs,
     margePotentielle,
+    margeMaterialisee,
     netEnCaisse,
     linkedOrders: orders,
     deliveredCount,
@@ -3627,6 +3654,9 @@ function applyRolePermissions() {
     if (secFinance) secFinance.style.display = anyFin ? 'block' : 'none';
   }
 
+  // Appliquer l'ordre d'affichage Caisse du Jour selon le profil (Manager/Admin vs Employé)
+  applyCaisseRoleLayout();
+
   // Espace Commercial personnel vs Gestion globale des commerciaux
   const personalView = document.getElementById('commercialPersonalView');
   const globalHeader = document.getElementById('commerciauxGlobalHeader');
@@ -4500,13 +4530,13 @@ function navigateTo(route, params = {}) {
 function handleAppRouting() {
   const fullHash = (window.location.hash || '').replace('#', '').trim();
   if (!fullHash) {
-    // Par défaut : page d'accueil = Vendre (ou Espace Commercial pour un commercial)
+    // Page d'accueil à la connexion : Caisse du Jour (Admin / Directeur / Associé / Employé), ou Espace Commercial pour un commercial
     if (currentUser && getEffectiveViewRole() === 'commercial') {
       navigateTo('commerciaux');
-    } else if (canAccessTab('tab-pos')) {
-      navigateTo('ventes');
     } else if (canAccessTab('tab-caisse')) {
       navigateTo('caisse');
+    } else if (canAccessTab('tab-pos')) {
+      navigateTo('ventes');
     } else {
       navigateTo('stock');
     }
@@ -4697,7 +4727,7 @@ function handleAppRouting() {
       if (document.getElementById(routePart)) {
         switchTab(routePart);
       } else {
-        switchTab(canAccessTab('tab-pos') ? 'tab-pos' : 'tab-caisse');
+        switchTab(canAccessTab('tab-caisse') ? 'tab-caisse' : 'tab-pos');
       }
       break;
   }
@@ -8307,9 +8337,152 @@ async function submitLossRecord() {
 // ====================================================================
 // 5. ÉCRAN 4 : CAISSE & AVOIRS CLIENTS (GESCOM p. 16)
 // ====================================================================
+let lastDailyCashSummary = null;
+let caisseSummaryPrivacyHidden = false;
+
+function applyCaisseRoleLayout() {
+  const stack = document.getElementById('caisseMainStack');
+  if (!stack) return;
+  const role = typeof getEffectiveViewRole === 'function' ? getEffectiveViewRole() : (currentUser ? currentUser.role : 'employe');
+  const isEmployeView = (role === 'employe');
+  stack.classList.toggle('caisse-role-employe', isEmployeView);
+  stack.classList.toggle('caisse-role-manager', !isEmployeView);
+}
+
+function toggleCaisseSummaryPrivacy() {
+  caisseSummaryPrivacyHidden = !caisseSummaryPrivacyHidden;
+  const btn = document.getElementById('btnToggleCaisseSummaryEye');
+  const lbl = document.getElementById('caisseSummaryEyeLabel');
+  if (btn) {
+    const ic = btn.querySelector('i');
+    if (ic) ic.className = caisseSummaryPrivacyHidden ? 'fa-solid fa-eye' : 'fa-solid fa-eye-slash';
+  }
+  if (lbl) lbl.innerText = caisseSummaryPrivacyHidden ? 'Afficher marge' : 'Masquer marge';
+  if (lastDailyCashSummary) renderDailyCashSummary(lastDailyCashSummary);
+}
+
+function renderDailyCashSummary(s) {
+  if (!s) return;
+  lastDailyCashSummary = s;
+
+  const dateBadge = document.getElementById('caisseSummaryDateBadge');
+  if (dateBadge) {
+    try {
+      const d = s.date ? new Date(s.date + 'T12:00:00') : new Date();
+      dateBadge.innerText = d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' });
+    } catch (_) {
+      dateBadge.innerText = s.date || "Aujourd'hui";
+    }
+  }
+
+  const ventes = Number(s.ventes_jour_ttc) || 0;
+  const nbVentes = Number(s.nb_ventes_jour) || 0;
+  const encaisseVentes = Number(s.encaisse_ventes_jour) || 0;
+  const encaisseRelances = Number(s.encaisse_relances_jour) || 0;
+  const resteClient = Number(s.reste_client_jour) || 0;
+  const partSupOrders = Number(s.part_commandes_fournisseurs) || 0;
+  const nbSupOrders = Number(s.nb_commandes_fournisseurs_jour) || 0;
+  const verseFourn = Number(s.verse_fournisseurs_jour) || 0;
+  const achatStock = Number(s.cout_achat_stock_vendu) || 0;
+  const achatTotal = Number(s.cout_achat_materiel_vendu) || 0;
+  const transport = Number(s.frais_transport_jour) || 0;
+  const depenses = Number(s.depenses_boutique_jour) || 0;
+  const restePotentiel = Number(s.reste_potentiel_caisse) || 0;
+  const netReel = Number(s.net_reel_caisse_jour) || 0;
+
+  const elSales = document.getElementById('caisseSumSales');
+  const elSalesSub = document.getElementById('caisseSumSalesSub');
+  const elSup = document.getElementById('caisseSumSupOrders');
+  const elSupSub = document.getElementById('caisseSumSupOrdersSub');
+  const elMat = document.getElementById('caisseSumMatCost');
+  const elMatSub = document.getElementById('caisseSumMatCostSub');
+  const elTr = document.getElementById('caisseSumTransport');
+  const elTrSub = document.getElementById('caisseSumTransportSub');
+  const elPot = document.getElementById('caisseSumPotentialCash');
+  const elPotSub = document.getElementById('caisseSumPotentialCashSub');
+
+  if (elSales) elSales.innerText = `${ventes.toLocaleString()} FCFA`;
+  if (elSalesSub) {
+    const parts = [`${nbVentes} vente(s)`, `Encaissé : ${encaisseVentes.toLocaleString()} F`];
+    if (resteClient > 0) parts.push(`Reste client : ${resteClient.toLocaleString()} F`);
+    if (encaisseRelances > 0) parts.push(`+ Reliquats : ${encaisseRelances.toLocaleString()} F`);
+    elSalesSub.innerText = parts.join(' • ');
+  }
+
+  if (elSup) elSup.innerText = `${partSupOrders.toLocaleString()} FCFA`;
+  if (elSupSub) {
+    elSupSub.innerText = `${nbSupOrders} commande(s) • Versé fournisseurs : ${verseFourn.toLocaleString()} F`;
+  }
+
+  if (elMat) elMat.innerText = `${achatTotal.toLocaleString()} FCFA`;
+  if (elMatSub) {
+    elMatSub.innerText = `Stock boutique : ${achatStock.toLocaleString()} F • Fournisseurs : ${partSupOrders.toLocaleString()} F`;
+  }
+
+  if (elTr) elTr.innerText = `${transport.toLocaleString()} FCFA`;
+  if (elTrSub) {
+    elTrSub.innerText = depenses > 0
+      ? `Commandes : ${transport.toLocaleString()} F • Petites dépenses : ${depenses.toLocaleString()} F`
+      : 'Frais transport liés aux commandes du jour';
+  }
+
+  if (elPot) {
+    if (caisseSummaryPrivacyHidden) {
+      elPot.innerText = '••••••';
+      elPot.style.color = '#0f766e';
+    } else {
+      const sign = restePotentiel > 0 ? '+' : '';
+      elPot.innerText = `${sign}${restePotentiel.toLocaleString()} FCFA`;
+      elPot.style.color = restePotentiel >= 0 ? '#0f766e' : '#dc2626';
+    }
+  }
+  if (elPotSub) {
+    if (caisseSummaryPrivacyHidden) {
+      elPotSub.innerText = 'Net réel actuel : ••••••';
+    } else {
+      const depNote = depenses > 0 ? ` (après -${depenses.toLocaleString()} F dépenses)` : '';
+      elPotSub.innerText = `Net réel actuel : ${netReel.toLocaleString()} F${depNote}`;
+    }
+  }
+
+  // Barre visuelle proportionnelle (si ventes > 0)
+  const wrap = document.getElementById('caisseSummaryBreakdownWrap');
+  const segMat = document.getElementById('csbSegMat');
+  const segTr = document.getElementById('csbSegTr');
+  const segNet = document.getElementById('csbSegNet');
+  const legend = document.getElementById('caisseSummaryLegend');
+  if (wrap && segMat && segTr && segNet && legend) {
+    if (ventes > 0) {
+      wrap.style.display = 'block';
+      const costTrAndExp = transport + depenses;
+      const posNet = Math.max(0, restePotentiel);
+      const denom = Math.max(ventes, achatTotal + costTrAndExp + posNet);
+      const pctMat = Math.round((achatTotal / denom) * 100);
+      const pctTr = Math.round((costTrAndExp / denom) * 100);
+      const pctNet = Math.max(0, 100 - pctMat - pctTr);
+      segMat.style.width = `${pctMat}%`;
+      segTr.style.width = `${pctTr}%`;
+      segNet.style.width = `${pctNet}%`;
+
+      const netLabel = caisseSummaryPrivacyHidden ? '••••••' : `${restePotentiel.toLocaleString()} F (${pctNet}%)`;
+      legend.innerHTML = `
+        <span class="caisse-summary-legend-item"><span class="caisse-summary-dot" style="background:#7c3aed;"></span> Achat matériel vendu : <strong>${achatTotal.toLocaleString()} F (${pctMat}%)</strong></span>
+        <span class="caisse-summary-legend-item"><span class="caisse-summary-dot" style="background:#ea580c;"></span> Transport &amp; dépenses : <strong>${costTrAndExp.toLocaleString()} F (${pctTr}%)</strong></span>
+        <span class="caisse-summary-legend-item"><span class="caisse-summary-dot" style="background:#0f766e;"></span> Reste potentiel caisse : <strong>${netLabel}</strong></span>
+      `;
+    } else {
+      wrap.style.display = 'none';
+    }
+  }
+}
+
 async function loadDailyCash() {
+  applyCaisseRoleLayout();
   const res = await api('/api/cash/status');
   if (res.success) {
+    if (res.todaySummary) {
+      renderDailyCashSummary(res.todaySummary);
+    }
     const active = res.activeSession;
     if (active) {
       document.getElementById('caisseSoldeOuverture').innerText = Number(active.solde_ouverture).toLocaleString() + " FCFA";
@@ -16499,8 +16672,13 @@ function renderSaleDetailPage(sale, linkedOrders = []) {
   }
   if (elBuy) elBuy.innerText = `${(fin.coutAchatAvecTransport || fin.coutAchat).toLocaleString()} FCFA`;
   if (elSupPaid) {
-    const trPart = fin.fraisTransport > 0 ? ` • Transport : ${fin.fraisTransport.toLocaleString()} F` : '';
-    elSupPaid.innerText = `Versé fournisseurs : ${fin.verseFournisseurs.toLocaleString()} F${trPart}`;
+    const parts = [];
+    if (fin.coutAchatStock > 0 && fin.coutAchatCommandes > 0) {
+      parts.push(`Stock : ${fin.coutAchatStock.toLocaleString()} F • Usine : ${fin.coutAchatCommandes.toLocaleString()} F`);
+    }
+    parts.push(`Versé fournisseurs : ${fin.verseFournisseurs.toLocaleString()} F`);
+    if (fin.fraisTransport > 0) parts.push(`Transport : ${fin.fraisTransport.toLocaleString()} F`);
+    elSupPaid.innerText = parts.join(' • ');
   }
   if (elMargin) {
     if (marginPrivacyHidden) {
@@ -16513,10 +16691,17 @@ function renderSaleDetailPage(sale, linkedOrders = []) {
     }
   }
   if (elNetCash) {
-    const matLabel = fin.resteClient === 0 ? 'Marge matérialisée' : 'Net actuel en caisse';
-    elNetCash.innerText = marginPrivacyHidden
-      ? `${matLabel} : ••••••`
-      : `${matLabel} : ${fin.netEnCaisse.toLocaleString()} FCFA`;
+    if (fin.resteClient <= 0) {
+      const matVal = fin.margeMaterialisee !== null ? fin.margeMaterialisee : fin.margePotentielle;
+      const matSign = matVal >= 0 ? '+' : '';
+      elNetCash.innerText = marginPrivacyHidden
+        ? 'Marge matérialisée : ••••••'
+        : `Marge matérialisée : ${matSign}${matVal.toLocaleString()} FCFA`;
+    } else {
+      elNetCash.innerText = marginPrivacyHidden
+        ? 'Net actuel en caisse : ••••••'
+        : `Net actuel en caisse : ${fin.netEnCaisse.toLocaleString()} FCFA`;
+    }
   }
   updateMarginPrivacyEyeIcons();
 

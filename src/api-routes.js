@@ -4275,15 +4275,145 @@ app.get('/api/cash/status', (req, res) => {
 
   const sessions = DB.getCashSessions();
   const active = sessions.find(s => s.statut === 'OUVERTE') || null;
-  const expenses = DB.getCashExpenses();
-
-  // Encaissements et règlements enregistrés aujourd'hui (Ventes comptoir, acomptes et crédits)
+  const allExpenses = DB.getCashExpenses();
   const sales = DB.getSales();
+  const supplierOrders = DB.getSupplierOrders();
+  const products = DB.getProducts();
   const allUsers = DB.getUsers();
+
   const now = new Date();
   const todayStr = now.toISOString().split('T')[0];
-  const todayReceipts = sales
-    .filter(s => s.date && s.date.startsWith(todayStr))
+
+  const todayExpenses = allExpenses.filter(e => e && e.date && String(e.date).startsWith(todayStr));
+  const todaySales = sales.filter(s => s && s.date && String(s.date).startsWith(todayStr));
+  const todaySaleIds = new Set(todaySales.map(s => s.id));
+  const todaySaleInvs = new Set(todaySales.map(s => s.invoice_number).filter(Boolean));
+
+  // Synthèse financière de la journée (Ventes, Commandes fournisseurs, Achat matériel, Transport, Reste potentiel)
+  let ventesJourTtc = 0;
+  let encaisseVentesJour = 0;
+  let resteClientJour = 0;
+  let coutAchatStockVendu = 0;
+  let coutAchatCommandesVendu = 0;
+
+  const ordersLinkedToTodaySales = supplierOrders.filter(o =>
+    (o.sale_id && todaySaleIds.has(o.sale_id)) ||
+    (o.invoice_number && todaySaleInvs.has(o.invoice_number))
+  );
+  const todayCreatedOrders = supplierOrders.filter(o =>
+    (o.date_commande && String(o.date_commande).startsWith(todayStr)) ||
+    (o.sale_id && todaySaleIds.has(o.sale_id)) ||
+    (o.invoice_number && todaySaleInvs.has(o.invoice_number))
+  );
+
+  // Dédupliquer les commandes pertinentes pour la journée
+  const uniqueTodayOrdersMap = new Map();
+  todayCreatedOrders.forEach(o => { if (o && o.id) uniqueTodayOrdersMap.set(o.id, o); });
+  const uniqueTodayOrders = Array.from(uniqueTodayOrdersMap.values());
+
+  todaySales.forEach(s => {
+    const tot = Number(s.total_ttc) || 0;
+    const paid = (s.reglement && s.reglement.montant_paye !== undefined)
+      ? Number(s.reglement.montant_paye)
+      : Number(s.montant_paye !== undefined ? s.montant_paye : tot);
+    const rest = (s.reglement && s.reglement.montant_credit !== undefined)
+      ? Number(s.reglement.montant_credit)
+      : Math.max(0, tot - paid);
+
+    ventesJourTtc += tot;
+    encaisseVentesJour += paid;
+    resteClientJour += rest;
+
+    (s.items || []).forEach(it => {
+      if (!it || it.is_prestation) return;
+      const qty = Number(it.quantite) || 0;
+      const prod = products.find(p => p.id === it.product_id);
+      const unitBuy = Number(it.prix_achat_unitaire) || Number(it.prix_achat_ht) || (prod ? (Number(prod.prix_achat_ht) || Number(prod.pump) || Number(prod.dernier_prix_achat) || 0) : 0);
+      const lineBuy = Math.round(unitBuy * qty);
+      const isSupplierItem = Boolean(
+        it.supplier_order_id ||
+        it.supplier_order_number ||
+        String(it.statut_livraison || '').toUpperCase() === 'A_COMMANDER' ||
+        String(it.statut_livraison || '').toUpperCase() === 'COMMANDE' ||
+        Number(it.quantite_a_commander || 0) > 0
+      );
+      if (isSupplierItem) {
+        coutAchatCommandesVendu += lineBuy;
+      } else {
+        coutAchatStockVendu += lineBuy;
+      }
+    });
+  });
+
+  // Encaissements supplémentaires reçus aujourd'hui sur des ventes de jours antérieurs
+  let encaisseRelancesJour = 0;
+  sales.forEach(s => {
+    if (!s || todaySaleIds.has(s.id)) return;
+    (s.paiements_client || []).forEach(p => {
+      if (p && p.date && String(p.date).startsWith(todayStr)) {
+        encaisseRelancesJour += Number(p.montant) || 0;
+      }
+    });
+  });
+
+  // Commandes fournisseurs de la journée (avances versées aujourd'hui + transport)
+  let verseFournisseursJour = 0;
+  let fraisTransportJour = 0;
+  let totalCommandesFournisseursCreesJour = 0;
+  uniqueTodayOrders.forEach(o => {
+    totalCommandesFournisseursCreesJour += Number(o.total_ht) || 0;
+    fraisTransportJour += Number(o.frais_transport) || 0;
+    if (Array.isArray(o.paiements_fournisseur) && o.paiements_fournisseur.length > 0) {
+      o.paiements_fournisseur.forEach(pf => {
+        if (pf && pf.date && String(pf.date).startsWith(todayStr)) {
+          verseFournisseursJour += Number(pf.montant) || 0;
+        }
+      });
+    } else if (o.date_commande && String(o.date_commande).startsWith(todayStr)) {
+      verseFournisseursJour += Number(o.montant_avance_verse) || 0;
+    }
+  });
+  // Inclure aussi les versements faits aujourd'hui sur d'anciennes commandes fournisseurs
+  supplierOrders.forEach(o => {
+    if (!o || uniqueTodayOrdersMap.has(o.id)) return;
+    (o.paiements_fournisseur || []).forEach(pf => {
+      if (pf && pf.date && String(pf.date).startsWith(todayStr)) {
+        verseFournisseursJour += Number(pf.montant) || 0;
+      }
+    });
+  });
+
+  const depensesBoutiqueJour = todayExpenses.reduce((sum, e) => sum + (Number(e.montant) || 0), 0);
+  const partCommandesFournisseurs = coutAchatCommandesVendu;
+  const coutAchatMaterielVendu = coutAchatStockVendu + coutAchatCommandesVendu;
+  const encaisseTotalJour = encaisseVentesJour + encaisseRelancesJour;
+  // Reste potentiel en caisse (marge nette de la journée après coût matériel, commandes fournisseurs, transport et petites dépenses)
+  const restePotentielCaisse = ventesJourTtc - coutAchatMaterielVendu - fraisTransportJour - depensesBoutiqueJour;
+  // Net réel actuel en caisse sur les flux physiques du jour
+  const netReelCaisseJour = encaisseTotalJour - verseFournisseursJour - fraisTransportJour - depensesBoutiqueJour;
+
+  const todaySummary = {
+    date: todayStr,
+    nb_ventes_jour: todaySales.length,
+    ventes_jour_ttc: ventesJourTtc,
+    encaisse_ventes_jour: encaisseVentesJour,
+    encaisse_relances_jour: encaisseRelancesJour,
+    encaisse_total_jour: encaisseTotalJour,
+    reste_client_jour: resteClientJour,
+    part_commandes_fournisseurs: partCommandesFournisseurs,
+    total_commandes_fournisseurs_jour: totalCommandesFournisseursCreesJour,
+    nb_commandes_fournisseurs_jour: ordersLinkedToTodaySales.length || uniqueTodayOrders.length,
+    verse_fournisseurs_jour: verseFournisseursJour,
+    cout_achat_stock_vendu: coutAchatStockVendu,
+    cout_achat_materiel_vendu: coutAchatMaterielVendu,
+    frais_transport_jour: fraisTransportJour,
+    depenses_boutique_jour: depensesBoutiqueJour,
+    reste_potentiel_caisse: restePotentielCaisse,
+    net_reel_caisse_jour: netReelCaisseJour
+  };
+
+  // Encaissements et règlements enregistrés aujourd'hui (Ventes comptoir, acomptes et crédits)
+  const todayReceipts = todaySales
     .map(s => {
       const sellerName = s.vendeur_name || s.caissier_name || s.vendeuse_name || 'Boutique';
       const sellerCode = s.vendeur_code || s.caissier_code || resolveUserAcronym(s.vendeur_id || sellerName, allUsers);
@@ -4308,7 +4438,7 @@ app.get('/api/cash/status', (req, res) => {
     })
     .reverse();
 
-  res.json({ success: true, activeSession: active, todayExpenses: expenses, todayReceipts });
+  res.json({ success: true, activeSession: active, todayExpenses, todayReceipts, todaySummary });
 });
 
 app.post('/api/cash/open', (req, res) => {

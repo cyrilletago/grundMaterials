@@ -1628,8 +1628,71 @@
         </div>
       </div>
 
-      <!-- Raccourcis Actions Rapides Caisse du Jour -->
-      <div class="caisse-shortcuts-grid">
+      <div id="caisseMainStack" class="caisse-main-stack caisse-role-manager">
+        <!-- TABLEAU DE BORD SYNTHÉTIQUE DE LA JOURNÉE -->
+        <div class="card caisse-block-summary" id="caisseDailySummaryCard" style="border-top:4px solid #0f766e;">
+          <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <div class="card-title" style="margin:0;">
+                <i class="fa-solid fa-chart-pie" style="color:#0f766e;"></i> Synthèse Financière du Jour
+              </div>
+              <span class="status-pill blue" id="caisseSummaryDateBadge" style="font-size:11px;">Aujourd'hui</span>
+            </div>
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+              <button type="button" class="btn btn-sm btn-outline-secondary" id="btnToggleCaisseSummaryEye" onclick="toggleCaisseSummaryPrivacy()" title="Masquer ou afficher les montants sensibles (marge / reste en caisse)" style="padding:3px 9px; font-size:11.5px;">
+                <i class="fa-solid fa-eye-slash"></i> <span id="caisseSummaryEyeLabel">Masquer marge</span>
+              </button>
+              <button type="button" class="btn btn-sm btn-outline-primary" onclick="loadDailyCash()" title="Actualiser la synthèse du jour" style="padding:3px 9px; font-size:11.5px;">
+                <i class="fa-solid fa-rotate"></i> Actualiser
+              </button>
+            </div>
+          </div>
+
+          <div class="caisse-summary-grid">
+            <div class="caisse-summary-kpi kpi-sales">
+              <div class="kpi-label"><i class="fa-solid fa-cart-shopping"></i> Vendu Aujourd'hui</div>
+              <div class="kpi-value" id="caisseSumSales">0 FCFA</div>
+              <div class="kpi-sub" id="caisseSumSalesSub">0 vente • Encaissé : 0 F</div>
+            </div>
+
+            <div class="caisse-summary-kpi kpi-supplier">
+              <div class="kpi-label"><i class="fa-solid fa-truck-fast"></i> Commandes Fournisseurs</div>
+              <div class="kpi-value" id="caisseSumSupOrders">0 FCFA</div>
+              <div class="kpi-sub" id="caisseSumSupOrdersSub">0 commande • Versé : 0 F</div>
+            </div>
+
+            <div class="caisse-summary-kpi kpi-material">
+              <div class="kpi-label"><i class="fa-solid fa-cubes"></i> Achat Matériel Vendu</div>
+              <div class="kpi-value" id="caisseSumMatCost">0 FCFA</div>
+              <div class="kpi-sub" id="caisseSumMatCostSub">Stock : 0 F • Usine : 0 F</div>
+            </div>
+
+            <div class="caisse-summary-kpi kpi-transport">
+              <div class="kpi-label"><i class="fa-solid fa-truck"></i> Transport Commandes</div>
+              <div class="kpi-value" id="caisseSumTransport">0 FCFA</div>
+              <div class="kpi-sub" id="caisseSumTransportSub">Frais transport liés aux commandes</div>
+            </div>
+
+            <div class="caisse-summary-kpi kpi-net-cash">
+              <div class="kpi-label"><i class="fa-solid fa-sack-dollar"></i> Reste Potentiel en Caisse</div>
+              <div class="kpi-value" id="caisseSumPotentialCash">0 FCFA</div>
+              <div class="kpi-sub" id="caisseSumPotentialCashSub">Net réel actuel : 0 F</div>
+            </div>
+          </div>
+
+          <!-- Barre de répartition visuelle des ventes du jour -->
+          <div class="caisse-summary-breakdown" id="caisseSummaryBreakdownWrap" style="display:none;">
+            <div class="caisse-summary-bar" id="caisseSummaryBar">
+              <div class="csb-seg csb-mat" id="csbSegMat" style="width:0%;" title="Coût d'achat matériel vendu"></div>
+              <div class="csb-seg csb-tr" id="csbSegTr" style="width:0%;" title="Transport & petites dépenses"></div>
+              <div class="csb-seg csb-net" id="csbSegNet" style="width:0%;" title="Reste potentiel en caisse (marge nette)"></div>
+            </div>
+            <div class="caisse-summary-legend" id="caisseSummaryLegend"></div>
+          </div>
+        </div>
+
+        <!-- Raccourcis Actions Rapides Caisse du Jour -->
+        <div class="caisse-shortcuts-grid caisse-block-shortcuts">
         <div class="shortcut-action-card primary" onclick="openQuickSaleFromCash()" title="Ouvrir immédiatement la page Vente pour servir un client">
           <div class="shortcut-icon"><i class="fa-solid fa-cart-plus"></i></div>
           <div class="shortcut-body">
@@ -1697,7 +1760,7 @@
         </div>
       </div>
 
-      <div class="split-view">
+      <div class="split-view caisse-block-treasury">
         <!-- Situation Caisse -->
         <div class="card">
           <div class="card-header">
@@ -1759,7 +1822,7 @@
       </div>
 
       <!-- TABLEAU ENRICHI : RÈGLEMENTS & ENCAISSEMENTS DU JOUR (POUR LA VENDEUSE) -->
-      <div class="card" style="margin-top:16px;">
+      <div class="card caisse-block-receipts" style="margin-top:0;">
         <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
           <div class="card-title">
             <i class="fa-solid fa-cash-register text-success"></i> Règlements & Encaissements Enregistrés Aujourd'hui
@@ -1789,6 +1852,7 @@
           </table>
         </div>
       </div>
+      </div><!-- /#caisseMainStack -->
     </section>
 
     <!-- ====================================================================
