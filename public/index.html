@@ -579,6 +579,17 @@
                 <span>NET À PAYER :</span>
                 <span id="posTotalDisplay">0 FCFA</span>
               </div>
+
+              <!-- Gain potentiel estimé — masqué par défaut façon Revolut (clic sur l'œil pour afficher/masquer devant le client) -->
+              <div id="posPotentialGainBar" class="revolut-margin-bar" style="display:none;">
+                <span class="revolut-margin-label"><i class="fa-solid fa-chart-line"></i> Gain potentiel estimé :</span>
+                <span class="revolut-margin-right">
+                  <strong id="posPotentialGainValue" class="revolut-dots" data-masked="1">••••••</strong>
+                  <button type="button" class="revolut-eye-btn" id="btnTogglePosGainEye" onclick="toggleMarginPrivacy()" title="Afficher / Masquer le gain potentiel" aria-label="Afficher ou masquer le gain potentiel">
+                    <i class="fa-solid fa-eye"></i>
+                  </button>
+                </span>
+              </div>
             </div>
 
             <!-- Code Promo Commercial / Apporteur d'Affaires / Client Parrain (1%) -->
@@ -1336,7 +1347,12 @@
                 <th class="sortable" onclick="sortSalesTable('vendeur_name')">Vendeur</th>
                 <th style="text-align:center;">Paiement Client</th>
                 <th style="text-align:center;">Livraison</th>
-                <th style="text-align:right;">Marge Pot.</th>
+                <th style="text-align:right; white-space:nowrap;">
+                  Marge Pot.
+                  <button type="button" class="revolut-eye-btn inline-th" onclick="event.stopPropagation(); toggleMarginPrivacy()" title="Afficher / Masquer les marges">
+                    <i class="fa-solid fa-eye" data-margin-eye-icon></i>
+                  </button>
+                </th>
                 <th class="sortable" onclick="sortSalesTable('total_ttc')" style="text-align:right;">Total Net</th>
                 <th style="text-align:center;">Actions</th>
               </tr>
@@ -1406,9 +1422,14 @@
             <div style="font-size:11.5px; color:#475569;" id="saleDetailSupplierPaid">Versé aux fournisseurs : 0 FCFA</div>
           </div>
           <div class="detail-meta-card" style="border-left:4px solid #0f766e;">
-            <div class="detail-meta-label">Marge Potentielle &amp; Net Caisse</div>
-            <div class="detail-meta-value" id="saleDetailPotentialMargin" style="color:#0f766e;">0 FCFA</div>
-            <div style="font-size:11.5px; font-weight:700; color:#334155;" id="saleDetailNetCash">Net en caisse : 0 FCFA</div>
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+              <div class="detail-meta-label" style="margin:0;">Marge Potentielle &amp; Net Caisse</div>
+              <button type="button" class="revolut-eye-btn" onclick="toggleMarginPrivacy()" title="Afficher / Masquer la marge (mode confidentiel)">
+                <i class="fa-solid fa-eye" data-margin-eye-icon></i>
+              </button>
+            </div>
+            <div class="detail-meta-value" id="saleDetailPotentialMargin" style="color:#0f766e;">••••••</div>
+            <div style="font-size:11.5px; font-weight:700; color:#334155;" id="saleDetailNetCash">Net en caisse : ••••••</div>
           </div>
         </div>
 
@@ -5146,6 +5167,9 @@
         <button class="btn btn-sm btn-secondary" onclick="closePostSaleSupplierDispatchModal()"><i class="fa-solid fa-xmark"></i></button>
       </div>
       <div class="modal-body">
+        <div id="dispatchSaleSuccessBanner" style="display:none; background:#ecfdf5; border:1.5px solid #86efac; padding:11px 14px; border-radius:8px; margin-bottom:10px; font-size:13px; color:#166534;">
+          <!-- Signalement clair que la vente est enregistrée -->
+        </div>
         <div id="dispatchSaleContextBanner" style="background:#eff6ff; border:1px solid #bfdbfe; padding:10px 14px; border-radius:8px; margin-bottom:12px; font-size:12.5px; color:#1e3a8a;">
           <!-- Rempli dynamiquement -->
         </div>
@@ -5200,12 +5224,22 @@
             <div class="detail-meta-value" id="dispatchSumPurchase" style="color:#b45309;">0 FCFA</div>
           </div>
           <div class="detail-meta-card" style="border-left:4px solid #0f766e;">
-            <div class="detail-meta-label">Marge Potentielle</div>
-            <div class="detail-meta-value" id="dispatchSumMargin" style="color:#0f766e;">0 FCFA</div>
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+              <div class="detail-meta-label" style="margin:0;">Marge Potentielle</div>
+              <button type="button" class="revolut-eye-btn" onclick="toggleMarginPrivacy()" title="Afficher / Masquer le gain potentiel devant le client">
+                <i class="fa-solid fa-eye" data-margin-eye-icon></i>
+              </button>
+            </div>
+            <div class="detail-meta-value" id="dispatchSumMargin" style="color:#0f766e;">••••••</div>
           </div>
           <div class="detail-meta-card" style="border-left:4px solid #16a34a;">
-            <div class="detail-meta-label">Net Caisse après Avance Fourn.</div>
-            <div class="detail-meta-value" id="dispatchSumNetCash" style="color:#15803d;">0 FCFA</div>
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+              <div class="detail-meta-label" style="margin:0;">Net Caisse après Avance</div>
+              <button type="button" class="revolut-eye-btn" onclick="toggleMarginPrivacy()" title="Afficher / Masquer">
+                <i class="fa-solid fa-eye" data-margin-eye-icon></i>
+              </button>
+            </div>
+            <div class="detail-meta-value" id="dispatchSumNetCash" style="color:#15803d;">••••••</div>
           </div>
         </div>
       </div>
@@ -5220,7 +5254,7 @@
           </button>
         </div>
         <button type="button" class="btn btn-success" onclick="submitPostSaleSupplierDispatch()">
-          <i class="fa-solid fa-paper-plane"></i> Commander &amp; Marquer COMMANDÉ
+          <i class="fa-solid fa-paper-plane"></i> Commander
         </button>
       </div>
     </div>

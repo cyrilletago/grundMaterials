@@ -2525,6 +2525,10 @@ app.post('/api/sales/direct', (req, res) => {
   let gross_ttc = 0;
   const splitItems = [];
 
+  // 1. RÈGLE MÉTIER PAR ARTICLE :
+  // - Si stock boutique >= quantité demandée : tout l'article est servi du stock boutique.
+  // - Si stock boutique < quantité demandée : on ne subdivise PAS cet article (pas de moitié stock / moitié usine),
+  //   on commande 100% de la quantité demandée de cet article chez le fournisseur en laissant son stock boutique intact.
   for (const it of items) {
     const isService = Boolean(it.is_prestation || String(it.product_id || '').startsWith('SRV-'));
     const requestedQty = Number(it.quantite) || 0;
@@ -2549,8 +2553,14 @@ app.post('/api/sales/direct', (req, res) => {
         return res.status(400).json({ success: false, message: `Article ${it.name} introuvable.` });
       }
       const currentStock = Math.max(0, Number(prod.stock_actuel) || 0);
-      dispo = Math.min(requestedQty, currentStock);
-      manquant = Math.max(0, requestedQty - dispo);
+      if (requestedQty > currentStock) {
+        // Pas assez en stock pour cet article -> on commande toute sa quantité chez le fournisseur (stock boutique intact)
+        dispo = 0;
+        manquant = requestedQty;
+      } else {
+        dispo = requestedQty;
+        manquant = 0;
+      }
       total_dispo_boutique += dispo;
       total_a_commander += manquant;
     }
@@ -6015,36 +6025,57 @@ app.post('/api/supplier-orders/:id/receive', (req, res) => {
   const stockMovements = DB.getStockMovements();
   const nowISO = new Date().toISOString();
 
+  const isClientDedicatedOrder = Boolean(order.sale_id);
+
   order.articles.forEach(art => {
     const prod = products.find(p => p.id === art.product_id);
     if (prod) {
       const qteRecue = Number(art.quantite) || 0;
       const prixLot = Number(art.prix_achat_unitaire) || prod.pump || 0;
-      const ancienStock = Math.max(0, Number(prod.stock_actuel) || 0);
-      const ancienPump = Number(prod.pump) || Number(prod.prix_achat_ht) || prixLot;
 
-      let nouveauPump = prixLot;
-      if (ancienStock + qteRecue > 0) {
-        nouveauPump = Math.round(((ancienStock * ancienPump) + (qteRecue * prixLot)) / (ancienStock + qteRecue));
+      if (isClientDedicatedOrder) {
+        // Commande dédiée à une vente client : le stock boutique n'avait pas été débité,
+        // on ne gonfle donc pas le stock libre en rayon (marchandise réservée pour le client).
+        if (prixLot > 0) prod.dernier_prix_achat = prixLot;
+        stockMovements.push({
+          id: "MVT-RECEP-CLI-" + Date.now() + "-" + Math.floor(Math.random() * 1000),
+          date: nowISO,
+          type: "RECEPTION_COMMANDE_CLIENT",
+          product_id: prod.id,
+          product_name: prod.name,
+          quantite: qteRecue,
+          depot_id: resolveStorageLocation(req.body.depot_id, prod.depot_id),
+          user_name: authUser ? authUser.name : "Direction",
+          reference_document: order.invoice_number || order.order_number,
+          motif: `Réception commande client ${order.order_number} (${order.supplier_name}) — Prêt pour retrait ${order.client_name || 'client'} (stock boutique inchangé).`
+        });
+      } else {
+        const ancienStock = Math.max(0, Number(prod.stock_actuel) || 0);
+        const ancienPump = Number(prod.pump) || Number(prod.prix_achat_ht) || prixLot;
+
+        let nouveauPump = prixLot;
+        if (ancienStock + qteRecue > 0) {
+          nouveauPump = Math.round(((ancienStock * ancienPump) + (qteRecue * prixLot)) / (ancienStock + qteRecue));
+        }
+
+        prod.stock_actuel = ancienStock + qteRecue;
+        prod.dernier_prix_achat = prixLot;
+        prod.pump = nouveauPump;
+        prod.prix_achat_ht = nouveauPump;
+
+        stockMovements.push({
+          id: "MVT-RECEP-" + Date.now() + "-" + Math.floor(Math.random() * 1000),
+          date: nowISO,
+          type: "ENTREE_RECEPTION_FOURNISSEUR",
+          product_id: prod.id,
+          product_name: prod.name,
+          quantite: qteRecue,
+          depot_id: resolveStorageLocation(req.body.depot_id, prod.depot_id),
+          user_name: authUser ? authUser.name : "Direction",
+          reference_document: order.order_number,
+          motif: `Réception commande fournisseur ${order.supplier_name}. PUMP ajusté de ${ancienPump} à ${nouveauPump} FCFA.`
+        });
       }
-
-      prod.stock_actuel = ancienStock + qteRecue;
-      prod.dernier_prix_achat = prixLot;
-      prod.pump = nouveauPump;
-      prod.prix_achat_ht = nouveauPump;
-
-      stockMovements.push({
-        id: "MVT-RECEP-" + Date.now() + "-" + Math.floor(Math.random() * 1000),
-        date: nowISO,
-        type: "ENTREE_RECEPTION_FOURNISSEUR",
-        product_id: prod.id,
-        product_name: prod.name,
-        quantite: qteRecue,
-        depot_id: resolveStorageLocation(req.body.depot_id, prod.depot_id),
-        user_name: authUser ? authUser.name : "Direction",
-        reference_document: order.order_number,
-        motif: `Réception commande fournisseur ${order.supplier_name}. PUMP ajusté de ${ancienPump} à ${nouveauPump} FCFA.`
-      });
     }
   });
 
