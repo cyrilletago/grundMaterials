@@ -2179,6 +2179,16 @@ function renderUserLink(userIdOrObj, fallbackName = '-', optionalCode = '') {
   return `${codeHtml}<a href="#parametres-utilisateurs" class="entity-inline-link" onclick="event.stopPropagation(); openUserDetailModal('${escapeDialogHtml(found.id)}'); return false;" title="Consulter le profil de ${escapeDialogHtml(found.name)}">${escapeDialogHtml(displayName)}</a>`;
 }
 
+function getItemUnitPurchaseCost(it, prodOverride = null) {
+  if (!it || it.is_prestation) return 0;
+  const prod = prodOverride || findProductRecord(it.product_id, it.name);
+  return (
+    Number(it.prix_achat_unitaire) ||
+    Number(it.prix_achat_ht) ||
+    (prod ? (Number(prod.prix_achat_ht) || Number(prod.pump) || Number(prod.dernier_prix_achat) || 0) : 0)
+  );
+}
+
 function computeSaleFinancialsClient(sale, linkedOrders = null) {
   const items = Array.isArray(sale && sale.items) ? sale.items : [];
   const totalVente = Number(sale && sale.total_ttc) || 0;
@@ -2193,16 +2203,17 @@ function computeSaleFinancialsClient(sale, linkedOrders = null) {
   let coutAchat = 0;
   items.forEach(it => {
     const qty = Number(it.quantite) || 0;
-    const prod = !it.is_prestation ? findProductRecord(it.product_id, it.name) : null;
-    const unitBuy = Number(it.prix_achat_unitaire) || Number(it.prix_achat_ht) || (prod ? (Number(prod.prix_achat_ht) || Number(prod.pump) || 0) : 0);
+    const unitBuy = getItemUnitPurchaseCost(it);
     coutAchat += Math.round(unitBuy * qty);
   });
   const ordersPurchaseSum = orders.reduce((acc, o) => acc + (Number(o.total_ht) || 0), 0);
   if (coutAchat === 0 && ordersPurchaseSum > 0) coutAchat = ordersPurchaseSum;
 
+  const fraisTransport = orders.reduce((acc, o) => acc + (Number(o.frais_transport) || 0), 0);
+  const coutAchatAvecTransport = coutAchat + fraisTransport;
   const verseFournisseurs = orders.reduce((acc, o) => acc + (Number(o.montant_avance_verse) || 0), 0);
-  const margePotentielle = totalVente - coutAchat;
-  const netEnCaisse = montantPayeClient - verseFournisseurs;
+  const margePotentielle = totalVente - coutAchatAvecTransport;
+  const netEnCaisse = montantPayeClient - verseFournisseurs - fraisTransport;
 
   let deliveredCount = 0;
   let readyCount = 0;
@@ -2221,6 +2232,8 @@ function computeSaleFinancialsClient(sale, linkedOrders = null) {
     montantPayeClient,
     resteClient,
     coutAchat,
+    fraisTransport,
+    coutAchatAvecTransport,
     verseFournisseurs,
     margePotentielle,
     netEnCaisse,
@@ -4750,7 +4763,7 @@ function resolveSelectedBuyerObject(rawVal) {
 }
 
 function populateClientSelects() {
-  const selects = ['posClientSelect', 'orderClientSelect', 'creditClientSelect', 'quoteClientSelect'];
+  const selects = ['posClientSelect', 'orderClientSelect', 'creditClientSelect', 'advanceSaleClientSelect', 'quoteClientSelect'];
   const linkedClientIds = new Set((clientsList || []).map(c => c.id));
   const linkedSupplierIds = new Set((clientsList || []).map(c => c.linked_supplier_id).filter(Boolean));
   const linkedCommIds = new Set((clientsList || []).map(c => c.linked_commercial_id).filter(Boolean));
@@ -4768,7 +4781,7 @@ function populateClientSelects() {
       el.appendChild(defaultOpt);
     }
 
-    const includeAllContacts = (id === 'posClientSelect' || id === 'creditClientSelect' || id === 'quoteClientSelect');
+    const includeAllContacts = (id === 'posClientSelect' || id === 'creditClientSelect' || id === 'advanceSaleClientSelect' || id === 'quoteClientSelect');
 
     // Groupe 1 : Clients enregistrés
     const grpClients = document.createElement('optgroup');
@@ -5065,8 +5078,17 @@ async function submitQuickClient() {
       const targetEl = document.getElementById(quickClientTargetSelectId);
       if (targetEl) {
         targetEl.value = newClient.id;
+        targetEl.dispatchEvent(new Event('change', { bubbles: true }));
         if (quickClientTargetSelectId === 'quoteClientSelect') {
           onQuoteClientChange();
+        }
+        // Si créé depuis le modal d'avance/paiement différé, synchroniser aussi le sélecteur POS principal
+        if (quickClientTargetSelectId === 'advanceSaleClientSelect') {
+          const posSel = document.getElementById('posClientSelect');
+          if (posSel) {
+            posSel.value = newClient.id;
+            posSel.dispatchEvent(new Event('change', { bubbles: true }));
+          }
         }
       }
     }
@@ -6292,10 +6314,10 @@ function updatePosPotentialGainDisplay() {
     subtotal += sellP * qty;
     if (!it.is_prestation) {
       const prod = (productsList || []).find(p => p.id === it.product_id);
-      const buyP = Number(it.prix_achat_ht) || (prod ? (Number(prod.prix_achat_ht) || Number(prod.pump) || 0) : 0);
+      const buyP = getItemUnitPurchaseCost(it, prod);
       if (buyP > 0) {
         hasCost = true;
-        totalBuy += buyP * qty;
+        totalBuy += Math.round(buyP * qty);
       }
     }
   });
@@ -6305,7 +6327,7 @@ function updatePosPotentialGainDisplay() {
     return;
   }
 
-  const discount = parseFloat(document.getElementById('posDiscountInput')?.value) || 0;
+  const discount = Math.max(0, Math.round(parseFloat(document.getElementById('posDiscountInput')?.value) || 0));
   const netTotal = Math.max(0, Math.round(subtotal - discount));
   const gain = Math.round(netTotal - totalBuy);
 
@@ -6379,6 +6401,7 @@ function computeDirectChange() {
   const secBtn = document.getElementById('btnPosSecondaryPay');
 
   if (total > 0 && rawInput !== '' && received > 0 && received < total) {
+    // Cas 1 : Avance partielle saisie
     const rest = total - received;
     if (lblEl) { lblEl.innerText = 'Reste à payer client :'; lblEl.style.color = '#b91c1c'; }
     if (valEl) { valEl.innerText = rest.toLocaleString() + ' FCFA'; valEl.style.color = '#dc2626'; }
@@ -6391,9 +6414,25 @@ function computeDirectChange() {
       mainBtn.innerHTML = `<i class="fa-solid fa-hand-holding-dollar"></i> Enregistrer l'avance (${received.toLocaleString()} F)`;
     }
     if (secBtn) {
-      secBtn.innerHTML = `<i class="fa-solid fa-clock"></i> Payer plus tard (0 F)`;
+      secBtn.style.display = 'none';
+    }
+  } else if (total > 0 && (rawInput === '' || received === 0)) {
+    // Cas 2 : Montant vide ou 0 -> Payer plus tard (paiement différé)
+    if (lblEl) { lblEl.innerText = 'Reste à payer client :'; lblEl.style.color = '#b91c1c'; }
+    if (valEl) { valEl.innerText = total.toLocaleString() + ' FCFA'; valEl.style.color = '#dc2626'; }
+    if (hintEl) {
+      hintEl.style.display = 'block';
+      hintEl.innerHTML = `<i class="fa-solid fa-clock"></i> Aucun montant encaissé immédiatement &nbsp;•&nbsp; Total en paiement différé : <strong style="color:#b91c1c;">${total.toLocaleString()} FCFA</strong>`;
+    }
+    if (mainBtn && !isPosQuoteMode) {
+      mainBtn.className = 'btn btn-warning btn-lg btn-block';
+      mainBtn.innerHTML = `<i class="fa-solid fa-clock"></i> Payer plus tard (0 F)`;
+    }
+    if (secBtn) {
+      secBtn.style.display = 'none';
     }
   } else {
+    // Cas 3 : Paiement intégral (received >= total) ou panier vide -> Encaisser & Facturer (masquer Payer plus tard)
     const change = Math.max(0, received - total);
     if (lblEl) { lblEl.innerText = 'Monnaie à rendre :'; lblEl.style.color = '#065f46'; }
     if (valEl) { valEl.innerText = Number(change).toLocaleString() + ' FCFA'; valEl.style.color = '#059669'; }
@@ -6403,7 +6442,7 @@ function computeDirectChange() {
       mainBtn.innerHTML = `<i class="fa-solid fa-circle-check"></i> Encaisser &amp; Facturer`;
     }
     if (secBtn) {
-      secBtn.innerHTML = `<i class="fa-solid fa-clock"></i> Payer plus tard`;
+      secBtn.style.display = 'none';
     }
   }
 }
@@ -6445,10 +6484,15 @@ function openCreditConfirmModal(totalNet, received) {
   document.getElementById('creditImmediatePayDisplay').innerText = Number(safeReceived).toLocaleString() + " FCFA";
   document.getElementById('creditRemainingDisplay').innerText = Number(totalNet - safeReceived).toLocaleString() + " FCFA";
 
-  const posClientVal = document.getElementById('posClientSelect').value;
-  const credClientSel = document.getElementById('creditClientSelect');
-  if (credClientSel && posClientVal) {
-    credClientSel.value = posClientVal;
+  // Synchroniser le dropdown Client du modal avec exactement les mêmes contacts (Clients + Fournisseurs + Commerciaux) que Vendre
+  populateClientSelects();
+  const posClientVal = document.getElementById('posClientSelect')?.value || '';
+  const credClientSel = document.getElementById('advanceSaleClientSelect');
+  if (credClientSel) {
+    if (posClientVal && Array.from(credClientSel.options).some(o => o.value === posClientVal)) {
+      credClientSel.value = posClientVal;
+    }
+    credClientSel.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
   const dueEl = document.getElementById('creditDueDateInput');
@@ -6520,7 +6564,7 @@ async function handlePostSaleFollowUp(res, modeLabel = 'Vente enregistrée') {
 async function confirmCreditSaleExecution() {
   if (!pendingCreditSaleData) return;
 
-  const clientId = document.getElementById('creditClientSelect').value;
+  const clientId = document.getElementById('advanceSaleClientSelect')?.value || '';
   const clientObj = resolveSelectedBuyerObject(clientId);
   if (!clientObj || clientObj.name === 'Client Comptoir Particulier' || clientObj.is_default || clientObj.id === 'CLI-001') {
     showAppToast("Client nominatif requis", "Veuillez sélectionner un client nominatif (ou créer une fiche client) pour suivre le reste à payer.", "warning", 4500);
@@ -6598,15 +6642,15 @@ async function executeDirectSale() {
   currentPosCart.forEach(it => { totalGross += ((Number(it.prix_unitaire_ttc) || 0) * (Number(it.quantite) || 0)); });
   const totalNet = Math.max(0, Math.round(totalGross - discount));
 
-  const received = rawReceived !== '' ? (parseFloat(rawReceived) || 0) : totalNet;
+  const received = rawReceived !== '' ? (parseFloat(rawReceived) || 0) : 0;
 
   // Si un montant partiel a été saisi (0 < received < totalNet) : ouvrir directement "Enregistrer l'avance"
   if (rawReceived !== '' && received > 0 && received < totalNet) {
     openCreditConfirmModal(totalNet, received);
     return;
   }
-  // Si 0 explicitement saisi : ouvrir "Payer plus tard"
-  if (rawReceived !== '' && received === 0 && totalNet > 0) {
+  // Si 0 ou champ vide avec un panier > 0 : ouvrir "Payer plus tard"
+  if ((rawReceived === '' || received === 0) && totalNet > 0) {
     openCreditConfirmModal(totalNet, 0);
     return;
   }
@@ -12132,6 +12176,7 @@ function renderSupplierOrdersTable() {
       : (supRec ? `class="clickable-detail-row" ondblclick="navigateTo('fournisseur-detail', { id: '${supRec.id}' })" title="Double-cliquer pour ouvrir la fiche fournisseur"` : '');
 
     const totalAchat = Number(o.total_ht) || 0;
+    const transportFourn = Number(o.frais_transport) || 0;
     const avanceFourn = Number(o.montant_avance_verse) || 0;
     const salePayHtml = o.invoice_number
       ? (o.linked_sale_remaining > 0
@@ -12165,7 +12210,8 @@ function renderSupplierOrdersTable() {
           <div style="font-size:12px;">${articlesHtml || '-'}</div>
         </td>
         <td style="text-align:right; white-space:nowrap;">
-          <div><strong>${totalAchat.toLocaleString()} F</strong></div>
+          <div><strong>${(totalAchat + transportFourn).toLocaleString()} F</strong></div>
+          ${transportFourn > 0 ? `<div style="font-size:10.5px; color:#b45309;"><i class="fa-solid fa-truck"></i> dont Transport : ${transportFourn.toLocaleString()} F</div>` : ''}
           <div style="font-size:11px; color:${avanceFourn > 0 ? '#0f766e' : '#64748b'};">Versé : ${avanceFourn.toLocaleString()} F</div>
         </td>
         <td style="text-align:center;">
@@ -12214,6 +12260,8 @@ function openNewSupplierOrderModal() {
 
   document.getElementById('supOrderMotif').value = '';
   document.getElementById('supOrderDeliveryDate').value = '';
+  const trEl = document.getElementById('supOrderTransportCost');
+  if (trEl) trEl.value = 0;
   newSupOrderItems = [];
   addSupOrderItemRow();
   modal.style.display = 'flex';
@@ -12226,11 +12274,13 @@ function closeNewSupplierOrderModal() {
 
 function addBackorderToSupplierOrder(productId, prodName, qty) {
   openNewSupplierOrderModal();
+  const prod = (productsList || []).find(p => p.id === productId);
+  const unitBuy = prod ? (Number(prod.dernier_prix_achat) || Number(prod.prix_achat_ht) || Number(prod.pump) || 0) : 0;
   newSupOrderItems = [{
     product_id: productId,
     name: prodName,
-    quantite: qty,
-    prix_achat_unitaire: 0
+    quantite: Number(qty) > 0 ? Number(qty) : 1,
+    prix_achat_unitaire: unitBuy
   }];
   renderSupOrderItemsTable();
 }
@@ -12317,8 +12367,14 @@ function updateSupOrderTotalDisplay() {
   newSupOrderItems.forEach(it => {
     total += (Number(it.quantite) || 0) * (Number(it.prix_achat_unitaire) || 0);
   });
+  const transport = Math.max(0, Math.round(parseFloat(document.getElementById('supOrderTransportCost')?.value) || 0));
+  const grandTotal = Math.round(total) + transport;
   const el = document.getElementById('supOrderTotalDisplay');
-  if (el) el.innerText = Number(total).toLocaleString() + " FCFA";
+  if (el) {
+    el.innerText = transport > 0
+      ? `${grandTotal.toLocaleString()} FCFA (Achat ${Math.round(total).toLocaleString()} + Transport ${transport.toLocaleString()})`
+      : `${grandTotal.toLocaleString()} FCFA`;
+  }
 }
 
 async function submitNewSupplierOrder() {
@@ -12331,6 +12387,7 @@ async function submitNewSupplierOrder() {
   const supplierObj = suppliersList.find(s => s.id === supplierId);
   const motif = document.getElementById('supOrderMotif').value.trim();
   const deliveryDate = document.getElementById('supOrderDeliveryDate').value;
+  const transportCost = Math.max(0, Math.round(parseFloat(document.getElementById('supOrderTransportCost')?.value) || 0));
 
   const payload = {
     supplier_id: supplierId,
@@ -12338,6 +12395,7 @@ async function submitNewSupplierOrder() {
     articles: newSupOrderItems,
     motif: motif,
     livraison_prevue: deliveryDate,
+    frais_transport: transportCost,
     besoins_inclus: newSupOrderItems.map(i => i.product_id)
   };
 
@@ -16323,6 +16381,7 @@ let activeDetailSaleLinkedOrders = [];
 let dispatchSaleContext = null;
 let dispatchRowState = [];
 let dispatchAdvanceBySup = {};
+let dispatchTransportBySup = {};
 
 async function openSaleDetailPage(saleIdOrInv, pushHash = true) {
   if (!saleIdOrInv) return;
@@ -16438,8 +16497,11 @@ function renderSaleDetailPage(sale, linkedOrders = []) {
     elDue.innerText = fin.resteClient > 0 ? `Reste à payer : ${fin.resteClient.toLocaleString()} FCFA` : 'Intégralement réglé ✓';
     elDue.style.color = fin.resteClient > 0 ? '#dc2626' : '#15803d';
   }
-  if (elBuy) elBuy.innerText = `${fin.coutAchat.toLocaleString()} FCFA`;
-  if (elSupPaid) elSupPaid.innerText = `Versé aux fournisseurs : ${fin.verseFournisseurs.toLocaleString()} FCFA`;
+  if (elBuy) elBuy.innerText = `${(fin.coutAchatAvecTransport || fin.coutAchat).toLocaleString()} FCFA`;
+  if (elSupPaid) {
+    const trPart = fin.fraisTransport > 0 ? ` • Transport : ${fin.fraisTransport.toLocaleString()} F` : '';
+    elSupPaid.innerText = `Versé fournisseurs : ${fin.verseFournisseurs.toLocaleString()} F${trPart}`;
+  }
   if (elMargin) {
     if (marginPrivacyHidden) {
       elMargin.innerText = '••••••';
@@ -16469,8 +16531,7 @@ function renderSaleDetailPage(sale, linkedOrders = []) {
   if (tbodyItems) {
     tbodyItems.innerHTML = items.map((it, idx) => {
       const qty = Number(it.quantite) || 0;
-      const prod = !it.is_prestation ? findProductRecord(it.product_id, it.name) : null;
-      const unitBuy = Number(it.prix_achat_unitaire) || Number(it.prix_achat_ht) || (prod ? (Number(prod.prix_achat_ht) || Number(prod.pump) || 0) : 0);
+      const unitBuy = getItemUnitPurchaseCost(it);
       const unitSell = Number(it.prix_unitaire_ttc) || 0;
       const lineBuy = Math.round(unitBuy * qty);
       const lineSell = Math.round(unitSell * qty);
@@ -16531,12 +16592,17 @@ function renderSaleDetailPage(sale, linkedOrders = []) {
           ? '<span class="status-pill green">✓ Livré &amp; Clôturé</span>'
           : (isRecu ? '<span class="status-pill blue">📦 Réceptionné (Prêt)</span>' : '<span class="status-pill amber">⏳ Commandé</span>');
         const arts = (o.articles || []).map(a => `${renderProductLink(a.product_id, a.name)} (×${a.quantite})`).join(', ');
+        const trCost = Number(o.frais_transport) || 0;
+        const totWithTr = (Number(o.total_ht) || 0) + trCost;
         return `
           <tr>
             <td><strong>${escapeDialogHtml(o.order_number)}</strong><div style="font-size:10.5px; color:#64748b;">${o.date_commande ? new Date(o.date_commande).toLocaleDateString('fr-FR') : ''}</div></td>
             <td>${renderSupplierLink(o.supplier_id, o.supplier_name)}</td>
             <td style="font-size:12px;">${arts}</td>
-            <td style="text-align:right;"><strong>${Number(o.total_ht || 0).toLocaleString()} F</strong></td>
+            <td style="text-align:right;">
+              <strong>${totWithTr.toLocaleString()} F</strong>
+              ${trCost > 0 ? `<div style="font-size:10.5px; color:#b45309;"><i class="fa-solid fa-truck"></i> Transport : ${trCost.toLocaleString()} F</div>` : ''}
+            </td>
             <td style="text-align:right; color:#0f766e; font-weight:700;">${Number(o.montant_avance_verse || 0).toLocaleString()} F</td>
             <td style="text-align:center;">${stBadge}</td>
             <td style="text-align:center; white-space:nowrap;">
@@ -16817,6 +16883,7 @@ async function openPostSaleSupplierDispatchModal(saleOrId, opts = {}) {
 
   dispatchSaleContext = sale;
   dispatchAdvanceBySup = {};
+  dispatchTransportBySup = {};
 
   const items = Array.isArray(sale.items) ? sale.items : [];
   const hasAnyBackorder = items.some(it => {
@@ -16828,8 +16895,9 @@ async function openPostSaleSupplierDispatchModal(saleOrId, opts = {}) {
     const prod = !it.is_prestation ? findProductRecord(it.product_id, it.name) : null;
     const linkedSupIds = prod && typeof getProductSupplierIds === 'function' ? getProductSupplierIds(prod) : [];
     const defaultSupId = it.supplier_id || linkedSupIds[0] || (suppliersList[0] ? suppliersList[0].id : '');
-    const qtyToOrder = Number(it.quantite_a_commander) > 0 ? Number(it.quantite_a_commander) : (Number(it.quantite) || 1);
-    const unitBuy = Number(it.prix_achat_unitaire) || Number(it.prix_achat_ht) || (prod ? (Number(prod.prix_achat_ht) || Number(prod.pump) || 0) : 0);
+    const saleQty = Number(it.quantite) || Number(it.quantite_demandee) || 1;
+    const qtyToOrder = Number(it.quantite_a_commander) > 0 ? Number(it.quantite_a_commander) : saleQty;
+    const unitBuy = getItemUnitPurchaseCost(it, prod);
     const st = String(it.statut_livraison || ((Number(it.quantite_a_commander) > 0) ? 'A_COMMANDER' : 'LIVRE'));
     const alreadyOrdered = (st === 'COMMANDE' || st === 'PRET_A_LIVRER' || st === 'LIVRE') && Boolean(it.supplier_order_id);
     const defaultChecked = !it.is_prestation && !alreadyOrdered && (hasAnyBackorder ? st === 'A_COMMANDER' : true);
@@ -16840,6 +16908,8 @@ async function openPostSaleSupplierDispatchModal(saleOrId, opts = {}) {
       name: it.name,
       format: it.format || '',
       unite: it.unite_vente || '',
+      is_prestation: Boolean(it.is_prestation),
+      original_quantite: saleQty,
       linkedSupIds,
       checked: defaultChecked,
       alreadyOrdered,
@@ -16938,8 +17008,9 @@ function renderPostSaleDispatchRows() {
           ${row.format ? `<div style="font-size:11px; color:#64748b;">${escapeDialogHtml(row.format)}</div>` : ''}
           ${row.alreadyOrdered ? '<span class="status-pill blue" style="font-size:10px;">Déjà commandé</span>' : ''}
         </td>
-        <td>
-          <input type="number" class="form-control" style="padding:4px 6px; font-size:12px; text-align:center;" value="${row.quantite}" min="0.1" step="any" ${row.alreadyOrdered ? 'disabled' : ''} oninput="onDispatchRowField(${idx}, 'quantite', this.value)">
+        <td style="text-align:center;">
+          <input type="number" class="form-control" style="width:86px; min-width:74px; margin:0 auto; padding:5px 6px; font-size:13px; font-weight:800; color:#0f172a; text-align:center;" value="${row.quantite}" min="0.1" step="any" ${row.alreadyOrdered ? 'disabled' : ''} oninput="onDispatchRowField(${idx}, 'quantite', this.value)">
+          ${row.unite ? `<div style="font-size:10px; color:#64748b; margin-top:2px;">${escapeDialogHtml(row.unite)}</div>` : ''}
         </td>
         <td>
           ${linkedPills}
@@ -16994,7 +17065,12 @@ function onDispatchRowField(idx, field, val) {
 }
 
 function onDispatchSupplierAdvanceInput(supKey, val) {
-  dispatchAdvanceBySup[supKey] = Math.max(0, parseFloat(val) || 0);
+  dispatchAdvanceBySup[supKey] = Math.max(0, Math.round(parseFloat(val) || 0));
+  recomputeDispatchModalSummary(false);
+}
+
+function onDispatchSupplierTransportInput(supKey, val) {
+  dispatchTransportBySup[supKey] = Math.max(0, Math.round(parseFloat(val) || 0));
   recomputeDispatchModalSummary(false);
 }
 
@@ -17003,19 +17079,30 @@ function recomputeDispatchModalSummary(rebuildAdvanceInputs = false) {
   const fin = computeSaleFinancialsClient(dispatchSaleContext);
   const checkedRows = dispatchRowState.filter(r => r.checked && !r.alreadyOrdered);
 
-  // Regrouper par fournisseur
+  // Regrouper par fournisseur les lignes commandées
   const supGroups = new Map();
-  let totalPurchase = 0;
+  let totalOrderPurchase = 0;
   checkedRows.forEach(r => {
     const key = r.supplier_id || 'UNASSIGNED';
     const sup = (suppliersList || []).find(s => s.id === r.supplier_id);
     const label = sup ? sup.name : 'Fournisseur non sélectionné';
     const lineBuy = Math.round((Number(r.quantite) || 0) * (Number(r.prix_achat_unitaire) || 0));
-    totalPurchase += lineBuy;
+    totalOrderPurchase += lineBuy;
     if (!supGroups.has(key)) supGroups.set(key, { key, label, totalBuy: 0, count: 0 });
     const g = supGroups.get(key);
     g.totalBuy += lineBuy;
     g.count++;
+  });
+
+  // Coût d'achat GLOBAL sur TOUS les articles de la vente (articles commandés + articles déjà en stock)
+  // -> garantit une marge potentielle 100% cohérente avec la page Vendre !
+  let totalAllSaleItemsPurchase = 0;
+  dispatchRowState.forEach(r => {
+    if (r.is_prestation) return;
+    const effectiveQty = (r.checked && !r.alreadyOrdered)
+      ? (Number(r.quantite) || 0)
+      : (Number(r.original_quantite) || Number(r.quantite) || 0);
+    totalAllSaleItemsPurchase += Math.round(effectiveQty * (Number(r.prix_achat_unitaire) || 0));
   });
 
   if (rebuildAdvanceInputs) {
@@ -17029,16 +17116,26 @@ function recomputeDispatchModalSummary(rebuildAdvanceInputs = false) {
           if (dispatchAdvanceBySup[g.key] === undefined) {
             dispatchAdvanceBySup[g.key] = singleGroup ? Math.min(fin.montantPayeClient, g.totalBuy) : 0;
           }
-          const val = dispatchAdvanceBySup[g.key];
+          if (dispatchTransportBySup[g.key] === undefined) {
+            dispatchTransportBySup[g.key] = 0;
+          }
+          const valAdv = dispatchAdvanceBySup[g.key];
+          const valTr = dispatchTransportBySup[g.key];
           return `
-            <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; background:#fff; padding:7px 10px; border-radius:6px; border:1px solid #fde68a;">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; background:#fff; padding:8px 10px; border-radius:6px; border:1px solid #fde68a;">
               <div style="font-size:12px;">
                 <strong>${escapeDialogHtml(g.label)}</strong>
                 <span style="color:#64748b;"> (${g.count} article(s) • Achat : ${g.totalBuy.toLocaleString()} F)</span>
               </div>
-              <div style="display:flex; align-items:center; gap:6px;">
-                <label style="font-size:11px; color:#92400e; margin:0; font-weight:700;">Avance reversée :</label>
-                <input type="number" class="form-control" style="width:140px; padding:4px 8px; font-size:12.5px; text-align:right; font-weight:700;" value="${val}" min="0" oninput="onDispatchSupplierAdvanceInput('${escapeDialogHtml(g.key)}', this.value)">
+              <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                <div style="display:flex; align-items:center; gap:5px;">
+                  <label style="font-size:11px; color:#b45309; margin:0; font-weight:700; white-space:nowrap;"><i class="fa-solid fa-truck"></i> Transport (F) :</label>
+                  <input type="number" class="form-control" style="width:115px; padding:4px 8px; font-size:12.5px; text-align:right; font-weight:700;" value="${valTr}" min="0" placeholder="0" oninput="onDispatchSupplierTransportInput('${escapeDialogHtml(g.key)}', this.value)">
+                </div>
+                <div style="display:flex; align-items:center; gap:5px;">
+                  <label style="font-size:11px; color:#92400e; margin:0; font-weight:700; white-space:nowrap;">Avance reversée (F) :</label>
+                  <input type="number" class="form-control" style="width:130px; padding:4px 8px; font-size:12.5px; text-align:right; font-weight:700;" value="${valAdv}" min="0" placeholder="0" oninput="onDispatchSupplierAdvanceInput('${escapeDialogHtml(g.key)}', this.value)">
+                </div>
               </div>
             </div>
           `;
@@ -17048,19 +17145,29 @@ function recomputeDispatchModalSummary(rebuildAdvanceInputs = false) {
   }
 
   let totalSupAdvances = 0;
+  let totalTransport = 0;
   supGroups.forEach((_, key) => {
     totalSupAdvances += Number(dispatchAdvanceBySup[key]) || 0;
+    totalTransport += Number(dispatchTransportBySup[key]) || 0;
   });
 
-  const potentialMargin = fin.totalVente - totalPurchase;
-  const netCash = fin.montantPayeClient - totalSupAdvances;
+  // Inclure aussi les éventuels frais de transport déjà enregistrés sur d'autres commandes liées à cette vente
+  const existingTransport = Number(fin.fraisTransport) || 0;
+  const grandTotalCost = totalAllSaleItemsPurchase + totalTransport + existingTransport;
+  const potentialMargin = fin.totalVente - grandTotalCost;
+  const netCash = fin.montantPayeClient - totalSupAdvances - totalTransport;
 
   const elSale = document.getElementById('dispatchSumSale');
   const elBuy = document.getElementById('dispatchSumPurchase');
   const elMar = document.getElementById('dispatchSumMargin');
   const elNet = document.getElementById('dispatchSumNetCash');
   if (elSale) elSale.innerText = `${fin.totalVente.toLocaleString()} FCFA`;
-  if (elBuy) elBuy.innerText = `${totalPurchase.toLocaleString()} FCFA`;
+  if (elBuy) {
+    const trDisplay = totalTransport + existingTransport;
+    elBuy.innerHTML = trDisplay > 0
+      ? `${grandTotalCost.toLocaleString()} FCFA <span style="display:block; font-size:10.5px; color:#b45309; font-weight:600;">(dont ${trDisplay.toLocaleString()} F transport)</span>`
+      : `${grandTotalCost.toLocaleString()} FCFA`;
+  }
   if (elMar) {
     if (marginPrivacyHidden) {
       elMar.innerText = '••••••';
@@ -17111,6 +17218,7 @@ async function submitPostSaleSupplierDispatch() {
   const payload = {
     assignments,
     supplier_advances: dispatchAdvanceBySup,
+    supplier_transports: dispatchTransportBySup,
     livraison_prevue: (document.getElementById('dispatchDeliveryDateInput')?.value || '').trim(),
     notes: (document.getElementById('dispatchNotesInput')?.value || '').trim()
   };

@@ -648,7 +648,8 @@
               <div class="form-row">
                 <div>
                   <label class="form-label" style="font-size:11px; color:#065f46;">Montant reçu du client (FCFA) :</label>
-                  <input type="number" id="directCashReceived" class="form-control" placeholder="Ex: 1300000 (ou vide = total / payer plus tard)" oninput="computeDirectChange()">
+                  <input type="number" id="directCashReceived" class="form-control" placeholder="Ex: 1300000 (0 ou vide = Payer plus tard)" oninput="computeDirectChange()">
+                  <div style="font-size:10.5px; color:#047857; margin-top:3px;">Partiel = <strong>Avance</strong> • <strong>0</strong> ou vide = <strong>Payer plus tard</strong></div>
                 </div>
                 <div>
                   <label class="form-label" style="font-size:11px; color:#065f46;" id="directChangeLabel">Monnaie à rendre :</label>
@@ -677,7 +678,7 @@
             </button>
 
             <div style="display:flex; gap:8px; margin-top:8px; flex-wrap:wrap;">
-              <button id="btnPosSecondaryPay" class="btn btn-outline-warning btn-block" onclick="openCreditSaleModalDirect()" title="Enregistrer une avance client ou un paiement différé (payer plus tard)" style="flex:1 1 150px;">
+              <button id="btnPosSecondaryPay" class="btn btn-outline-warning btn-block" onclick="openCreditSaleModalDirect()" title="Enregistrer une avance client ou un paiement différé (payer plus tard)" style="flex:1 1 150px; display:none;">
                 <i class="fa-solid fa-clock"></i> Payer plus tard
               </button>
               <button id="btnPosSaveQuote" class="btn btn-outline-primary btn-block" onclick="saveCartAsQuote()" title="Sauvegarder les articles de ce panier sous forme de devis proforma" style="flex:1 1 150px;">
@@ -4819,7 +4820,7 @@
       </div>
     </div>
   </div>
-  <div id="modalQuickClient" class="modal-backdrop" style="display:none; z-index:1100;">
+  <div id="modalQuickClient" class="modal-backdrop" style="display:none; z-index:1350;">
     <div class="modal-content" style="max-width:520px;">
       <div class="modal-header">
         <div class="modal-title"><i class="fa-solid fa-user-plus text-primary"></i> Nouveau Client (Enregistrement Rapide)</div>
@@ -4874,7 +4875,7 @@
   <!-- ====================================================================
        MODAL 14 : CRÉATION RAPIDE FOURNISSEUR / USINE
        ==================================================================== -->
-  <div id="modalQuickSupplier" class="modal-backdrop" style="display:none; z-index:1100;">
+  <div id="modalQuickSupplier" class="modal-backdrop" style="display:none; z-index:1350;">
     <div class="modal-content" style="max-width:540px;">
       <div class="modal-header">
         <div class="modal-title"><i class="fa-solid fa-industry text-primary"></i> Nouveau Fournisseur / Usine Partenaire</div>
@@ -5123,10 +5124,10 @@
         <div class="form-group">
           <label class="form-label">Client <span class="text-danger">*</span> :</label>
           <div style="display:flex; gap:6px;">
-            <select id="creditClientSelect" class="form-control" style="font-weight:600;">
-              <!-- Rempli dynamiquement -->
+            <select id="advanceSaleClientSelect" class="form-control" style="font-weight:600;">
+              <!-- Rempli dynamiquement (identique à la page Vendre) -->
             </select>
-            <button type="button" class="btn btn-sm btn-outline-primary" onclick="openQuickClientModal('creditClientSelect')" title="Créer la fiche client si inexistant">
+            <button type="button" class="btn btn-sm btn-outline-primary" onclick="openQuickClientModal('advanceSaleClientSelect')" title="Créer la fiche client si inexistant">
               <i class="fa-solid fa-user-plus"></i>
             </button>
           </div>
@@ -5180,8 +5181,8 @@
               <tr>
                 <th style="width:32px; text-align:center;">Cmd</th>
                 <th>Article à Commander</th>
-                <th style="width:82px; text-align:center;">Qté</th>
-                <th style="width:210px;">Fournisseur / Usine</th>
+                <th style="width:104px; text-align:center;">Qté</th>
+                <th style="width:215px;">Fournisseur / Usine</th>
                 <th style="width:120px; text-align:right;">P. Achat Unit. (F)</th>
                 <th style="width:110px; text-align:right;">Total Achat</th>
               </tr>
@@ -5192,10 +5193,10 @@
           </table>
         </div>
 
-        <!-- Avances reversées directement à chaque fournisseur sélectionné -->
+        <!-- Transport & Avances reversées directement à chaque fournisseur sélectionné -->
         <div id="dispatchSupplierAdvancesBox" style="background:#fffbeb; border:1px solid #fde68a; padding:10px 12px; border-radius:8px; margin-bottom:12px;">
           <div style="font-size:12px; font-weight:800; color:#92400e; margin-bottom:6px;">
-            <i class="fa-solid fa-money-bill-transfer"></i> Avance reversée directement au(x) fournisseur(s) (FCFA) :
+            <i class="fa-solid fa-truck-fast"></i> Transport &amp; Avance reversée par fournisseur (FCFA) :
           </div>
           <div id="dispatchSupplierAdvancesList" style="display:flex; flex-direction:column; gap:8px;">
             <!-- Rempli dynamiquement par fournisseur distinct -->
@@ -5284,9 +5285,15 @@
             <input type="date" id="supOrderDeliveryDate" class="form-control">
           </div>
         </div>
-        <div class="form-group" style="margin-top:10px;">
-          <label class="form-label">Motif / Destination :</label>
-          <input type="text" id="supOrderMotif" class="form-control" placeholder="Ex: Réassort Tôles 45/100, commande groupée clients chantier Ndokoti...">
+        <div class="form-row" style="margin-top:10px;">
+          <div>
+            <label class="form-label">Motif / Destination :</label>
+            <input type="text" id="supOrderMotif" class="form-control" placeholder="Ex: Réassort Tôles 45/100, commande groupée clients chantier Ndokoti...">
+          </div>
+          <div>
+            <label class="form-label"><i class="fa-solid fa-truck text-warning"></i> Frais de Transport (FCFA) :</label>
+            <input type="number" id="supOrderTransportCost" class="form-control" value="0" min="0" placeholder="Ex: 15000" oninput="updateSupOrderTotalDisplay()">
+          </div>
         </div>
 
         <div style="margin-top:14px; border-top:1px solid #e2e8f0; padding-top:10px;">

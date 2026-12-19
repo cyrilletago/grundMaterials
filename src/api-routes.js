@@ -2568,7 +2568,7 @@ app.post('/api/sales/direct', (req, res) => {
     gross_ttc += (unitTtc * requestedQty);
 
     const prodObj = isService ? null : products.find(p => p.id === it.product_id);
-    const unitPurchase = isService ? 0 : (Number(it.prix_achat_unitaire) || Number(it.prix_achat_ht) || (prodObj ? (Number(prodObj.prix_achat_ht) || Number(prodObj.pump) || 0) : 0));
+    const unitPurchase = isService ? 0 : (Number(it.prix_achat_unitaire) || Number(it.prix_achat_ht) || (prodObj ? (Number(prodObj.prix_achat_ht) || Number(prodObj.pump) || Number(prodObj.dernier_prix_achat) || 0) : 0));
     const defaultSupId = prodObj ? (prodObj.fournisseur_id || (Array.isArray(prodObj.supplier_ids) && prodObj.supplier_ids[0]) || '') : '';
     const itemDeliveryStatus = isService
       ? 'LIVRE'
@@ -3403,6 +3403,10 @@ app.post('/api/sales/:id/dispatch-supplier-orders', (req, res) => {
   const supplierAdvances = (req.body && req.body.supplier_advances && typeof req.body.supplier_advances === 'object')
     ? req.body.supplier_advances
     : {};
+  const supplierTransports = (req.body && req.body.supplier_transports && typeof req.body.supplier_transports === 'object')
+    ? req.body.supplier_transports
+    : {};
+  const globalTransport = Math.max(0, Math.round(Number(req.body && req.body.frais_transport) || 0));
   const livraisonPrevue = (req.body && req.body.livraison_prevue) ? String(req.body.livraison_prevue).trim() : '';
   const globalNotes = (req.body && req.body.notes) ? String(req.body.notes).trim() : '';
 
@@ -3465,6 +3469,10 @@ app.post('/api/sales/:id/dispatch-supplier-orders', (req, res) => {
       ? Number(supplierAdvances[supId])
       : Number(group.rows[0] && group.rows[0].montant_avance_fournisseur);
     const advancePaid = Math.max(0, isNaN(rawAdvance) ? 0 : rawAdvance);
+    const rawTransport = supplierTransports[supId] !== undefined
+      ? Number(supplierTransports[supId])
+      : (seqOffset === 1 ? globalTransport : 0);
+    const fraisTransport = Math.max(0, Math.round(isNaN(rawTransport) ? 0 : rawTransport));
     const orderId = `SF-${Date.now()}-${seqOffset}`;
 
     const newOrder = {
@@ -3484,6 +3492,8 @@ app.post('/api/sales/:id/dispatch-supplier-orders', (req, res) => {
       motif: globalNotes || `Commande client ${sale.client ? sale.client.name : ''} (${sale.invoice_number})`,
       articles,
       total_ht: totalAchat,
+      frais_transport: fraisTransport,
+      total_cout_avec_transport: totalAchat + fraisTransport,
       montant_avance_verse: advancePaid,
       paiements_fournisseur: advancePaid > 0 ? [{
         numero: 1,
@@ -5958,7 +5968,7 @@ app.get('/api/supplier-orders', (req, res) => {
 
 app.post('/api/supplier-orders', (req, res) => {
   const authUser = getAuthUser(req);
-  const { supplier_id, supplier_name, articles, motif, livraison_prevue, besoins_inclus } = req.body;
+  const { supplier_id, supplier_name, articles, motif, livraison_prevue, besoins_inclus, frais_transport = 0 } = req.body;
 
   if (!articles || !articles.length) {
     return res.status(400).json({ success: false, message: "Veuillez ajouter au moins un article à la commande fournisseur." });
@@ -5973,6 +5983,7 @@ app.post('/api/supplier-orders', (req, res) => {
   articles.forEach(a => {
     total_ht += (Number(a.quantite) || 0) * (Number(a.prix_achat_unitaire) || 0);
   });
+  const transportNum = Math.max(0, Math.round(Number(frais_transport) || 0));
 
   const newOrder = {
     id: "SF-" + Date.now(),
@@ -5984,6 +5995,8 @@ app.post('/api/supplier-orders', (req, res) => {
     motif: motif || "Réapprovisionnement stock & commandes clients",
     articles: articles,
     total_ht: total_ht,
+    frais_transport: transportNum,
+    total_cout_avec_transport: total_ht + transportNum,
     livraison_prevue: livraison_prevue || "",
     besoins_clients_inclus: besoins_inclus || [],
     cree_par: authUser ? authUser.name : "Direction"

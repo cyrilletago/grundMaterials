@@ -4657,6 +4657,12 @@ body.auth-locked .auth-login-screen {
   }
 }
 
+/* Modales rapides (+ Nouveau Client / + Nouveau Fournisseur) : toujours AU-DESSUS des autres modales (PC & Mobile) */
+#modalQuickClient.modal-backdrop,
+#modalQuickSupplier.modal-backdrop {
+  z-index: 1550 !important;
+}
+
 /* Liens cliquables inline vers fiches Client / Fournisseur / Article / Commercial */
 .entity-inline-link {
   color: #1d4ed8;
