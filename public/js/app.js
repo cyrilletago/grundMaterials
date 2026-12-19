@@ -1978,11 +1978,33 @@ function isManualProduct(p) {
   return !/^ART-[A-Z]+-\d+$/.test(String(p.id || ''));
 }
 
+function getActiveProducts() {
+  return (Array.isArray(productsList) ? productsList : []).filter(p => !p.archived);
+}
+
 let stockOriginFilter = 'all';
 let stockCategoryFilter = 'all';
+let stockArchiveFilter = 'active';
 
 function applyStockOriginFilter() {
-  const list = Array.isArray(productsList) ? productsList : [];
+  const allList = Array.isArray(productsList) ? productsList : [];
+  const activeCount = allList.filter(p => !p.archived).length;
+  const archivedCount = allList.length - activeCount;
+
+  const archSel = document.getElementById('stockArchiveFilterSelect');
+  if (archSel && archSel.options && archSel.options.length >= 3) {
+    archSel.options[0].text = `Actifs (${activeCount})`;
+    archSel.options[1].text = `Archivés (${archivedCount})`;
+    archSel.options[2].text = `Tous (${allList.length})`;
+  }
+
+  // 0. Filtre par statut d'archivage (par défaut : Actifs uniquement)
+  let list = allList;
+  if (stockArchiveFilter === 'active') {
+    list = allList.filter(p => !p.archived);
+  } else if (stockArchiveFilter === 'archived') {
+    list = allList.filter(p => Boolean(p.archived));
+  }
 
   // 1. Filtre par catégorie
   let catFiltered = list;
@@ -2009,6 +2031,48 @@ function applyStockOriginFilter() {
   }
 
   stockTableCtrl.setData(filtered);
+}
+
+function onStockArchiveFilterChange() {
+  const sel = document.getElementById('stockArchiveFilterSelect');
+  stockArchiveFilter = sel ? sel.value : 'active';
+  applyStockOriginFilter();
+}
+
+async function toggleArchiveProduct(productId, shouldArchive, productName = '') {
+  if (!isDirectorOrHigherUser()) {
+    showAppToast("Accès réservé", "Seul le Directeur ou un profil supérieur peut archiver ou restaurer un article.", "warning");
+    return;
+  }
+  const ok = await openAppConfirmDialog({
+    title: shouldArchive ? 'Archiver cet article' : 'Restaurer cet article',
+    message: shouldArchive
+      ? `Archiver « ${productName || productId} » ?\n\nCet article n'apparaîtra plus lors des ventes ni dans le stock actif, mais restera visible dans tous les historiques (ventes passées, mouvements de stock, commandes).`
+      : `Restaurer « ${productName || productId} » dans le stock actif et le catalogue de vente ?`,
+    confirmText: shouldArchive ? 'Archiver' : 'Restaurer',
+    variant: shouldArchive ? 'warning' : 'success',
+    icon: shouldArchive ? 'fa-box-archive' : 'fa-box-open'
+  });
+  if (!ok) return;
+
+  const res = await api(`/api/products/${encodeURIComponent(productId)}/archive`, 'PUT', { archived: Boolean(shouldArchive) });
+  if (res.success) {
+    showAppToast(shouldArchive ? 'Article archivé' : 'Article restauré', res.message || 'Statut mis à jour.', 'success', 4000);
+    await loadStockInventory();
+    renderPosCatalog(getActiveProducts());
+    if (activeDetailProductId === productId && document.getElementById('viewStockProductDetail')?.style.display !== 'none') {
+      openProductDetailPage(productId, false);
+    }
+  } else {
+    showAppToast('Erreur', res.message || "Impossible de modifier le statut d'archivage.", 'error');
+  }
+}
+
+function toggleArchiveActiveProductFromDetail() {
+  if (!activeDetailProductId) return;
+  const prod = (productsList || []).find(p => p.id === activeDetailProductId);
+  if (!prod) return;
+  toggleArchiveProduct(prod.id, !prod.archived, prod.name);
 }
 
 function onStockOriginFilterChange() {
@@ -2116,7 +2180,8 @@ function renderProductLink(productIdOrObj, fallbackName = '-') {
   const displayName = (productIdOrObj && typeof productIdOrObj === 'object' ? productIdOrObj.name : '') || fallbackName || '-';
   const found = findProductRecord(productIdOrObj, displayName);
   if (!found) return `<strong>${escapeDialogHtml(displayName)}</strong>`;
-  return `<a href="#article-detail?id=${encodeURIComponent(found.id)}" class="entity-inline-link" onclick="event.stopPropagation(); navigateTo('article-detail', { id: '${found.id}' }); return false;" title="Ouvrir la fiche article de ${escapeDialogHtml(found.name)}">${escapeDialogHtml(displayName)}</a>`;
+  const archBadge = found.archived ? ' <span class="status-pill gray" style="font-size:9.5px; padding:1px 5px; margin-left:3px;">Archivé</span>' : '';
+  return `<a href="#article-detail?id=${encodeURIComponent(found.id)}" class="entity-inline-link" onclick="event.stopPropagation(); navigateTo('article-detail', { id: '${found.id}' }); return false;" title="Ouvrir la fiche article de ${escapeDialogHtml(found.name)}">${escapeDialogHtml(displayName)}</a>${archBadge}`;
 }
 
 function findSaleRecord(saleIdOrObj, fallbackInvoice = '') {
@@ -2343,10 +2408,18 @@ function openProductDetailPage(productId, pushHash = true) {
   document.getElementById('pageProductDetailCategory').innerText = catObj ? catObj.name : (prod.category_id || '-');
   const originBadge = document.getElementById('pageProductDetailOriginBadge');
   if (originBadge) {
-    originBadge.innerText = isManual ? 'Manuel' : 'Initial';
-    originBadge.style.background = isManual ? '#ecfdf5' : '#f1f5f9';
-    originBadge.style.color = isManual ? '#047857' : '#64748b';
-    originBadge.style.border = isManual ? '1px solid #a7f3d0' : '1px solid #e2e8f0';
+    originBadge.innerText = prod.archived ? 'Archivé' : (isManual ? 'Manuel' : 'Initial');
+    originBadge.style.background = prod.archived ? '#f1f5f9' : (isManual ? '#ecfdf5' : '#f1f5f9');
+    originBadge.style.color = prod.archived ? '#64748b' : (isManual ? '#047857' : '#64748b');
+    originBadge.style.border = prod.archived ? '1px solid #cbd5e1' : (isManual ? '1px solid #a7f3d0' : '1px solid #e2e8f0');
+  }
+  const archBtn = document.getElementById('btnToggleArchiveProductDetail');
+  if (archBtn) {
+    archBtn.style.display = isDirectorOrHigherUser() ? 'inline-flex' : 'none';
+    archBtn.className = prod.archived ? 'btn btn-success btn-sm' : 'btn btn-outline-warning btn-sm';
+    archBtn.innerHTML = prod.archived
+      ? '<i class="fa-solid fa-box-open"></i> Restaurer'
+      : '<i class="fa-solid fa-box-archive"></i> Archiver';
   }
   document.getElementById('pageProductDetailCode').innerText = prod.code || prod.id;
   document.getElementById('pageProductDetailBarcode').innerText = prod.barcode || prod.code || '-';
@@ -2558,6 +2631,11 @@ const stockTableCtrl = createTableController({
                 <i class="fa-solid fa-pen-to-square"></i>
               </button>
             ` : ''}
+            ${isDirectorOrHigherUser() ? `
+              <button class="btn btn-sm ${p.archived ? 'btn-success' : 'btn-outline-warning'}" onclick="toggleArchiveProduct('${p.id}', ${p.archived ? 'false' : 'true'}, '${String(p.name || '').replace(/'/g, "\\'")}')" title="${p.archived ? 'Restaurer cet article (réafficher en stock et en vente)' : 'Archiver cet article (masquer en vente et stock actif, conserver en historique)'}">
+                <i class="fa-solid ${p.archived ? 'fa-box-open' : 'fa-box-archive'}"></i>
+              </button>
+            ` : ''}
             ${hasPermission('products.delete') ? `
               <button class="btn btn-sm btn-danger" onclick="deleteProduct('${p.id}', '${String(p.name || '').replace(/'/g, "\\'")}')" title="Supprimer cet article">
                 <i class="fa-solid fa-trash"></i>
@@ -2619,6 +2697,14 @@ const salesTableCtrl = createTableController({
           <button class="btn btn-sm btn-secondary" style="padding:3px 7px; font-size:11px;" onclick="printSaleById('${s.id}')" title="Afficher / Imprimer le reçu">
             <i class="fa-solid fa-print"></i>
           </button>
+          ${isDirectorOrHigherUser() ? `
+            <button class="btn btn-sm btn-outline-primary" style="padding:3px 7px; font-size:11px;" onclick="openEditSaleModal('${s.id}')" title="Modifier cette vente (Directeur+)">
+              <i class="fa-solid fa-pen"></i>
+            </button>
+            <button class="btn btn-sm btn-outline-danger" style="padding:3px 7px; font-size:11px;" onclick="deleteSaleById('${s.id}', '${escapeHtmlAttr(s.invoice_number || s.id)}')" title="Annuler / Supprimer cette vente (Directeur+)">
+              <i class="fa-solid fa-trash"></i>
+            </button>
+          ` : ''}
         </td>
       </tr>
     `;
@@ -3080,6 +3166,101 @@ function getRoleDisplayMeta(role) {
   }
 }
 
+const NAV_GROUPS_CONFIG = {
+  ventes: {
+    sidebarTab: 'tab-pos',
+    tabs: [
+      { id: 'tab-pos', label: 'Vendre', icon: 'fa-cash-register' },
+      { id: 'tab-sales-history', label: 'Historique des Ventes', icon: 'fa-receipt' },
+      { id: 'tab-quotes', label: 'Devis & Proformas', icon: 'fa-file-invoice' }
+    ]
+  },
+  stocks: {
+    sidebarTab: 'tab-stock',
+    tabs: [
+      { id: 'tab-stock', label: 'Inventaire Stock', icon: 'fa-boxes-stacked' },
+      { id: 'tab-stock-history', label: 'Mouvements de Stock', icon: 'fa-clock-rotate-left' }
+    ]
+  },
+  contacts: {
+    sidebarTab: 'tab-partners',
+    tabs: [
+      { id: 'tab-partners', label: 'Clients & Crédits', icon: 'fa-users' },
+      { id: 'tab-suppliers', label: 'Fournisseurs & Usines', icon: 'fa-industry' },
+      { id: 'tab-commerciaux', label: 'Commerciaux', icon: 'fa-user-tie' }
+    ]
+  },
+  finance: {
+    sidebarTab: 'tab-dashboard',
+    tabs: [
+      { id: 'tab-dashboard', label: 'KPIs & Pilotage', icon: 'fa-chart-line' },
+      { id: 'tab-depenses', label: 'Dépenses', icon: 'fa-money-bill-trend-up' },
+      { id: 'tab-comptabilite', label: 'Comptabilité', icon: 'fa-book-bookmark' },
+      { id: 'tab-actionnariat', label: 'Actionnariat', icon: 'fa-handshake' },
+      { id: 'tab-audit', label: 'Audit', icon: 'fa-shield-halved' }
+    ]
+  }
+};
+
+function getNavGroupForTab(tabId) {
+  for (const [key, cfg] of Object.entries(NAV_GROUPS_CONFIG)) {
+    if (cfg.tabs.some(t => t.id === tabId)) return { key, ...cfg };
+  }
+  return null;
+}
+
+function openContactsGroupTab() {
+  const grp = NAV_GROUPS_CONFIG.contacts;
+  const firstAllowed = grp.tabs.find(t => canAccessTab(t.id));
+  switchTab(firstAllowed ? firstAllowed.id : 'tab-partners');
+}
+
+function openFinanceGroupTab() {
+  const grp = NAV_GROUPS_CONFIG.finance;
+  const firstAllowed = grp.tabs.find(t => canAccessTab(t.id));
+  switchTab(firstAllowed ? firstAllowed.id : 'tab-dashboard');
+}
+
+function renderWorkspaceSubnav(activeTabId) {
+  const bar = document.getElementById('workspaceSubnavBar');
+  if (!bar) return;
+  const grp = getNavGroupForTab(activeTabId);
+  if (!grp) {
+    bar.style.display = 'none';
+    bar.innerHTML = '';
+    return;
+  }
+  const allowedTabs = grp.tabs.filter(t => canAccessTab(t.id));
+  if (allowedTabs.length <= 1) {
+    bar.style.display = 'none';
+    bar.innerHTML = '';
+    return;
+  }
+  bar.style.display = 'flex';
+  bar.innerHTML = allowedTabs.map(t => `
+    <button type="button" class="ws-subnav-pill ${t.id === activeTabId ? 'active' : ''}" onclick="switchTab('${t.id}')">
+      <i class="fa-solid ${t.icon}"></i>
+      <span>${t.label}</span>
+    </button>
+  `).join('');
+}
+
+function updateMobileBottomNavActive(tabId) {
+  const nav = document.getElementById('mobileBottomNav');
+  if (!nav) return;
+  const grp = getNavGroupForTab(tabId);
+  const resolved = grp ? grp.sidebarTab : tabId;
+  nav.querySelectorAll('.mbn-item').forEach(btn => {
+    const t = btn.getAttribute('data-mbn-tab');
+    if (t === 'menu') {
+      btn.classList.remove('active');
+    } else {
+      btn.style.display = canAccessTab(t) ? 'flex' : 'none';
+      btn.classList.toggle('active', t === resolved);
+    }
+  });
+}
+
 function switchTab(tabId, preserveSubView = false) {
   closeMobileSidebar();
 
@@ -3099,9 +3280,15 @@ function switchTab(tabId, preserveSubView = false) {
   const targetPane = document.getElementById(tabId);
   if (targetPane) targetPane.classList.add('active');
 
-  const sidebarTabKey = tabId.startsWith('tab-settings-') ? 'tab-settings' : tabId;
+  const navGroup = getNavGroupForTab(tabId);
+  const sidebarTabKey = tabId.startsWith('tab-settings-')
+    ? 'tab-settings'
+    : (navGroup ? navGroup.sidebarTab : tabId);
   const targetBtn = document.querySelector(`.sidebar-nav [data-tab="${sidebarTabKey}"]`);
   if (targetBtn) targetBtn.classList.add('active');
+
+  renderWorkspaceSubnav(tabId);
+  updateMobileBottomNavActive(tabId);
 
   const isComm = currentUser && effectiveRole === 'commercial';
   const titles = {
@@ -3625,11 +3812,26 @@ function applyRolePermissions() {
   // Nettoyer tout ancien badge rouge/violet injecté dans la sidebar
   document.querySelectorAll('.app-sidebar .role-pill-badge').forEach(b => b.remove());
 
-  // Afficher/masquer dynamiquement chaque élément de la sidebar selon la matrice des droits
+  // Afficher/masquer dynamiquement chaque élément de la sidebar (en tenant compte des groupes d'onglets)
   document.querySelectorAll('.app-sidebar .nav-item').forEach(btn => {
     const tab = btn.getAttribute('data-tab');
-    btn.style.display = canAccessTab(tab) ? 'flex' : 'none';
+    const grpKey = btn.getAttribute('data-nav-group');
+    let allowed = canAccessTab(tab);
+    if (grpKey && NAV_GROUPS_CONFIG[grpKey]) {
+      allowed = NAV_GROUPS_CONFIG[grpKey].tabs.some(t => canAccessTab(t.id));
+    }
+    btn.style.display = allowed ? 'flex' : 'none';
   });
+
+  const contactsLbl = document.getElementById('navItemContactsLabel');
+  if (contactsLbl) {
+    contactsLbl.innerText = (role === 'commercial' && !canAccessTab('tab-partners')) ? 'Mon Espace' : 'Contacts';
+  }
+  const activePaneNow = document.querySelector('.tab-pane.active');
+  if (activePaneNow && activePaneNow.id) {
+    renderWorkspaceSubnav(activePaneNow.id);
+    updateMobileBottomNavActive(activePaneNow.id);
+  }
 
   // Gérer la visibilité des titres de sections dans la sidebar
   const secBoutique = document.getElementById('secTitleBoutique');
@@ -4379,8 +4581,8 @@ function checkStockAlerts() {
     return;
   }
 
-  // Filtrer les produits configurés dont le stock actuel est <= seuil mini (seuil > 0)
-  const lowStockItems = productsList.filter(p => {
+  // Filtrer les produits actifs configurés dont le stock actuel est <= seuil mini (seuil > 0)
+  const lowStockItems = getActiveProducts().filter(p => {
     const act = Number(p.stock_actuel) || 0;
     const min = Number(p.stock_mini) || 0;
     return min > 0 && act <= min;
@@ -5208,7 +5410,7 @@ async function loadPosCatalog() {
     productsList = res.products;
     populateCategorySelects();
     if (typeof initPosCartSessionsIfNeeded === 'function') initPosCartSessionsIfNeeded();
-    renderPosCatalog(productsList);
+    renderPosCatalog(getActiveProducts());
     populateProductSelects();
     checkStockAlerts();
   }
@@ -5218,7 +5420,7 @@ function filterPosCatalog() {
   const query = document.getElementById('posSearchInput').value.toLowerCase().trim();
   const cat = document.getElementById('posCatSelect').value;
 
-  const filtered = productsList.filter(p => {
+  const filtered = getActiveProducts().filter(p => {
     const matchCat = (cat === 'all' || p.category_id === cat);
     const matchQuery = (
       p.name.toLowerCase().includes(query) ||
@@ -7102,7 +7304,7 @@ function populateProductSelects() {
   if (elLoss) elLoss.innerHTML = '';
   if (elEntry) elEntry.innerHTML = '';
 
-  productsList.forEach(p => {
+  getActiveProducts().forEach(p => {
     const opt = document.createElement('option');
     opt.value = p.id;
     opt.innerText = `${p.name} (${p.format || p.epaisseur || ''}) — ${Number(p.prix_vente_ttc).toLocaleString()} F`;
@@ -8361,8 +8563,35 @@ function toggleCaisseSummaryPrivacy() {
   if (lastDailyCashSummary) renderDailyCashSummary(lastDailyCashSummary);
 }
 
+let activeCaisseDetailTab = 'receipts';
+
+function switchCaisseDetailTab(tabKey) {
+  activeCaisseDetailTab = tabKey || 'receipts';
+  const map = {
+    receipts: { btn: 'caisseTabBtnReceipts', panel: 'caissePanelReceipts' },
+    pending:  { btn: 'caisseTabBtnPending',  panel: 'caissePanelPending' },
+    treasury: { btn: 'caisseTabBtnTreasury', panel: 'caissePanelTreasury' }
+  };
+  Object.entries(map).forEach(([k, ids]) => {
+    const b = document.getElementById(ids.btn);
+    const p = document.getElementById(ids.panel);
+    if (b) b.classList.toggle('active', k === activeCaisseDetailTab);
+    if (p) p.style.display = (k === activeCaisseDetailTab) ? 'block' : 'none';
+  });
+}
+
+function togglePosAdvancedOptions() {
+  const wrap = document.getElementById('posAdvancedOptionsWrap');
+  const icon = document.getElementById('iconPosAdvOpts');
+  if (!wrap) return;
+  const isOpen = wrap.style.display !== 'none';
+  wrap.style.display = isOpen ? 'none' : 'block';
+  if (icon) icon.className = isOpen ? 'fa-solid fa-chevron-down' : 'fa-solid fa-chevron-up';
+}
+
 function scrollToCaissePendingBalances() {
-  const card = document.getElementById('caissePendingBalancesCard');
+  switchCaisseDetailTab('pending');
+  const card = document.getElementById('caisseDetailsTabsContainer') || document.getElementById('caissePendingBalancesCard');
   if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
@@ -8506,10 +8735,14 @@ function renderDailyCashSummary(s) {
 function renderCaissePendingBalances(list) {
   const tbody = document.getElementById('tbodyCaissePendingBalances');
   const badge = document.getElementById('caissePendingCountBadge');
+  const tabBadge = document.getElementById('caisseTabPendingBadge');
   const items = Array.isArray(list) ? list : [];
   if (badge) {
     const totalReste = items.reduce((s, it) => s + (Number(it.reste) || 0), 0);
     badge.innerText = `${items.length} dossier(s) • ${totalReste.toLocaleString()} FCFA`;
+  }
+  if (tabBadge) {
+    tabBadge.innerText = String(items.length);
   }
   if (!tbody) return;
   if (items.length === 0) {
@@ -8585,19 +8818,28 @@ async function loadDailyCash() {
       document.getElementById('caisseOmDisplay').innerText = Number(active.encaissements_par_mode.orange_money || 0).toLocaleString() + " FCFA";
     }
 
+    let lastDailyExpensesCache = [];
     const tbody = document.getElementById('tbodyDailyExpenses');
     if (tbody) {
       tbody.innerHTML = '';
+      window._dailyExpensesCache = Array.isArray(res.todayExpenses) ? res.todayExpenses : [];
       if (!res.todayExpenses || res.todayExpenses.length === 0) {
         tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:12px; color:#64748b;">Aucune dépense de fonctionnement enregistrée aujourd\'hui.</td></tr>';
       } else {
+        const canEditExp = isDirectorOrHigherUser();
         res.todayExpenses.forEach(e => {
           const tr = document.createElement('tr');
           tr.innerHTML = `
-            <td>${new Date(e.date).toLocaleTimeString('fr-FR')}</td>
-            <td><strong>${e.motif}</strong></td>
-            <td>${e.beneficiaire}</td>
-            <td><strong style="color:#dc2626;">-${Number(e.montant).toLocaleString()} F</strong></td>
+            <td>${new Date(e.date).toLocaleTimeString('fr-FR', { hour:'2-digit', minute:'2-digit' })}</td>
+            <td><strong>${escapeDialogHtml(e.motif)}</strong></td>
+            <td>${escapeDialogHtml(e.beneficiaire)}</td>
+            <td style="white-space:nowrap;">
+              <strong style="color:#dc2626;">-${Number(e.montant).toLocaleString()} F</strong>
+              ${canEditExp ? `
+                <button type="button" class="btn btn-sm btn-outline-primary" style="padding:1px 5px; font-size:10px; margin-left:6px;" onclick="editDailyExpense('${escapeHtmlAttr(e.id)}')" title="Modifier cette dépense (Directeur+)"><i class="fa-solid fa-pen"></i></button>
+                <button type="button" class="btn btn-sm btn-outline-danger" style="padding:1px 5px; font-size:10px;" onclick="deleteDailyExpense('${escapeHtmlAttr(e.id)}')" title="Supprimer cette dépense (Directeur+)"><i class="fa-solid fa-trash"></i></button>
+              ` : ''}
+            </td>
           `;
           tbody.appendChild(tr);
         });
@@ -8605,6 +8847,8 @@ async function loadDailyCash() {
     }
 
     // Remplir les règlements & encaissements de la journée
+    const tabRecBadge = document.getElementById('caisseTabReceiptsBadge');
+    if (tabRecBadge) tabRecBadge.innerText = String(Array.isArray(res.todayReceipts) ? res.todayReceipts.length : 0);
     const tbodyReceipts = document.getElementById('tbodyDailyReceipts');
     if (tbodyReceipts) {
       tbodyReceipts.innerHTML = '';
@@ -12503,6 +12747,14 @@ function renderSupplierOrdersTable() {
                 <i class="fa-brands fa-whatsapp"></i>
               </button>
             ` : ''}
+            ${isDirectorOrHigherUser() ? `
+              <button class="btn btn-sm btn-outline-primary" style="padding:3px 7px; font-size:11px;" onclick="openEditSupplierOrderModal('${o.id}')" title="Modifier cette commande (Directeur+)">
+                <i class="fa-solid fa-pen"></i>
+              </button>
+              <button class="btn btn-sm btn-outline-danger" style="padding:3px 7px; font-size:11px;" onclick="deleteSupplierOrder('${o.id}', '${escapeHtmlAttr(o.order_number || o.id)}')" title="Supprimer cette commande (Directeur+)">
+                <i class="fa-solid fa-trash"></i>
+              </button>
+            ` : ''}
           </div>
         </td>
       </tr>
@@ -12551,7 +12803,8 @@ function addBackorderToSupplierOrder(productId, prodName, qty) {
 function onSupOrderSupplierChange() {}
 
 function addSupOrderItemRow() {
-  const defaultProd = productsList[0] || {};
+  const activeProds = getActiveProducts();
+  const defaultProd = activeProds[0] || productsList[0] || {};
   newSupOrderItems.push({
     product_id: defaultProd.id || '',
     name: defaultProd.name || '',
@@ -12564,14 +12817,18 @@ function addSupOrderItemRow() {
 function renderSupOrderItemsTable() {
   const tbody = document.getElementById('tbodySupOrderItems');
   if (!tbody) return;
+  const activeProds = getActiveProducts();
 
   tbody.innerHTML = newSupOrderItems.map((item, idx) => {
     const totalLine = (Number(item.quantite) || 0) * (Number(item.prix_achat_unitaire) || 0);
+    const selectableProds = activeProds.some(p => p.id === item.product_id)
+      ? activeProds
+      : [...activeProds, ...productsList.filter(p => p.id === item.product_id)];
     return `
       <tr>
         <td>
           <select class="form-control" style="font-size:12px;" onchange="onSupOrderItemProdChange(${idx}, this.value)">
-            ${productsList.map(p => `
+            ${selectableProds.map(p => `
               <option value="${p.id}" ${p.id === item.product_id ? 'selected' : ''}>${p.name} (PUMP: ${p.pump || p.prix_achat_ht || 0} F)</option>
             `).join('')}
           </select>
@@ -16739,9 +16996,14 @@ function renderSaleDetailPage(sale, linkedOrders = []) {
   const btnRecPay = document.getElementById('btnSaleDetailRecordPay');
   const btnWaPay = document.getElementById('btnSaleDetailWaPay');
   const btnDeliverAll = document.getElementById('btnSaleDetailDeliverAll');
+  const btnEditSale = document.getElementById('btnSaleDetailEdit');
+  const btnDelSale = document.getElementById('btnSaleDetailDelete');
   if (btnRecPay) btnRecPay.style.display = fin.resteClient > 0 ? 'inline-flex' : 'none';
   if (btnWaPay) btnWaPay.style.display = fin.resteClient > 0 ? 'inline-flex' : 'none';
   if (btnDeliverAll) btnDeliverAll.style.display = (fin.deliveredCount < fin.totalItems) ? 'inline-flex' : 'none';
+  const isDirPlus = isDirectorOrHigherUser();
+  if (btnEditSale) btnEditSale.style.display = isDirPlus ? 'inline-flex' : 'none';
+  if (btnDelSale) btnDelSale.style.display = isDirPlus ? 'inline-flex' : 'none';
 
   // KPIs Financiers & Marges
   const elTot = document.getElementById('saleDetailTotalVente');
@@ -16883,7 +17145,8 @@ function renderSaleDetailPage(sale, linkedOrders = []) {
             <td style="text-align:center; white-space:nowrap;">
               ${!isRecu && !isClosed ? `<button type="button" class="btn btn-sm btn-primary" style="padding:2px 7px; font-size:11px; margin-right:3px;" onclick="receiveSupplierOrder('${o.id}')">Réceptionner</button>` : ''}
               ${!isClosed ? `<button type="button" class="btn btn-sm btn-success" style="padding:2px 7px; font-size:11px; margin-right:3px;" onclick="deliverSupplierOrderToClient('${o.id}')">Livré client</button>` : ''}
-              ${!isClosed ? `<button type="button" class="btn btn-sm btn-outline-warning" style="padding:2px 6px; font-size:11px;" onclick="openSupplierOrderPaymentModal('${o.id}')" title="Verser au fournisseur"><i class="fa-solid fa-money-bill-transfer"></i></button>` : ''}
+              ${!isClosed ? `<button type="button" class="btn btn-sm btn-outline-warning" style="padding:2px 6px; font-size:11px; margin-right:3px;" onclick="openSupplierOrderPaymentModal('${o.id}')" title="Verser au fournisseur"><i class="fa-solid fa-money-bill-transfer"></i></button>` : ''}
+              ${isDirectorOrHigherUser() ? `<button type="button" class="btn btn-sm btn-outline-primary" style="padding:2px 6px; font-size:11px; margin-right:3px;" onclick="openEditSupplierOrderModal('${o.id}')" title="Modifier cette commande (Directeur+)"><i class="fa-solid fa-pen"></i></button><button type="button" class="btn btn-sm btn-outline-danger" style="padding:2px 6px; font-size:11px;" onclick="deleteSupplierOrder('${o.id}', '${escapeHtmlAttr(o.order_number || o.id)}')" title="Supprimer cette commande (Directeur+)"><i class="fa-solid fa-trash"></i></button>` : ''}
             </td>
           </tr>
         `;
@@ -17513,5 +17776,411 @@ async function submitPostSaleSupplierDispatch() {
     navigateTo('commandes');
   } else {
     showAppToast('Erreur', res.message || 'Impossible de générer les commandes fournisseurs.', 'error');
+  }
+}
+
+/* ==========================================================================
+   ÉDITION & SUPPRESSION RÉSERVÉES AU DIRECTEUR+ (VENTES, COMMANDES, DÉPENSES)
+   ========================================================================== */
+let editingSaleCtx = null;
+let editingSaleRows = [];
+
+async function openEditSaleModal(saleId) {
+  if (!isDirectorOrHigherUser()) {
+    showAppToast("Accès réservé", "Modification réservée au Directeur et aux profils supérieurs.", "warning");
+    return;
+  }
+  let sale = findSaleRecord(saleId) || activeDetailSaleObj;
+  if (!sale || sale.id !== saleId) {
+    const r = await api(`/api/sales/${encodeURIComponent(saleId)}`);
+    if (r && r.success && r.sale) sale = r.sale;
+  }
+  if (!sale) {
+    showAppToast("Vente introuvable", "Impossible de charger cette vente.", "error");
+    return;
+  }
+
+  editingSaleCtx = sale;
+  editingSaleRows = (sale.items || []).map((it, idx) => ({
+    item_index: idx,
+    product_id: it.product_id || '',
+    name: it.name || 'Article',
+    format: it.format || '',
+    unite_vente: it.unite_vente || '',
+    is_prestation: Boolean(it.is_prestation),
+    quantite: Number(it.quantite) || 1,
+    prix_unitaire_ttc: Number(it.prix_unitaire_ttc) || 0,
+    prix_achat_unitaire: getItemUnitPurchaseCost(it)
+  }));
+
+  const titleEl = document.getElementById('editSaleInvoiceTitle');
+  if (titleEl) titleEl.innerText = sale.invoice_number || sale.id;
+
+  const cliSel = document.getElementById('editSaleClientSelect');
+  if (cliSel) {
+    cliSel.innerHTML = (clientsList || []).map(c =>
+      `<option value="${escapeHtmlAttr(c.id)}">${escapeDialogHtml(c.name)}${c.phone ? ' — ' + escapeDialogHtml(c.phone) : ''}</option>`
+    ).join('');
+    if (sale.client && sale.client.id && Array.from(cliSel.options).some(o => o.value === sale.client.id)) {
+      cliSel.value = sale.client.id;
+    }
+    cliSel.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  const modeEl = document.getElementById('editSalePayMode');
+  if (modeEl) modeEl.value = (sale.reglement && sale.reglement.mode) || 'especes';
+  const discEl = document.getElementById('editSaleDiscountInput');
+  if (discEl) discEl.value = Number(sale.remise_fcfa) || 0;
+  const dueEl = document.getElementById('editSaleDueDateInput');
+  if (dueEl) dueEl.value = (sale.reglement && sale.reglement.date_echeance) || '';
+  const obsEl = document.getElementById('editSaleObsInput');
+  if (obsEl) obsEl.value = sale.observations || '';
+
+  renderEditSaleItems();
+  document.getElementById('modalEditSale').style.display = 'flex';
+}
+
+function closeEditSaleModal() {
+  const m = document.getElementById('modalEditSale');
+  if (m) m.style.display = 'none';
+  editingSaleCtx = null;
+  editingSaleRows = [];
+}
+
+function renderEditSaleItems() {
+  const tbody = document.getElementById('tbodyEditSaleItems');
+  if (!tbody) return;
+  tbody.innerHTML = editingSaleRows.map((r, idx) => {
+    const lineTot = Math.round((Number(r.quantite) || 0) * (Number(r.prix_unitaire_ttc) || 0));
+    return `
+      <tr>
+        <td>
+          <strong>${escapeDialogHtml(r.name)}</strong>
+          ${r.format ? `<div style="font-size:10.5px; color:#64748b;">${escapeDialogHtml(r.format)}</div>` : ''}
+        </td>
+        <td style="text-align:center;">
+          <input type="number" class="form-control" style="width:78px; padding:4px 6px; text-align:center; font-weight:700;" value="${r.quantite}" min="0.1" step="any" oninput="onEditSaleRowChange(${idx}, 'quantite', this.value)">
+        </td>
+        <td style="text-align:right;">
+          <input type="number" class="form-control" style="width:108px; padding:4px 6px; text-align:right; font-weight:700;" value="${r.prix_unitaire_ttc}" min="0" oninput="onEditSaleRowChange(${idx}, 'prix_unitaire_ttc', this.value)">
+        </td>
+        <td style="text-align:right;">
+          <input type="number" class="form-control" style="width:108px; padding:4px 6px; text-align:right;" value="${r.prix_achat_unitaire}" min="0" ${r.is_prestation ? 'disabled' : ''} oninput="onEditSaleRowChange(${idx}, 'prix_achat_unitaire', this.value)">
+        </td>
+        <td style="text-align:right; font-weight:700;" id="editSaleLineTot_${idx}">${lineTot.toLocaleString()} F</td>
+        <td style="text-align:center;">
+          ${editingSaleRows.length > 1 ? `<button type="button" class="btn btn-sm btn-outline-danger" style="padding:2px 6px;" onclick="removeEditSaleRow(${idx})" title="Retirer cette ligne"><i class="fa-solid fa-trash"></i></button>` : ''}
+        </td>
+      </tr>
+    `;
+  }).join('');
+  recomputeEditSaleTotals();
+}
+
+function onEditSaleRowChange(idx, field, val) {
+  if (!editingSaleRows[idx]) return;
+  editingSaleRows[idx][field] = parseFloat(val) || 0;
+  const el = document.getElementById(`editSaleLineTot_${idx}`);
+  if (el) {
+    const t = Math.round((Number(editingSaleRows[idx].quantite) || 0) * (Number(editingSaleRows[idx].prix_unitaire_ttc) || 0));
+    el.innerText = `${t.toLocaleString()} F`;
+  }
+  recomputeEditSaleTotals();
+}
+
+function removeEditSaleRow(idx) {
+  if (editingSaleRows.length <= 1) return;
+  editingSaleRows.splice(idx, 1);
+  renderEditSaleItems();
+}
+
+function recomputeEditSaleTotals() {
+  if (!editingSaleCtx) return;
+  const gross = editingSaleRows.reduce((s, r) => s + Math.round((Number(r.quantite) || 0) * (Number(r.prix_unitaire_ttc) || 0)), 0);
+  const disc = Math.max(0, Math.round(parseFloat(document.getElementById('editSaleDiscountInput')?.value) || 0));
+  const nextTot = Math.max(0, gross - disc);
+  const alreadyPaid = (editingSaleCtx.reglement && editingSaleCtx.reglement.montant_paye !== undefined)
+    ? Number(editingSaleCtx.reglement.montant_paye)
+    : Number(editingSaleCtx.total_ttc || 0);
+  const nextDue = Math.max(0, nextTot - Math.min(nextTot, alreadyPaid));
+
+  const elPaid = document.getElementById('editSaleAlreadyPaidDisplay');
+  const elDue = document.getElementById('editSaleNextDueDisplay');
+  const elTot = document.getElementById('editSaleNewTotalDisplay');
+  if (elPaid) elPaid.innerText = `${Math.min(nextTot, alreadyPaid).toLocaleString()} FCFA`;
+  if (elDue) elDue.innerText = `${nextDue.toLocaleString()} FCFA`;
+  if (elTot) elTot.innerText = `${nextTot.toLocaleString()} FCFA`;
+}
+
+async function submitEditSale() {
+  if (!editingSaleCtx || editingSaleRows.length === 0) return;
+  const saleId = editingSaleCtx.id;
+  const payload = {
+    client_id: document.getElementById('editSaleClientSelect')?.value || '',
+    mode_reglement: document.getElementById('editSalePayMode')?.value || 'especes',
+    remise_globale_fcfa: Math.max(0, Math.round(parseFloat(document.getElementById('editSaleDiscountInput')?.value) || 0)),
+    date_echeance: (document.getElementById('editSaleDueDateInput')?.value || '').trim(),
+    observations: (document.getElementById('editSaleObsInput')?.value || '').trim(),
+    items: editingSaleRows
+  };
+
+  const res = await api(`/api/sales/${encodeURIComponent(saleId)}`, 'PUT', payload);
+  if (res.success) {
+    closeEditSaleModal();
+    showAppToast("Vente modifiée", res.message || "Modifications enregistrées.", "success", 4000);
+    await Promise.all([loadSalesHistory(), loadDailyCash(), loadStockInventory(), loadClientCredits()]);
+    if (activeDetailSaleId === saleId && document.getElementById('viewSaleDetail')?.style.display !== 'none') {
+      await openSaleDetailPage(saleId, false);
+    }
+  } else {
+    showAppToast("Erreur", res.message || "Impossible de modifier cette vente.", "error", 4500);
+  }
+}
+
+async function deleteSaleById(saleId, invoiceNum = '') {
+  if (!isDirectorOrHigherUser()) {
+    showAppToast("Accès réservé", "Annulation réservée au Directeur et aux profils supérieurs.", "warning");
+    return;
+  }
+  const ok = await openAppConfirmDialog({
+    title: `Annuler & supprimer ${invoiceNum || saleId}`,
+    message: `Confirmez-vous l'annulation définitive de la vente ${invoiceNum || saleId} ?\n\nLes articles pris en stock boutique seront restitués en stock et l'opération sera tracée dans le Journal d'Audit.`,
+    confirmText: 'Supprimer la vente',
+    variant: 'danger',
+    icon: 'fa-trash'
+  });
+  if (!ok) return;
+
+  const res = await api(`/api/sales/${encodeURIComponent(saleId)}`, 'DELETE');
+  if (res.success) {
+    showAppToast("Vente annulée", res.message || "Vente supprimée.", "success", 4000);
+    await Promise.all([loadSalesHistory(), loadDailyCash(), loadStockInventory(), loadClientCredits()]);
+    if (activeDetailSaleId === saleId) {
+      activeDetailSaleId = null;
+      activeDetailSaleObj = null;
+      navigateTo('sales-history');
+    }
+  } else {
+    showAppToast("Erreur", res.message || "Impossible d'annuler cette vente.", "error", 4500);
+  }
+}
+
+function deleteActiveSaleDetail() {
+  if (!activeDetailSaleObj) return;
+  deleteSaleById(activeDetailSaleObj.id, activeDetailSaleObj.invoice_number);
+}
+
+// --- MODIFICATION & SUPPRESSION COMMANDE FOURNISSEUR (DIRECTEUR+) ---
+let editingSupOrderCtx = null;
+let editingSupOrderRows = [];
+
+function openEditSupplierOrderModal(orderId) {
+  if (!isDirectorOrHigherUser()) {
+    showAppToast("Accès réservé", "Modification réservée au Directeur et aux profils supérieurs.", "warning");
+    return;
+  }
+  const order = (supplierOrdersList || []).find(o => o.id === orderId) || (activeDetailSaleLinkedOrders || []).find(o => o.id === orderId);
+  if (!order) {
+    showAppToast("Commande introuvable", "Impossible de charger cette commande fournisseur.", "error");
+    return;
+  }
+
+  editingSupOrderCtx = order;
+  editingSupOrderRows = (order.articles || []).map(a => ({ ...a }));
+
+  const titleEl = document.getElementById('editSupOrderNumberTitle');
+  if (titleEl) titleEl.innerText = order.order_number || order.id;
+
+  const supSel = document.getElementById('editSupOrderSupplierSelect');
+  if (supSel) {
+    supSel.innerHTML = (suppliersList || []).map(s =>
+      `<option value="${escapeHtmlAttr(s.id)}">${escapeDialogHtml(s.name)}${s.city ? ' (' + escapeDialogHtml(s.city) + ')' : ''}</option>`
+    ).join('');
+    if (order.supplier_id) supSel.value = order.supplier_id;
+    supSel.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  const stSel = document.getElementById('editSupOrderStatusSelect');
+  if (stSel) {
+    stSel.value = (order.cloture || order.statut_livraison_client === 'LIVRE_CLOTURE')
+      ? 'LIVRE_CLOTURE'
+      : (order.statut === 'RECU' ? 'RECU' : 'EN_COURS');
+  }
+  const trEl = document.getElementById('editSupOrderTransportInput');
+  if (trEl) trEl.value = Number(order.frais_transport) || 0;
+  const advEl = document.getElementById('editSupOrderAdvanceInput');
+  if (advEl) advEl.value = Number(order.montant_avance_verse) || 0;
+  const delEl = document.getElementById('editSupOrderDeliveryDateInput');
+  if (delEl) delEl.value = order.livraison_prevue || '';
+  const motEl = document.getElementById('editSupOrderMotifInput');
+  if (motEl) motEl.value = order.motif || '';
+
+  renderEditSupOrderItems();
+  document.getElementById('modalEditSupplierOrder').style.display = 'flex';
+}
+
+function closeEditSupplierOrderModal() {
+  const m = document.getElementById('modalEditSupplierOrder');
+  if (m) m.style.display = 'none';
+  editingSupOrderCtx = null;
+  editingSupOrderRows = [];
+}
+
+function renderEditSupOrderItems() {
+  const tbody = document.getElementById('tbodyEditSupOrderItems');
+  if (!tbody) return;
+  tbody.innerHTML = editingSupOrderRows.map((a, idx) => {
+    const tot = Math.round((Number(a.quantite) || 0) * (Number(a.prix_achat_unitaire) || 0));
+    return `
+      <tr>
+        <td><strong>${escapeDialogHtml(a.name || 'Article')}</strong></td>
+        <td style="text-align:center;">
+          <input type="number" class="form-control" style="width:82px; padding:4px 6px; text-align:center; font-weight:700;" value="${a.quantite}" min="0.1" step="any" oninput="onEditSupOrderRowChange(${idx}, 'quantite', this.value)">
+        </td>
+        <td style="text-align:right;">
+          <input type="number" class="form-control" style="width:115px; padding:4px 6px; text-align:right; font-weight:700;" value="${a.prix_achat_unitaire}" min="0" oninput="onEditSupOrderRowChange(${idx}, 'prix_achat_unitaire', this.value)">
+        </td>
+        <td style="text-align:right; font-weight:700;" id="editSupOrderLineTot_${idx}">${tot.toLocaleString()} F</td>
+        <td style="text-align:center;">
+          ${editingSupOrderRows.length > 1 ? `<button type="button" class="btn btn-sm btn-outline-danger" style="padding:2px 6px;" onclick="removeEditSupOrderRow(${idx})"><i class="fa-solid fa-trash"></i></button>` : ''}
+        </td>
+      </tr>
+    `;
+  }).join('');
+  recomputeEditSupOrderTotals();
+}
+
+function onEditSupOrderRowChange(idx, field, val) {
+  if (!editingSupOrderRows[idx]) return;
+  editingSupOrderRows[idx][field] = parseFloat(val) || 0;
+  const el = document.getElementById(`editSupOrderLineTot_${idx}`);
+  if (el) {
+    const t = Math.round((Number(editingSupOrderRows[idx].quantite) || 0) * (Number(editingSupOrderRows[idx].prix_achat_unitaire) || 0));
+    el.innerText = `${t.toLocaleString()} F`;
+  }
+  recomputeEditSupOrderTotals();
+}
+
+function removeEditSupOrderRow(idx) {
+  if (editingSupOrderRows.length <= 1) return;
+  editingSupOrderRows.splice(idx, 1);
+  renderEditSupOrderItems();
+}
+
+function recomputeEditSupOrderTotals() {
+  const buyTot = editingSupOrderRows.reduce((s, a) => s + Math.round((Number(a.quantite) || 0) * (Number(a.prix_achat_unitaire) || 0)), 0);
+  const tr = Math.max(0, Math.round(parseFloat(document.getElementById('editSupOrderTransportInput')?.value) || 0));
+  const el = document.getElementById('editSupOrderTotalDisplay');
+  if (el) {
+    el.innerText = tr > 0
+      ? `${(buyTot + tr).toLocaleString()} FCFA (Achat ${buyTot.toLocaleString()} + Transport ${tr.toLocaleString()})`
+      : `${buyTot.toLocaleString()} FCFA`;
+  }
+}
+
+async function submitEditSupplierOrder() {
+  if (!editingSupOrderCtx || editingSupOrderRows.length === 0) return;
+  const orderId = editingSupOrderCtx.id;
+  const supId = document.getElementById('editSupOrderSupplierSelect')?.value || '';
+  const supObj = (suppliersList || []).find(s => s.id === supId);
+  const payload = {
+    supplier_id: supId,
+    supplier_name: supObj ? supObj.name : editingSupOrderCtx.supplier_name,
+    statut: document.getElementById('editSupOrderStatusSelect')?.value || 'EN_COURS',
+    frais_transport: Math.max(0, Math.round(parseFloat(document.getElementById('editSupOrderTransportInput')?.value) || 0)),
+    montant_avance_verse: Math.max(0, Math.round(parseFloat(document.getElementById('editSupOrderAdvanceInput')?.value) || 0)),
+    livraison_prevue: (document.getElementById('editSupOrderDeliveryDateInput')?.value || '').trim(),
+    motif: (document.getElementById('editSupOrderMotifInput')?.value || '').trim(),
+    articles: editingSupOrderRows
+  };
+
+  const res = await api(`/api/supplier-orders/${encodeURIComponent(orderId)}`, 'PUT', payload);
+  if (res.success) {
+    closeEditSupplierOrderModal();
+    showAppToast("Commande modifiée", res.message || "Commande mise à jour.", "success", 4000);
+    await Promise.all([loadSupplierOrders(), loadSalesHistory(), loadDailyCash()]);
+    if (activeDetailSaleId && document.getElementById('viewSaleDetail')?.style.display !== 'none') {
+      await openSaleDetailPage(activeDetailSaleId, false);
+    }
+  } else {
+    showAppToast("Erreur", res.message || "Impossible de modifier cette commande.", "error", 4500);
+  }
+}
+
+async function deleteSupplierOrder(orderId, orderNum = '') {
+  if (!isDirectorOrHigherUser()) {
+    showAppToast("Accès réservé", "Suppression réservée au Directeur et aux profils supérieurs.", "warning");
+    return;
+  }
+  const ok = await openAppConfirmDialog({
+    title: `Supprimer ${orderNum || orderId}`,
+    message: `Confirmez-vous la suppression de la commande fournisseur ${orderNum || orderId} ?\n\nSi elle est liée à une vente non livrée, les articles reviendront en statut « À commander ».`,
+    confirmText: 'Supprimer',
+    variant: 'danger',
+    icon: 'fa-trash'
+  });
+  if (!ok) return;
+
+  const res = await api(`/api/supplier-orders/${encodeURIComponent(orderId)}`, 'DELETE');
+  if (res.success) {
+    showAppToast("Commande supprimée", res.message || "Commande supprimée.", "success", 4000);
+    await Promise.all([loadSupplierOrders(), loadSalesHistory(), loadDailyCash()]);
+    if (activeDetailSaleId && document.getElementById('viewSaleDetail')?.style.display !== 'none') {
+      await openSaleDetailPage(activeDetailSaleId, false);
+    }
+  } else {
+    showAppToast("Erreur", res.message || "Impossible de supprimer cette commande.", "error", 4500);
+  }
+}
+
+// --- MODIFICATION & SUPPRESSION DÉPENSE CAISSE DU JOUR (DIRECTEUR+) ---
+async function editDailyExpense(expId) {
+  if (!isDirectorOrHigherUser()) return;
+  const exp = (window._dailyExpensesCache || []).find(e => e.id === expId);
+  if (!exp) return;
+  const form = await openAppFormDialog({
+    title: 'Modifier la dépense de caisse',
+    message: 'Modifiez les informations de cette petite dépense (tracé dans le Journal d\'Audit).',
+    confirmText: 'Enregistrer',
+    icon: 'fa-pen-to-square',
+    fields: [
+      { name: 'montant', label: 'Montant (FCFA)', type: 'number', required: true, value: String(exp.montant || '') },
+      { name: 'motif', label: 'Motif', required: true, value: exp.motif || '' },
+      { name: 'beneficiaire', label: 'Bénéficiaire', value: exp.beneficiaire || '' },
+      { name: 'categorie', label: 'Catégorie', value: exp.categorie || 'Manutention / Dockers' }
+    ],
+    validate: (v) => (Number(v.montant) > 0 && (v.motif || '').trim() ? null : 'Montant positif et motif obligatoires.')
+  });
+  if (!form) return;
+  const res = await api(`/api/cash/expenses/${encodeURIComponent(expId)}`, 'PUT', {
+    montant: Number(form.montant),
+    motif: form.motif.trim(),
+    beneficiaire: (form.beneficiaire || '').trim(),
+    categorie: (form.categorie || '').trim()
+  });
+  if (res.success) {
+    showAppToast("Dépense modifiée", res.message || "Dépense mise à jour.", "success");
+    await loadDailyCash();
+  } else {
+    showAppToast("Erreur", res.message || "Impossible de modifier cette dépense.", "error");
+  }
+}
+
+async function deleteDailyExpense(expId) {
+  if (!isDirectorOrHigherUser()) return;
+  const ok = await openAppConfirmDialog({
+    title: 'Supprimer cette dépense',
+    message: 'Confirmez-vous la suppression de cette dépense de fonctionnement ? Le solde théorique de caisse sera réajusté automatiquement.',
+    confirmText: 'Supprimer',
+    variant: 'danger',
+    icon: 'fa-trash'
+  });
+  if (!ok) return;
+  const res = await api(`/api/cash/expenses/${encodeURIComponent(expId)}`, 'DELETE');
+  if (res.success) {
+    showAppToast("Dépense supprimée", res.message || "Dépense supprimée.", "success");
+    await loadDailyCash();
+  } else {
+    showAppToast("Erreur", res.message || "Impossible de supprimer cette dépense.", "error");
   }
 }

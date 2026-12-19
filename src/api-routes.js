@@ -1429,7 +1429,10 @@ function syncSupplierProductsLinks(supplierId, productIds) {
 }
 
 app.get('/api/products', (req, res) => {
-  const products = DB.getProducts().map(hydrateProductSuppliers);
+  let products = DB.getProducts().map(p => ({ ...hydrateProductSuppliers(p), archived: Boolean(p.archived) }));
+  if (req.query && req.query.active_only === '1') {
+    products = products.filter(p => !p.archived);
+  }
   res.json({ success: true, products });
 });
 
@@ -1446,7 +1449,10 @@ app.get('/api/products/by-barcode/:code', (req, res) => {
   if (!prod) {
     return res.status(404).json({ success: false, message: `Aucun article trouvé pour le code-barres "${query}"` });
   }
-  res.json({ success: true, product: prod });
+  if (prod.archived && req.query && req.query.for_sale === '1') {
+    return res.status(400).json({ success: false, message: `L'article "${prod.name}" est archivé et n'est plus disponible à la vente.` });
+  }
+  res.json({ success: true, product: { ...hydrateProductSuppliers(prod), archived: Boolean(prod.archived) } });
 });
 
 function generatePermanentBarcode(code, products) {
@@ -1681,6 +1687,40 @@ app.put('/api/products/:id', (req, res) => {
   DB.logAudit(authUser, "MODIFICATION_ARTICLE", `Modification de l'article ${products[index].name} (Code-barres fixe: ${products[index].barcode}, Détail: ${products[index].prix_vente_detail_ttc || products[index].prix_vente_ttc} F, Gros: ${products[index].prix_vente_gros_ttc} F)`, "STOCK");
 
   res.json({ success: true, product: products[index] });
+});
+
+app.put('/api/products/:id/archive', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!isDirectorOrHigher(authUser)) {
+    return res.status(403).json({ success: false, message: "Action réservée au Directeur et aux profils supérieurs." });
+  }
+  const products = DB.getProducts();
+  const idx = products.findIndex(p => p.id === req.params.id);
+  if (idx === -1) {
+    return res.status(404).json({ success: false, message: "Article introuvable." });
+  }
+  const nextArchived = req.body && req.body.archived !== undefined ? Boolean(req.body.archived) : !Boolean(products[idx].archived);
+  const nowISO = new Date().toISOString();
+  products[idx] = hydrateProductSuppliers({
+    ...products[idx],
+    archived: nextArchived,
+    archived_at: nextArchived ? nowISO : null,
+    archived_by: nextArchived ? (authUser ? authUser.name : 'Direction') : null
+  });
+  DB.saveProducts(products);
+  DB.logAudit(
+    authUser,
+    nextArchived ? "ARCHIVAGE_ARTICLE" : "DESARCHIVAGE_ARTICLE",
+    `${nextArchived ? 'Archivage' : 'Restauration'} de l'article ${products[idx].name} (${products[idx].code})`,
+    "STOCK"
+  );
+  res.json({
+    success: true,
+    product: products[idx],
+    message: nextArchived
+      ? `Article « ${products[idx].name} » archivé (masqué en vente et stock actif, conservé dans les historiques).`
+      : `Article « ${products[idx].name} » restauré dans le stock actif et la vente.`
+  });
 });
 
 app.delete('/api/products/:id', (req, res) => {
@@ -3780,6 +3820,253 @@ app.post('/api/sales/:id/payment', (req, res) => {
   });
 });
 
+// Modifier une vente existante (Réservé Directeur et au-dessus)
+app.put('/api/sales/:id', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!isDirectorOrHigher(authUser)) {
+    return res.status(403).json({ success: false, message: "Modification d'une vente réservée au Directeur et aux profils supérieurs." });
+  }
+
+  const sales = DB.getSales();
+  const saleIdx = sales.findIndex(s => s.id === req.params.id || s.invoice_number === req.params.id);
+  if (saleIdx === -1) return res.status(404).json({ success: false, message: "Vente introuvable." });
+
+  const sale = sales[saleIdx];
+  const oldTotal = Number(sale.total_ttc) || 0;
+  const company = DB.getCompany();
+  const tvaFactor = company.tva_active ? (1 + (Number(company.tva_rate) || 19.25) / 100) : 1;
+  const nowISO = new Date().toISOString();
+
+  const {
+    client_id,
+    mode_reglement,
+    remise_globale_fcfa,
+    motif_remise,
+    date_echeance,
+    observations,
+    items: updatedItems
+  } = req.body || {};
+
+  if (client_id && String(client_id).trim()) {
+    const clients = DB.getClients();
+    const foundCli = clients.find(c => c.id === client_id);
+    if (foundCli) {
+      sale.client = {
+        id: foundCli.id,
+        name: foundCli.name,
+        phone: foundCli.phone || '',
+        city: foundCli.city || '',
+        address: foundCli.address || ''
+      };
+    }
+  }
+
+  const products = DB.getProducts();
+  const stockMovements = DB.getStockMovements();
+  let stockChanged = false;
+
+  if (Array.isArray(updatedItems) && updatedItems.length > 0) {
+    const oldByProd = new Map();
+    (sale.items || []).forEach(it => {
+      if (!it || it.is_prestation || !it.product_id) return;
+      const wasFromStock = !it.supplier_order_id && Number(it.quantite_a_commander || 0) === 0;
+      if (wasFromStock) {
+        oldByProd.set(it.product_id, (oldByProd.get(it.product_id) || 0) + (Number(it.quantite) || 0));
+      }
+    });
+
+    const nextItems = [];
+    const newByProd = new Map();
+
+    for (const row of updatedItems) {
+      const qty = Math.max(0.01, Number(row.quantite) || 0);
+      const unitTtc = Math.max(0, Math.round(Number(row.prix_unitaire_ttc) || 0));
+      const unitHt = company.tva_active ? Math.round(unitTtc / tvaFactor) : unitTtc;
+      const orig = (sale.items || []).find((x, i) =>
+        (row.item_index !== undefined && i === Number(row.item_index)) ||
+        (row.product_id && x.product_id === row.product_id && x.name === row.name)
+      ) || {};
+      const prodObj = !orig.is_prestation && row.product_id ? products.find(p => p.id === row.product_id) : null;
+      const isService = Boolean(row.is_prestation !== undefined ? row.is_prestation : orig.is_prestation);
+      const unitBuy = isService
+        ? 0
+        : Math.max(0, Number(row.prix_achat_unitaire !== undefined ? row.prix_achat_unitaire : (orig.prix_achat_unitaire || orig.prix_achat_ht || (prodObj ? (prodObj.prix_achat_ht || prodObj.pump || 0) : 0))) || 0);
+
+      const mergedItem = {
+        ...orig,
+        product_id: row.product_id || orig.product_id || '',
+        name: String(row.name || orig.name || (prodObj ? prodObj.name : 'Article')).trim(),
+        code: orig.code || (prodObj ? prodObj.code : ''),
+        format: orig.format || (prodObj ? prodObj.format : ''),
+        unite_vente: orig.unite_vente || (prodObj ? prodObj.unite_vente : ''),
+        is_prestation: isService,
+        quantite: qty,
+        quantite_demandee: qty,
+        prix_unitaire_ttc: unitTtc,
+        prix_unitaire_ht: unitHt,
+        prix_achat_unitaire: unitBuy,
+        prix_achat_ht: unitBuy,
+        cout_achat_total: Math.round(unitBuy * qty),
+        total_ttc: Math.round(unitTtc * qty),
+        total_ht: Math.round(unitHt * qty)
+      };
+
+      const isFromStock = !isService && !mergedItem.supplier_order_id && Number(mergedItem.quantite_a_commander || 0) === 0;
+      if (isFromStock && mergedItem.product_id) {
+        mergedItem.quantite_dispo = qty;
+        newByProd.set(mergedItem.product_id, (newByProd.get(mergedItem.product_id) || 0) + qty);
+      }
+      nextItems.push(mergedItem);
+    }
+
+    const allProdIds = new Set([...oldByProd.keys(), ...newByProd.keys()]);
+    allProdIds.forEach(pid => {
+      const delta = (newByProd.get(pid) || 0) - (oldByProd.get(pid) || 0);
+      if (Math.abs(delta) > 0.0001) {
+        const prod = products.find(p => p.id === pid);
+        if (prod) {
+          prod.stock_actuel = Math.max(0, (Number(prod.stock_actuel) || 0) - delta);
+          stockChanged = true;
+          stockMovements.push({
+            id: "MVT-EDITSALE-" + Date.now() + "-" + Math.floor(Math.random() * 1000),
+            date: nowISO,
+            type: delta > 0 ? "SORTIE_AJUSTEMENT_VENTE" : "RETOUR_AJUSTEMENT_VENTE",
+            product_id: prod.id,
+            product_name: prod.name,
+            quantite: -delta,
+            depot_id: sale.depot_id || resolveStorageLocation(''),
+            user_name: authUser ? authUser.name : 'Direction',
+            reference_document: sale.invoice_number,
+            motif: `Modification vente ${sale.invoice_number} par ${authUser ? authUser.name : 'Direction'}`
+          });
+        }
+      }
+    });
+
+    sale.items = nextItems;
+  }
+
+  const grossTtc = (sale.items || []).reduce((sum, it) => sum + (Number(it.total_ttc) || Math.round((Number(it.prix_unitaire_ttc) || 0) * (Number(it.quantite) || 0))), 0);
+  const remise = remise_globale_fcfa !== undefined ? Math.max(0, Math.round(Number(remise_globale_fcfa) || 0)) : (Number(sale.remise_fcfa) || 0);
+  const totalTtc = Math.max(0, Math.round(grossTtc - remise));
+  const netHt = company.tva_active ? Math.round(totalTtc / tvaFactor) : totalTtc;
+
+  sale.remise_fcfa = remise;
+  if (motif_remise !== undefined) sale.motif_remise = String(motif_remise || '').trim();
+  if (observations !== undefined) sale.observations = String(observations || '').trim();
+  sale.total_ht = company.tva_active ? Math.round(grossTtc / tvaFactor) : grossTtc;
+  sale.net_ht = netHt;
+  sale.tva_montant = totalTtc - netHt;
+  sale.total_ttc = totalTtc;
+
+  sale.reglement = sale.reglement || {};
+  if (mode_reglement) sale.reglement.mode = String(mode_reglement).trim().toLowerCase();
+  if (date_echeance !== undefined) sale.reglement.date_echeance = String(date_echeance || '').trim();
+
+  const alreadyPaid = sale.reglement.montant_paye !== undefined ? Number(sale.reglement.montant_paye) : oldTotal;
+  const nextPaid = Math.min(totalTtc, Math.max(0, alreadyPaid));
+  const nextCredit = Math.max(0, totalTtc - nextPaid);
+  sale.reglement.montant_paye = nextPaid;
+  sale.reglement.montant_credit = nextCredit;
+  sale.is_credit = nextCredit > 0;
+  sale.statut_paiement = nextCredit === 0 ? 'PAYE' : (nextPaid > 0 ? 'PARTIEL' : 'IMPAYE');
+  sale.updated_at = nowISO;
+  sale.updated_by = authUser ? authUser.name : 'Direction';
+
+  recomputeSaleDeliveryState(sale);
+  sales[saleIdx] = sale;
+  DB.saveSales(sales);
+  if (stockChanged) {
+    DB.saveProducts(products);
+    DB.saveStockMovements(stockMovements);
+  }
+
+  const credits = DB.getClientCredits();
+  const credit = credits.find(c => c.sale_id === sale.id || c.invoice_number === sale.invoice_number);
+  if (credit) {
+    credit.client_id = sale.client ? sale.client.id : credit.client_id;
+    credit.client_name = sale.client ? sale.client.name : credit.client_name;
+    credit.montant_total_facture = totalTtc;
+    credit.solde_restant_du = nextCredit;
+    credit.statut = nextCredit === 0 ? 'SOLDE' : 'EN_COURS';
+    if (date_echeance !== undefined) credit.date_echeance = String(date_echeance || '').trim();
+    DB.saveClientCredits(credits);
+  }
+
+  DB.logAudit(
+    authUser,
+    "MODIFICATION_VENTE",
+    `Modification de la vente ${sale.invoice_number} (${sale.client ? sale.client.name : ''}) : ${oldTotal.toLocaleString()} F -> ${totalTtc.toLocaleString()} FCFA.`,
+    "VENTE"
+  );
+
+  res.json({ success: true, sale, message: `Vente ${sale.invoice_number} modifiée avec succès.` });
+});
+
+// Annuler / Supprimer une vente (Réservé Directeur et au-dessus)
+app.delete('/api/sales/:id', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!isDirectorOrHigher(authUser)) {
+    return res.status(403).json({ success: false, message: "Suppression / annulation d'une vente réservée au Directeur et aux profils supérieurs." });
+  }
+
+  const sales = DB.getSales();
+  const saleIdx = sales.findIndex(s => s.id === req.params.id || s.invoice_number === req.params.id);
+  if (saleIdx === -1) return res.status(404).json({ success: false, message: "Vente introuvable." });
+
+  const sale = sales.splice(saleIdx, 1)[0];
+  const nowISO = new Date().toISOString();
+
+  const products = DB.getProducts();
+  const stockMovements = DB.getStockMovements();
+  let stockRestored = false;
+  (sale.items || []).forEach(it => {
+    if (!it || it.is_prestation || !it.product_id) return;
+    const wasFromStock = !it.supplier_order_id && Number(it.quantite_a_commander || 0) === 0;
+    const qty = Number(it.quantite) || 0;
+    if (wasFromStock && qty > 0) {
+      const prod = products.find(p => p.id === it.product_id);
+      if (prod) {
+        prod.stock_actuel = (Number(prod.stock_actuel) || 0) + qty;
+        stockRestored = true;
+        stockMovements.push({
+          id: "MVT-CANCELSALE-" + Date.now() + "-" + Math.floor(Math.random() * 1000),
+          date: nowISO,
+          type: "RETOUR_ANNULATION_VENTE",
+          product_id: prod.id,
+          product_name: prod.name,
+          quantite: qty,
+          depot_id: sale.depot_id || resolveStorageLocation(''),
+          user_name: authUser ? authUser.name : 'Direction',
+          reference_document: sale.invoice_number,
+          motif: `Annulation vente ${sale.invoice_number} par ${authUser ? authUser.name : 'Direction'}`
+        });
+      }
+    }
+  });
+
+  DB.saveSales(sales);
+  if (stockRestored) {
+    DB.saveProducts(products);
+    DB.saveStockMovements(stockMovements);
+  }
+
+  const credits = DB.getClientCredits();
+  const filteredCredits = credits.filter(c => c.sale_id !== sale.id && c.invoice_number !== sale.invoice_number);
+  if (filteredCredits.length !== credits.length) {
+    DB.saveClientCredits(filteredCredits);
+  }
+
+  DB.logAudit(
+    authUser,
+    "ANNULATION_VENTE",
+    `Annulation & suppression de la vente ${sale.invoice_number} (${sale.client ? sale.client.name : ''} — ${Number(sale.total_ttc || 0).toLocaleString()} FCFA).`,
+    "VENTE"
+  );
+
+  res.json({ success: true, message: `Vente ${sale.invoice_number} annulée et supprimée.` });
+});
+
 // ==========================================
 // 6. GESTION DES SORTIES & ENLÈVEMENTS (DÉPÔT / MAGASIN)
 // ==========================================
@@ -4716,6 +5003,70 @@ app.post('/api/cash/expenses', (req, res) => {
   res.json({ success: true, expense });
 });
 
+// Modifier une dépense de caisse (Réservé Directeur et au-dessus)
+app.put('/api/cash/expenses/:id', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!isDirectorOrHigher(authUser)) {
+    return res.status(403).json({ success: false, message: "Modification d'une dépense réservée au Directeur et aux profils supérieurs." });
+  }
+  const expenses = DB.getCashExpenses();
+  const idx = expenses.findIndex(e => e.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ success: false, message: "Dépense introuvable." });
+
+  const prev = expenses[idx];
+  const oldAmount = Number(prev.montant) || 0;
+  const nextAmount = req.body.montant !== undefined ? Math.max(0, Number(req.body.montant) || 0) : oldAmount;
+  if (nextAmount <= 0) return res.status(400).json({ success: false, message: "Montant invalide." });
+
+  expenses[idx] = {
+    ...prev,
+    montant: nextAmount,
+    motif: req.body.motif !== undefined ? String(req.body.motif).trim() : prev.motif,
+    beneficiaire: req.body.beneficiaire !== undefined ? String(req.body.beneficiaire).trim() : prev.beneficiaire,
+    categorie: req.body.categorie !== undefined ? String(req.body.categorie).trim() : prev.categorie,
+    updated_at: new Date().toISOString(),
+    updated_by: authUser ? authUser.name : 'Direction'
+  };
+  DB.saveCashExpenses(expenses);
+
+  const delta = nextAmount - oldAmount;
+  if (delta !== 0) {
+    const sessions = DB.getCashSessions();
+    const targetSession = sessions.find(s => (prev.session_id && s.id === prev.session_id) || s.statut === 'OUVERTE');
+    if (targetSession) {
+      targetSession.total_depenses = Math.max(0, (Number(targetSession.total_depenses) || 0) + delta);
+      DB.saveCashSessions(sessions);
+    }
+  }
+
+  DB.logAudit(authUser, "MODIFICATION_DEPENSE", `Modification dépense ${prev.id} : ${oldAmount.toLocaleString()} F -> ${nextAmount.toLocaleString()} FCFA (${expenses[idx].motif}).`, "FINANCE");
+  res.json({ success: true, expense: expenses[idx], message: "Dépense modifiée avec succès." });
+});
+
+// Supprimer une dépense de caisse (Réservé Directeur et au-dessus)
+app.delete('/api/cash/expenses/:id', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!isDirectorOrHigher(authUser)) {
+    return res.status(403).json({ success: false, message: "Suppression d'une dépense réservée au Directeur et aux profils supérieurs." });
+  }
+  const expenses = DB.getCashExpenses();
+  const idx = expenses.findIndex(e => e.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ success: false, message: "Dépense introuvable." });
+
+  const removed = expenses.splice(idx, 1)[0];
+  DB.saveCashExpenses(expenses);
+
+  const sessions = DB.getCashSessions();
+  const targetSession = sessions.find(s => (removed.session_id && s.id === removed.session_id) || s.statut === 'OUVERTE');
+  if (targetSession) {
+    targetSession.total_depenses = Math.max(0, (Number(targetSession.total_depenses) || 0) - (Number(removed.montant) || 0));
+    DB.saveCashSessions(sessions);
+  }
+
+  DB.logAudit(authUser, "SUPPRESSION_DEPENSE", `Suppression dépense ${removed.id} (${Number(removed.montant || 0).toLocaleString()} FCFA — ${removed.motif}).`, "FINANCE");
+  res.json({ success: true, message: "Dépense supprimée." });
+});
+
 // Clôture de caisse avec grille de billetage FCFA
 app.post('/api/cash/close', (req, res) => {
   const authUser = getAuthUser(req);
@@ -4818,6 +5169,7 @@ app.get('/api/dashboard/kpis', (req, res) => {
   let alertes_stock_bas = [];
 
   products.forEach(p => {
+    if (p.archived) return;
     valeur_stock_achat_fcfa += (p.stock_actuel * p.prix_achat_ht);
     valeur_stock_vente_fcfa += (p.stock_actuel * p.prix_vente_ttc);
     if (p.stock_actuel <= p.stock_mini) {
@@ -6543,6 +6895,163 @@ app.post('/api/supplier-orders/:id/deliver-client', (req, res) => {
 
   DB.logAudit(authUser, "CLOTURE_COMMANDE_CLIENT", `Commande ${order.order_number} (${order.supplier_name}) marquée livrée au client et clôturée.`, "VENTE");
   res.json({ success: true, order, message: `Commande ${order.order_number} marquée livrée au client et clôturée.` });
+});
+
+// Modifier une commande fournisseur (Réservé Directeur et au-dessus)
+app.put('/api/supplier-orders/:id', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!isDirectorOrHigher(authUser)) {
+    return res.status(403).json({ success: false, message: "Modification d'une commande fournisseur réservée au Directeur et aux profils supérieurs." });
+  }
+
+  const supplierOrders = DB.getSupplierOrders();
+  const idx = supplierOrders.findIndex(o => o.id === req.params.id || o.order_number === req.params.id);
+  if (idx === -1) return res.status(404).json({ success: false, message: "Commande fournisseur introuvable." });
+
+  const order = supplierOrders[idx];
+  const oldTotal = Number(order.total_ht) || 0;
+  const oldTransport = Number(order.frais_transport) || 0;
+  const nowISO = new Date().toISOString();
+
+  const {
+    supplier_id,
+    supplier_name,
+    articles,
+    frais_transport,
+    montant_avance_verse,
+    livraison_prevue,
+    motif,
+    statut
+  } = req.body || {};
+
+  if (supplier_id) {
+    const suppliers = DB.getSuppliers();
+    const sup = suppliers.find(s => s.id === supplier_id);
+    order.supplier_id = supplier_id;
+    order.supplier_name = sup ? sup.name : (supplier_name || order.supplier_name);
+  } else if (supplier_name) {
+    order.supplier_name = String(supplier_name).trim();
+  }
+
+  if (Array.isArray(articles) && articles.length > 0) {
+    order.articles = articles.map(a => {
+      const q = Math.max(0.01, Number(a.quantite) || 1);
+      const u = Math.max(0, Number(a.prix_achat_unitaire) || 0);
+      return {
+        ...a,
+        quantite: q,
+        prix_achat_unitaire: u,
+        total_achat: Math.round(q * u)
+      };
+    });
+  }
+
+  const totalHt = (order.articles || []).reduce((sum, a) => sum + Math.round((Number(a.quantite) || 0) * (Number(a.prix_achat_unitaire) || 0)), 0);
+  const nextTransport = frais_transport !== undefined ? Math.max(0, Math.round(Number(frais_transport) || 0)) : oldTransport;
+  const nextAvance = montant_avance_verse !== undefined ? Math.max(0, Math.round(Number(montant_avance_verse) || 0)) : (Number(order.montant_avance_verse) || 0);
+
+  order.total_ht = totalHt;
+  order.frais_transport = nextTransport;
+  order.total_cout_avec_transport = totalHt + nextTransport;
+  order.montant_avance_verse = nextAvance;
+  if (livraison_prevue !== undefined) order.livraison_prevue = String(livraison_prevue || '').trim();
+  if (motif !== undefined) order.motif = String(motif || '').trim();
+  if (statut && ['EN_COURS', 'RECU', 'LIVRE_CLOTURE'].includes(statut)) {
+    if (statut === 'LIVRE_CLOTURE') {
+      order.statut = 'RECU';
+      order.statut_livraison_client = 'LIVRE_CLOTURE';
+      order.cloture = true;
+    } else if (statut === 'RECU') {
+      order.statut = 'RECU';
+      order.statut_livraison_client = 'PRET_A_LIVRER';
+      order.cloture = false;
+    } else {
+      order.statut = 'EN_COURS';
+      order.statut_livraison_client = 'EN_ATTENTE_USINE';
+      order.cloture = false;
+    }
+  }
+  order.updated_at = nowISO;
+  order.updated_by = authUser ? authUser.name : 'Direction';
+
+  supplierOrders[idx] = order;
+  DB.saveSupplierOrders(supplierOrders);
+
+  // Synchroniser les prix d'achat et fournisseur sur la vente liée s'il y en a une
+  if (order.sale_id || order.invoice_number) {
+    const sales = DB.getSales();
+    const sale = sales.find(s => s.id === order.sale_id || s.invoice_number === order.invoice_number);
+    if (sale) {
+      (order.articles || []).forEach(art => {
+        const target = (sale.items || []).find((it, i) =>
+          (art.item_index !== undefined && i === Number(art.item_index)) ||
+          it.supplier_order_id === order.id && it.product_id === art.product_id
+        );
+        if (target) {
+          target.supplier_id = order.supplier_id;
+          target.supplier_name = order.supplier_name;
+          if (art.prix_achat_unitaire > 0) {
+            target.prix_achat_unitaire = art.prix_achat_unitaire;
+            target.cout_achat_total = Math.round(art.prix_achat_unitaire * (Number(target.quantite) || art.quantite));
+          }
+        }
+      });
+      DB.saveSales(sales);
+    }
+  }
+
+  DB.logAudit(
+    authUser,
+    "MODIFICATION_COMMANDE_FOURNISSEUR",
+    `Modification commande ${order.order_number} (${order.supplier_name}) : Achat ${oldTotal.toLocaleString()} -> ${totalHt.toLocaleString()} F, Transport ${oldTransport.toLocaleString()} -> ${nextTransport.toLocaleString()} F.`,
+    "ACHATS"
+  );
+
+  res.json({ success: true, order, message: `Commande ${order.order_number} modifiée avec succès.` });
+});
+
+// Supprimer une commande fournisseur (Réservé Directeur et au-dessus)
+app.delete('/api/supplier-orders/:id', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!isDirectorOrHigher(authUser)) {
+    return res.status(403).json({ success: false, message: "Suppression d'une commande fournisseur réservée au Directeur et aux profils supérieurs." });
+  }
+
+  const supplierOrders = DB.getSupplierOrders();
+  const idx = supplierOrders.findIndex(o => o.id === req.params.id || o.order_number === req.params.id);
+  if (idx === -1) return res.status(404).json({ success: false, message: "Commande fournisseur introuvable." });
+
+  const removed = supplierOrders.splice(idx, 1)[0];
+  DB.saveSupplierOrders(supplierOrders);
+
+  // Délier de la vente si associée et remettre les articles non livrés en A_COMMANDER
+  if (removed.sale_id || removed.invoice_number) {
+    const sales = DB.getSales();
+    const sale = sales.find(s => s.id === removed.sale_id || s.invoice_number === removed.invoice_number);
+    if (sale) {
+      (sale.items || []).forEach(it => {
+        if (it.supplier_order_id === removed.id) {
+          it.supplier_order_id = null;
+          it.supplier_order_number = null;
+          if (it.statut_livraison !== 'LIVRE') {
+            it.statut_livraison = 'A_COMMANDER';
+            it.quantite_a_commander = Number(it.quantite) || 1;
+          }
+        }
+      });
+      recomputeSaleDeliveryState(sale);
+      DB.saveSales(sales);
+    }
+  }
+
+  DB.logAudit(
+    authUser,
+    "SUPPRESSION_COMMANDE_FOURNISSEUR",
+    `Suppression de la commande fournisseur ${removed.order_number} (${removed.supplier_name} — ${Number(removed.total_ht || 0).toLocaleString()} FCFA).`,
+    "ACHATS"
+  );
+
+  res.json({ success: true, message: `Commande fournisseur ${removed.order_number} supprimée.` });
 });
 
 // ==========================================
