@@ -705,7 +705,7 @@
       <div class="screen-header" id="commerciauxGlobalHeader">
         <div>
           <h2>🤝 Commerciaux & Apporteurs d'Affaires</h2>
-          <p>Gestion des artisans prescripteurs (charpentiers, carreleurs, architectes), codes promo et commissions.</p>
+          <p>Gestion des artisans prescripteurs, commerciaux et clients parrains — commissions négociées en FCFA par article et quantité.</p>
         </div>
         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
           <button class="btn btn-sm btn-outline-primary" onclick="openFeatureGuideModal('commerciaux')" title="Comprendre le fonctionnement des apporteurs d'affaires">
@@ -737,7 +737,7 @@
         <div class="kpi-card" style="border-left:4px solid #8b5cf6;">
           <div class="kpi-label">Commissions Générées</div>
           <div class="kpi-value" id="kpiCommTotalCommissions">0 F</div>
-          <div class="kpi-sub">Selon taux convenus (3% à 5%)</div>
+          <div class="kpi-sub">Négociées par article & quantité (FCFA)</div>
         </div>
         <div class="kpi-card" style="border-left:4px solid #059669;">
           <div class="kpi-label">Commissions Versées</div>
@@ -769,7 +769,7 @@
                 <th>Nom de l'Apporteur</th>
                 <th>Métier / Spécialité</th>
                 <th>Téléphone</th>
-                <th style="text-align:center;">Taux %</th>
+                <th style="text-align:center;">Rémunération</th>
                 <th style="text-align:center;">Ventes</th>
                 <th style="text-align:right;">CA Réalisé</th>
                 <th style="text-align:right;">Commission Totale</th>
@@ -798,7 +798,7 @@
               <span class="badge" style="background:#fef3c7; border:1px solid #f59e0b; color:#b45309; font-size:12px; font-weight:800; font-family:monospace; padding:3px 8px;">
                 Code Promo : <span id="commPersonalCode">---</span>
               </span>
-              <span style="font-size:11px; color:#64748b;" id="commPersonalTaux">Taux de commission : 3%</span>
+              <span style="font-size:11px; color:#64748b;" id="commPersonalTaux">Commission négociée par article (FCFA / unité)</span>
             </div>
           </div>
           <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
@@ -823,7 +823,7 @@
           <div class="kpi-card" style="border-left:4px solid #8b5cf6;">
             <div class="kpi-label">Mes Commissions Générées</div>
             <div class="kpi-value" id="commPersonalTotalCommissions">0 F</div>
-            <div class="kpi-sub">Calculées selon mon taux convenu</div>
+            <div class="kpi-sub">Calculées par article & quantité vendue</div>
           </div>
           <div class="kpi-card" style="border-left:4px solid #059669;">
             <div class="kpi-label">Commissions Déjà Reçues</div>
@@ -906,7 +906,7 @@
                 <span class="status-pill green" id="pageCommDetailProfession">Métier</span>
               </div>
               <div style="font-size:12px; color:#64748b; margin-top:2px;">
-                Taux de commission convenu : <strong id="pageCommDetailTaux">0%</strong> | Téléphone : <span id="pageCommDetailPhone">---</span>
+                Rémunération : <strong id="pageCommDetailTaux">Par article (FCFA / unité)</strong> | Téléphone : <span id="pageCommDetailPhone">---</span>
               </div>
             </div>
           </div>
@@ -2013,8 +2013,8 @@
             <button class="btn btn-primary btn-sm" onclick="openSaleForClientFromDetail()">
               <i class="fa-solid fa-cart-plus"></i> 🛒 Nouvelle Vente
             </button>
-            <button class="btn btn-success btn-sm" id="btnPageClientPromoteCommercial" onclick="promoteActiveClientToCommercial()" title="Activer ce client comme Ambassadeur / Commercial avec code promo personnel (1%)">
-              <i class="fa-solid fa-star"></i> ⭐ Devenir Commercial / Parrain (1%)
+            <button class="btn btn-success btn-sm" id="btnPageClientPromoteCommercial" onclick="promoteActiveClientToCommercial()" title="Créer l'espace commercial dédié (compte PIN + suivi) pour ce client">
+              <i class="fa-solid fa-star"></i> ⭐ Activer l'Espace Commercial
             </button>
             <button class="btn btn-warning btn-sm" id="btnPageClientPayCredit" onclick="openCreditPayForClientFromDetail()">
               <i class="fa-solid fa-hand-holding-dollar"></i> Encaisser Reliquat Crédit
@@ -2025,16 +2025,16 @@
           </div>
         </div>
 
-        <!-- Bandeau Statut Client Parrain / Commercial (Affiché si déjà commercial ou après activation) -->
+        <!-- Bandeau Statut Client Parrain / Commercial (Affiché pour tout client nominatif avec code promo) -->
         <div id="pageClientReferralBanner" class="card" style="display:none; background:#f0fdf4; border:1.5px solid #86efac; padding:12px 16px;">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
             <div>
               <div style="font-size:11px; font-weight:800; color:#166534; text-transform:uppercase; letter-spacing:0.5px;">
-                <i class="fa-solid fa-award"></i> Client Parrain / Commercial Actif
+                <i class="fa-solid fa-award"></i> <span id="pageClientReferralBannerTitle">Code Promo Personnel & Parrainage Actif</span>
               </div>
               <div style="font-size:13px; color:#0f172a; margin-top:3px;">
                 Code Promo : <strong id="pageClientPromoCodeDisplay" style="background:#fef3c7; border:1px solid #f59e0b; color:#b45309; padding:2px 8px; border-radius:4px; font-family:monospace;">---</strong>
-                &nbsp;•&nbsp; Commission : <strong id="pageClientPromoRateDisplay">1%</strong>
+                &nbsp;•&nbsp; Commission : <strong id="pageClientPromoRateDisplay">Par article (FCFA / unité)</strong>
                 &nbsp;•&nbsp; Avoir Boutique : <strong id="pageClientAvoirDisplay" style="color:#059669;">0 FCFA</strong>
               </div>
             </div>
@@ -2042,7 +2042,7 @@
               <button type="button" class="btn btn-sm btn-primary" onclick="openClientCommercialCardFromDetail()">
                 <i class="fa-solid fa-id-card"></i> 📇 Carte Parrain & QR Code
               </button>
-              <button type="button" class="btn btn-sm btn-secondary" onclick="openClientCommercialPageFromDetail()">
+              <button type="button" class="btn btn-sm btn-secondary" id="btnPageClientOpenCommPage" onclick="openClientCommercialPageFromDetail()">
                 <i class="fa-solid fa-chart-line"></i> Voir Commissions & Ventes Référées
               </button>
             </div>
@@ -5667,10 +5667,11 @@
         </div>
         <div class="form-row" style="margin-top:10px;">
           <div>
-            <label class="form-label">Taux de Commission (% sur CA net HT) :</label>
-            <div style="display:flex; align-items:center; gap:6px;">
-              <input type="number" id="editCommTaux" class="form-control" value="3.0" step="0.5" min="0" max="25" style="width:100px;">
-              <span style="font-weight:700;">%</span>
+            <label class="form-label">Mode de Commission :</label>
+            <input type="hidden" id="editCommTaux" value="0">
+            <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:8px 10px; font-size:11.5px; color:#334155; line-height:1.45;">
+              <strong style="color:#0f172a;">Par article & quantité (FCFA / unité)</strong><br>
+              Montant saisi par article dans le panier lors de la vente, ou ajusté après la vente sur la Fiche Vente.
             </div>
           </div>
           <div>
@@ -5931,7 +5932,7 @@
                 </div>
                 <div class="bc-contact-item">
                   <i class="fa-solid fa-location-dot"></i>
-                  <span>Ndokoti & Bonabéri, Douala</span>
+                  <span id="cardShowroomAddress">Douala, Cameroun</span>
                 </div>
               </div>
               <div style="text-align:right;">
@@ -5961,7 +5962,7 @@
 
             <div class="bc-verso-footer">
               <div><i class="fa-solid fa-shield-halved text-success"></i> Matériaux Certifiés 1er Choix</div>
-              <div><i class="fa-brands fa-whatsapp text-success"></i> WhatsApp Caisses : 699 00 11 22</div>
+              <div><i class="fa-brands fa-whatsapp text-success"></i> WhatsApp Caisses : <span id="cardShowroomWhatsapp">+237 699 00 11 22</span></div>
             </div>
           </div>
 
@@ -6316,7 +6317,7 @@
         <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:12px 0;">
           <div style="flex:1; min-width:220px; position:relative;">
             <i class="fa-solid fa-magnifying-glass" style="position:absolute; left:11px; top:50%; transform:translateY(-50%); color:#64748b; font-size:13px;"></i>
-            <input type="text" id="helpCenterSearchInput" class="form-control" style="padding-left:34px;" placeholder="Comment faire pour… (ex: carreaux, article, fournisseur, vente, devis, WhatsApp)" oninput="renderHelpCenterGuidesList()">
+            <input type="text" id="helpCenterSearchInput" class="form-control" style="padding-left:34px;" placeholder="Comment faire pour… (ex: vente, avance, commission, commande, transport, archiver, carreaux, WhatsApp)" oninput="renderHelpCenterGuidesList()">
           </div>
           <label class="help-hotspot-toggle-pill" title="Afficher ou masquer les petits points d'astuce discrets sur les écrans">
             <input type="checkbox" id="helpHotspotsToggle" checked onchange="toggleInteractiveHotspotsPreference(this.checked)">

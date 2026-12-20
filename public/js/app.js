@@ -1662,7 +1662,6 @@ function initFormDrafts() {
       { id: 'editCommPhone', meaningful: true },
       { id: 'editCommProfession', meaningful: true },
       { id: 'editCommCode', meaningful: true },
-      { id: 'editCommTaux', defaultVal: '3' },
       { id: 'editCommStatut', defaultVal: 'actif' },
       { id: 'editCommNotes', meaningful: true }
     ],
@@ -5141,7 +5140,7 @@ function renderClientsTable(list) {
     tr.innerHTML = `
       <td>
         ${renderClientLink(c, c.name)}
-        ${promoCode ? `<span class="badge" style="background:#fef3c7; color:#b45309; border:1px solid #f59e0b; font-size:10px; font-weight:800; margin-left:6px; font-family:monospace;">⭐ Parrain: ${promoCode}</span>` : ''}
+        ${promoCode ? `<span class="badge" style="${linkedComm ? 'background:#fef3c7; color:#b45309; border:1px solid #f59e0b;' : 'background:#f1f5f9; color:#334155; border:1px solid #cbd5e1;'} font-size:10px; font-weight:700; margin-left:6px; font-family:monospace;">${linkedComm ? '⭐ ' : 'Code: '}${promoCode}</span>` : ''}
         <br>
         <small style="color:#64748b;">
           ${c.niu ? 'NIU: ' + c.niu : 'Particulier'}
@@ -12467,77 +12466,71 @@ function populateCategorySelects() {
 
 const FEATURE_GUIDES = {
   pos: {
-    title: "Caisse & Vente Directe au Comptoir",
+    title: "Vendre — Caisse, Panier & Prix Négociés",
     icon: "fa-cash-register",
-    summary: "Encaissement immédiat au magasin pour les clients présents au comptoir.",
+    summary: "Encaissement rapide au comptoir, avances, paiements différés, commissions par article et commandes fournisseurs.",
     content: `
       <div style="margin-bottom:12px; background:#f8fafc; border-left:4px solid #1e3a8a; padding:10px 14px; border-radius:4px;">
-        <strong>Objectif :</strong> Servir rapidement le client avec les articles disponibles en stock physique dans la boutique, avec génération instantanée du ticket de caisse certifié.
+        <strong>Objectif :</strong> Servir rapidement un ou plusieurs clients en parallèle (Client 1, Client 2…), gérer les prix négociés et déclencher les commandes usine sans friction.
       </div>
-      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-tags"></i> 1. Double Grille Tarifaire (Détail vs Gros)</h4>
-      <p>Chaque article dispose de 2 prix configurés :</p>
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-tags"></i> 1. Ajout Rapide & Prix Négocié (Détail / Gros)</h4>
+      <p>Directement sur la ligne de chaque article (sur PC comme sur mobile où la liste affiche une fenêtre déroulante compacte) :</p>
       <ul style="margin:4px 0 10px 20px;">
-        <li><strong>Prix Détail TTC :</strong> Pour les particuliers, bricoleurs ou petits achats ponctuels.</li>
-        <li><strong>Prix Gros TTC (BTP / Chantiers) :</strong> Tarif préférentiel négocié pour les entrepreneurs, charpentiers, carreleurs et gros volumes.</li>
+        <li>Le prix est pré-rempli au <strong>Prix Détail</strong>, avec les raccourcis <em>Détail</em> et <em>Gros</em> juste en dessous, et reste 100 % modifiable au prix négocié.</li>
+        <li>Cliquez sur <strong>+ Panier</strong> tout en restant sur la liste pour sélectionner les autres articles du client.</li>
       </ul>
-      <p>Vous pouvez basculer d'un clic en haut du catalogue entre <em>[ 🛒 Prix Détail ]</em> et <em>[ 🏗️ Prix Gros ]</em>, ou cliquer sur le badge de prix d'une ligne du panier pour appliquer le tarif gros uniquement sur cet article.</p>
 
-      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-floppy-disk"></i> 2. Sauvegarde du Panier en Devis / Proforma</h4>
-      <p>Si le client hésite, doit consulter son maçon ou attend un virement, cliquez sur le bouton <strong>[ 💾 Sauvegarder ce Panier en Devis ]</strong>. Le panier est instantanément archivé dans le module <em>Devis</em> avec une référence proforma imprimable, sans bloquer le stock ni la file d'attente à la caisse.</p>
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-cart-shopping"></i> 2. Panier Encadré, Client & Options Commerciales</h4>
+      <ul style="margin:4px 0 10px 20px;">
+        <li>Sélectionnez le client en tête du panier (recherche par nom ou téléphone parmi Clients, Fournisseurs et Commerciaux) ou cliquez sur <strong>+ Nouveau Client</strong> directement dans la liste déroulante.</li>
+        <li>Dans <strong>Options (Code promo / Remise)</strong>, saisissez un code apporteur ou le code promo d'un client parrain : un champ <strong>Comm./u (F)</strong> apparaît sur chaque article du panier pour fixer sa commission en FCFA par unité.</li>
+        <li>L'œil Revolut permet d'afficher ou masquer discrètement la <strong>marge potentielle</strong> devant le client.</li>
+      </ul>
 
-      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-percent"></i> 3. Réductions et Déductions Temporaires</h4>
-      <p>Une remise exceptionnelle peut être accordée en saisissant le montant et le motif obligatoire (ex: promotion du mois, geste commercial). La remise apparaît clairement déduite sur le ticket.</p>
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-truck-fast"></i> 3. Règlement, Avances & Commande Usine Immédiate</h4>
+      <p>Saisissez le montant reçu : le bouton s'adapte automatiquement (<em>Encaisser et Facturer</em>, <em>Enregistrer l'Avance</em> ou <em>Payer plus tard</em>). Si le stock boutique ne couvre pas un article, l'écran suivant propose directement de commander la quantité complète chez le fournisseur choisi (avec frais de transport) sans subdiviser l'article.</p>
 
-      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-calculator"></i> 4. Calculateur de Chantier Repliable</h4>
-      <p>Le calculateur de surface et de cartons (pour carreaux et tôles) est replié par défaut pour alléger l'écran. Il suffit de cliquer sur <strong>[ 📐 Ouvrir le calculateur ]</strong> pour assister le client dans l'estimation de ses besoins.</p>
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-file-invoice"></i> 4. Mode Devis & Calculatrice Carreaux</h4>
+      <p>Transformez votre panier en devis proforma en 1 clic, et dépliez la <strong>Calculatrice Carreaux (m² → Cartons)</strong> dès qu'un client vous donne sa surface.</p>
     `
   },
   orders: {
-    title: "Commandes Clients, Acomptes & Plan Épargne Mensualités",
-    icon: "fa-bag-shopping",
-    summary: "Gestion des commandes volumineuses avec approvisionnement usine ou paiement échelonné.",
+    title: "Commandes Fournisseurs, Transport & Livraisons Clients",
+    icon: "fa-truck-moving",
+    summary: "Approvisionnement complet chez les usines, suivi du transport, réception PUMP et livraison client.",
     content: `
       <div style="margin-bottom:12px; background:#f8fafc; border-left:4px solid #1e3a8a; padding:10px 14px; border-radius:4px;">
-        <strong>Deux scénarios majeurs sont gérés par cet écran :</strong>
+        <strong>Chaîne complète de la vente jusqu'à la livraison :</strong>
       </div>
-      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-truck-ramp-box"></i> Scénario A : Grande Commande Chantier (Approvisionnement Fournisseur)</h4>
-      <p>Le stock de la boutique est insuffisant pour la commande (ex: 200 tôles ou 350 m² de carreaux) :</p>
-      <ol style="margin:4px 0 10px 20px;">
-        <li>La vendeuse encaisse un <strong>acompte de réservation</strong> (généralement 30% à 50%) et remet un reçu officiel.</li>
-        <li>La commande fournisseur est passée (ex: King Steel, Alucam ou importateur).</li>
-        <li>À réception du lot à la boutique, la marchandise est enregistrée en stock puis le client est notifié.</li>
-        <li>Le client vient récupérer sa commande, règle le reliquat restant, et le stock est débité.</li>
-      </ol>
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-truck-ramp-box"></i> 1. Commande Fournisseur Complète (Sans Subdivision)</h4>
+      <p>Lorsqu'un article vendu n'est pas en quantité suffisante en stock, l'application commande l'intégralité de la quantité vendue chez le fournisseur sélectionné juste après l'enregistrement de la vente, afin de garder une commande propre et un suivi sans ambiguïté.</p>
 
-      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-calendar-check"></i> Scénario B : Plan Épargne Chantier (Paiement en Mensualités / Tontine)</h4>
-      <p>Le client prépare sa toiture ou son carrelage et verse des avances mensuelles selon son budget :</p>
-      <ul style="margin:4px 0 10px 20px;">
-        <li>Cochez l'option <strong>« Plan Épargne Chantier (Paiement par Mensualités) »</strong>.</li>
-        <li>Chaque versement fait l'objet d'un reçu d'acompte avec récapitulatif du cumul payé et du reste à payer.</li>
-        <li><strong>Règle d'or :</strong> Le statut reste bloqué à <em>EN_ATTENTE_SOLDE</em>. Aucun enlèvement de marchandise n'est autorisé tant que la totalité n'est pas soldée à 100%.</li>
-      </ul>
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-van-shuttle"></i> 2. Frais de Transport & Réception Usine</h4>
+      <p>Chaque commande fournisseur enregistre le prix d'achat, le montant versé au fournisseur et les <strong>frais de transport</strong>. À réception, les quantités et le PUMP sont mis à jour automatiquement, puis vous pouvez notifier le client par WhatsApp et marquer la commande livrée.</p>
+
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-pen-to-square"></i> 3. Modification & Contrôle Direction</h4>
+      <p>Le Directeur et les rôles supérieurs peuvent modifier ou annuler une commande fournisseur directement depuis le tableau ou la fiche commande.</p>
     `
   },
   stock: {
-    title: "Gestion des Stocks & PUMP (Prix Unitaire Moyen Pondéré)",
+    title: "Gestion des Stocks, PUMP & Archivage d'Articles",
     icon: "fa-boxes-stacked",
-    summary: "Réception des marchandises, alertes de réapprovisionnement et valorisation précise du stock.",
+    summary: "Catalogue, photos compressées, contrôle anti-doublons, réceptions PUMP et archivage d'articles.",
     content: `
       <div style="margin-bottom:12px; background:#f8fafc; border-left:4px solid #1e3a8a; padding:10px 14px; border-radius:4px;">
-        <strong>Standard de Gestion Idéal : Le PUMP (SYSCOHADA & Normes Comptables Internationales)</strong>
+        <strong>Standard de Gestion : PUMP (SYSCOHADA), Contrôle Doublons & Archivage Propre</strong>
       </div>
-      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-chart-line"></i> Pourquoi le PUMP est indispensable lors des hausses fournisseurs ?</h4>
-      <p>Dans le secteur des tôles et carreaux, les prix usine fluctuent constamment (cours de l'aluminium, coût du fret, etc.).</p>
-      <p>Si vous aviez 20 tôles achetées à 3 500 F et que vous recevez 50 tôles à 4 200 F, écraser le prix d'achat à 4 200 F fausserait la valeur du stock initial. À l'inverse, garder 3 500 F ferait sous-estimer le coût des nouvelles tôles et surévaluer artificiellement la marge.</p>
-
-      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-square-root-variable"></i> Formule Automatisée du PUMP :</h4>
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-square-root-variable"></i> 1. Réception Fournisseur & Calcul Automatique du PUMP</h4>
       <div style="background:#0f172a; color:#38bdf8; padding:10px 14px; border-radius:6px; font-family:monospace; margin:8px 0;">
-        Nouveau PUMP = [(Stock Existant × Ancien PUMP) + (Qté Reçue × Prix Achat Fournisseur)] ÷ (Stock Existant + Qté Reçue)
+        Nouveau PUMP = [(Stock Existant × Ancien PUMP) + (Qté Reçue × Prix Achat)] ÷ (Stock Existant + Qté Reçue)
       </div>
-      <p>Lors de chaque entrée de stock (bouton <strong>[ + Réception / Entrée Stock ]</strong>), l'application simule en direct le nouveau PUMP et calcule la marge brute unitaire exacte sur le prix détail et le prix gros.</p>
+      <p>La marge unitaire affichée correspond directement à <strong>Prix de Vente − Prix d'Achat</strong> (pour le Détail et pour le Gros).</p>
 
-      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-pen-ruler"></i> Ajustement du Prix de Vente lors d'une hausse :</h4>
-      <p>Pour modifier le prix de vente (détail ou gros) suite à une forte hausse fournisseur, cliquez sur le bouton d'édition <i class="fa-solid fa-pen-to-square"></i> de la fiche article pour réajuster vos grilles en observant le pourcentage de marge nette conservé.</p>
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-barcode"></i> 2. Références Pré-remplies, Photos & Anti-Doublons</h4>
+      <p>Lors de la création d'un article, le code-barres et la référence interne sont pré-remplis automatiquement selon le nom et le format, tout en bloquant tout doublon existant. Vous pouvez ajouter une photo compressée, la provenance des carreaux et lier plusieurs fournisseurs.</p>
+
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-box-archive"></i> 3. Archiver / Restaurer un Article (Direction+)</h4>
+      <p>Un article obsolète peut être <strong>archivé</strong> : il disparaît de l'écran Vendre et du stock actif tout en restant intact dans les anciennes ventes et historiques. Utilisez le filtre <em>Actifs / Archivés / Tous</em> pour le consulter ou le restaurer.</p>
     `
   },
   quotes: {
@@ -12577,35 +12570,32 @@ const FEATURE_GUIDES = {
     `
   },
   partners: {
-    title: "Comptes Associés, Actionnariat & Fichiers Partenaires",
+    title: "Clients, Codes Promo, Crédits & Mensualités",
     icon: "fa-users-gear",
-    summary: "Suivi des apports au capital, comptes courants d'associés, clients et fournisseurs.",
+    summary: "Répertoire clients avec code promo personnel automatique, suivi des crédits et plans mensualités.",
     content: `
       <div style="margin-bottom:12px; background:#f8fafc; border-left:4px solid #1e3a8a; padding:10px 14px; border-radius:4px;">
-        <strong>Transparence Totale entre les Associés :</strong>
+        <strong>Chaque client dispose de sa fiche dédiée et de son code promo personnel :</strong>
       </div>
-      <p>Cet écran consolide les investissements respectifs du Partenaire Cameroun et de l'Actionnaire Européen :</p>
       <ul style="margin:4px 0 10px 20px;">
-        <li>Suivi des pourcentages d'actionnariat statutaire et des apports effectifs en numéraire ou en nature.</li>
-        <li>Relevé individuel de compte courant pour chaque associé (historique de toutes les factures réglées pour le compte de la société).</li>
-        <li>Répertoire centralisé des clients et des fournisseurs (King Steel, Alucam, etc.).</li>
+        <li>Double-cliquez sur un client (ou cliquez sur son nom n'importe où dans l'app) pour ouvrir sa fiche complète : achats, crédits, avoir et code promo <code>PAR-...</code>.</li>
+        <li>Tout client nominatif peut recommander de nouveaux acheteurs avec son code promo et percevoir une <strong>commission négociée par article (FCFA/unité)</strong>.</li>
+        <li>Suivez et encaissez les <strong>Crédits Clients</strong> et <strong>Mensualités</strong> en 1 clic (automatiquement inclus dans l'Encaissé du Jour).</li>
       </ul>
     `
   },
   caisse: {
-    title: "Gestion, Contrôle & Clôture de Caisse",
+    title: "Caisse du Jour — Synthèse Financière & Clôture",
     icon: "fa-vault",
-    summary: "Rapprochement quotidien des espèces physiques et des règlements électroniques MTN / Orange.",
+    summary: "Tableau de bord journalier (encaissé, vendu, fournisseurs, transport, restes à solder) et clôture.",
     content: `
       <div style="margin-bottom:12px; background:#f8fafc; border-left:4px solid #1e3a8a; padding:10px 14px; border-radius:4px;">
-        <strong>Objectif : Zéro écart inexpliqué en fin de journée.</strong>
+        <strong>Vision immédiate de la journée dès la connexion :</strong>
       </div>
-      <p>En fin de journée, l'employée procède au comptage physique de la caisse :</p>
       <ul style="margin:4px 0 10px 20px;">
-        <li>Elle compte les billets et pièces dans le tiroir-caisse et saisit le montant réel constaté.</li>
-        <li>Le système compare instantanément avec le théorique attendu (Ventes directes + Acomptes commandes reçus - Dépenses autorisées).</li>
-        <li>Les soldes MTN MoMo et Orange Money sont vérifiés séparément pour éviter les fraudes.</li>
-        <li>Un <strong>Procès-Verbal de Clôture</strong> est généré et horodaté dans la piste d'audit.</li>
+        <li><strong>6 indicateurs synthétiques :</strong> Encaissé Aujourd'hui (ventes + mensualités + règlements crédits), Vendu Aujourd'hui, Commandes Fournisseurs & Transport, Achat Matériel Vendu, Reste à Solder Clients et Reste en Caisse (+ Marge nette masquable via l'œil).</li>
+        <li><strong>3 onglets compacts :</strong> <em>Encaissements du jour</em>, <em>Restes à solder clients</em> (encaissement en 1 clic) et <em>Trésorerie & Dépenses</em> (espèces, MTN MoMo, Orange Money et petites dépenses modifiables par le Directeur+).</li>
+        <li>En fin de journée, effectuez le comptage physique pour générer le <strong>Procès-Verbal de Clôture</strong> horodaté.</li>
       </ul>
     `
   },
@@ -12653,12 +12643,12 @@ const FEATURE_GUIDES = {
 };
 
 FEATURE_GUIDES['sales-history'] = {
-  title: "Historique des Ventes & Encaissements",
+  title: "Historique des Ventes, Fiches Vente & Commissions Post-Vente",
   icon: "fa-clock-rotate-left",
-  summary: "Consultation, réimpression de tickets et analyse des ventes réalisées.",
+  summary: "Consultation détaillée des ventes, réimpression de reçus, ajout de commercial après-vente et modification Direction.",
   content: `
-    <p>Retrouvez toutes les ventes au comptoir avec pagination optimisée, tri par colonne et moteur de recherche instantané par client, numéro de ticket ou article.</p>
-    <p>Vous pouvez réimprimer un reçu client à tout moment sans réimpacter le stock ni la caisse.</p>
+    <p>Double-cliquez sur une vente (ou cliquez sur le n° de facture) pour ouvrir sa <strong>Fiche Vente complète</strong> : articles vendus, paiements reçus, reste à payer, commandes fournisseurs liées et marge matérialisée.</p>
+    <p>Depuis la Fiche Vente, vous pouvez aussi <strong>ajouter ou ajuster un code commercial et sa commission par article (FCFA/unité) après la vente</strong>, imprimer le reçu (avec logo et code interne vendeur), ou modifier/supprimer la vente si vous êtes Directeur ou supérieur.</p>
   `
 };
 
@@ -13103,7 +13093,7 @@ function renderCommercialPersonalDashboard() {
       name: isPreviewingRole() ? `${currentUser.name} (Aperçu Commercial)` : currentUser.name,
       code_promo: currentUser.code_promo || 'APERCU-PROMO',
       profession: isPreviewingRole() ? 'Aperçu Vue Commercial / Apporteur' : (currentUser.roleLabel || 'Commercial Partenaire BTP'),
-      taux_commission: 3.0,
+      taux_commission: 0,
       nombre_ventes: 0,
       total_ca_fcfa: 0,
       total_commissions_fcfa: 0,
@@ -13125,7 +13115,7 @@ function renderCommercialPersonalDashboard() {
   if (elCode) elCode.innerText = comm.code_promo || '---';
 
   const elTaux = document.getElementById('commPersonalTaux');
-  if (elTaux) elTaux.innerText = `Commission convenue : ${comm.taux_commission || 3}% sur chaque vente`;
+  if (elTaux) elTaux.innerText = `Commission négociée par article (FCFA / unité)`;
 
   // Micro-KPIs personnels
   const elVentesCount = document.getElementById('commPersonalVentesCount');
@@ -13239,7 +13229,7 @@ function renderCommerciauxTable() {
       </td>
       <td>${c.profession || 'Artisan / Prescripteur'}</td>
       <td>${c.phone || '-'}</td>
-      <td style="text-align:center;"><strong>${c.taux_commission || 3}%</strong></td>
+      <td style="text-align:center;"><span class="status-pill gray" style="font-size:10.5px;">Par article (F/u)</span></td>
       <td style="text-align:center;">
         <span class="badge" style="background:#f1f5f9; color:#1e293b; font-weight:700;">
           ${c.nombre_ventes || 0}
@@ -13285,7 +13275,8 @@ function openCommercialEditModal(commId = null) {
     document.getElementById('editCommPhone').value = c.phone || '';
     document.getElementById('editCommProfession').value = c.profession || '';
     document.getElementById('editCommCode').value = c.code_promo || '';
-    document.getElementById('editCommTaux').value = c.taux_commission || 3.0;
+    const elTauxEdit = document.getElementById('editCommTaux');
+    if (elTauxEdit) elTauxEdit.value = 0;
     document.getElementById('editCommStatut').value = c.statut || 'actif';
     document.getElementById('editCommNotes').value = c.notes || '';
   } else {
@@ -13295,7 +13286,8 @@ function openCommercialEditModal(commId = null) {
     document.getElementById('editCommPhone').value = '';
     document.getElementById('editCommProfession').value = '';
     document.getElementById('editCommCode').value = '';
-    document.getElementById('editCommTaux').value = 3.0;
+    const elTauxNew = document.getElementById('editCommTaux');
+    if (elTauxNew) elTauxNew.value = 0;
     document.getElementById('editCommStatut').value = 'actif';
     document.getElementById('editCommNotes').value = '';
   }
@@ -13322,7 +13314,7 @@ async function submitCommercialEdit() {
   const phone = document.getElementById('editCommPhone').value.trim();
   const profession = document.getElementById('editCommProfession').value.trim();
   const code_promo = document.getElementById('editCommCode').value.trim().toUpperCase();
-  const taux = parseFloat(document.getElementById('editCommTaux').value) || 3.0;
+  const taux = 0;
   const statut = document.getElementById('editCommStatut').value;
   const notes = document.getElementById('editCommNotes').value.trim();
 
@@ -13404,7 +13396,7 @@ function openCommercialDetailPage(commId, pushHash = true) {
   document.getElementById('pageCommDetailName').innerText = c.name;
   document.getElementById('pageCommDetailCode').innerText = c.code_promo || '---';
   document.getElementById('pageCommDetailProfession').innerText = c.profession || 'Prescripteur BTP';
-  document.getElementById('pageCommDetailTaux').innerText = (c.taux_commission || 3) + '%';
+  document.getElementById('pageCommDetailTaux').innerText = 'Par article (FCFA / unité)';
   document.getElementById('pageCommDetailPhone').innerText = c.phone || 'Non renseigné';
 
   // Remplir les KPIs
@@ -13430,13 +13422,16 @@ function openCommercialDetailPage(commId, pushHash = true) {
     } else {
       if (counterSales) counterSales.innerText = `${c.ventes.length} vente(s)`;
       tbodySales.innerHTML = c.ventes.map(v => `
-        <tr>
-          <td><strong style="color:#1e3a8a;">${v.invoice_number}</strong></td>
+        <tr class="clickable-detail-row" ondblclick="navigateTo('sale-detail', { id: '${v.id}' })" title="Double-cliquer pour ouvrir la fiche vente et voir/modifier les commissions par article">
+          <td>${renderSaleLink(v.id, v.invoice_number)}</td>
           <td>${v.date ? new Date(v.date).toLocaleDateString('fr-FR') : '-'}</td>
           <td><strong>${v.client_name || 'Client anonymisé'}</strong></td>
           <td style="text-align:right;">${Number(v.total_ttc || 0).toLocaleString()} FCFA</td>
           <td style="text-align:right; font-weight:700; color:#059669;">+${Number(v.commission_fcfa || 0).toLocaleString()} FCFA</td>
-          <td style="text-align:center;">
+          <td style="text-align:center; white-space:nowrap;" onclick="event.stopPropagation()">
+            <button class="btn btn-sm btn-outline-primary" style="padding:2px 6px; font-size:11px; margin-right:2px;" onclick="navigateTo('sale-detail', { id: '${v.id}' })" title="Ouvrir la fiche vente">
+              <i class="fa-solid fa-eye"></i>
+            </button>
             <button class="btn btn-sm btn-outline-secondary" style="padding:2px 6px; font-size:11px;" onclick="printSaleById('${v.id}')" title="Voir Facture">
               <i class="fa-solid fa-receipt"></i>
             </button>
@@ -13562,24 +13557,33 @@ function openClientDetailPage(clientId, pushHash = true) {
     btnPayCredit.style.display = totalOutstandingCredit > 0 ? 'inline-flex' : 'none';
   }
 
-  // Statut Client Parrain / Commercial (1% par défaut)
+  // Statut Code Promo Client / Espace Commercial (commission par article FCFA / unité)
   const linkedComm = (commerciauxList || []).find(cm =>
     (cm.client_id && cm.client_id === client.id) ||
     (client.commercial_id && cm.id === client.commercial_id)
   );
   const btnPromote = document.getElementById('btnPageClientPromoteCommercial');
+  const btnOpenCommPage = document.getElementById('btnPageClientOpenCommPage');
   const referralBanner = document.getElementById('pageClientReferralBanner');
+  const bannerTitleEl = document.getElementById('pageClientReferralBannerTitle');
   const isGenericClient = Boolean(client.is_default || client.id === 'CLI-001');
+  const effectivePromoCode = (linkedComm && linkedComm.code_promo) || client.code_promo || '';
 
-  if (linkedComm) {
-    if (btnPromote) btnPromote.style.display = 'none';
+  if (!isGenericClient && (linkedComm || effectivePromoCode)) {
+    if (btnPromote) btnPromote.style.display = linkedComm ? 'none' : 'inline-flex';
+    if (btnOpenCommPage) btnOpenCommPage.style.display = linkedComm ? 'inline-flex' : 'none';
     if (referralBanner) {
       referralBanner.style.display = 'block';
+      if (bannerTitleEl) {
+        bannerTitleEl.innerText = linkedComm
+          ? 'Client Parrain / Espace Commercial Actif'
+          : 'Code Promo Personnel (Parrainage Actif)';
+      }
       const elCode = document.getElementById('pageClientPromoCodeDisplay');
       const elRate = document.getElementById('pageClientPromoRateDisplay');
       const elAvoir = document.getElementById('pageClientAvoirDisplay');
-      if (elCode) elCode.innerText = linkedComm.code_promo || '---';
-      if (elRate) elRate.innerText = `${linkedComm.taux_commission || 1}%`;
+      if (elCode) elCode.innerText = effectivePromoCode || '---';
+      if (elRate) elRate.innerText = 'Par article (FCFA / unité)';
       if (elAvoir) elAvoir.innerText = `${Number(client.avoir_disponible || 0).toLocaleString()} FCFA`;
     }
   } else {
@@ -13699,19 +13703,19 @@ async function promoteActiveClientToCommercial() {
   const client = (clientsList || []).find(c => c.id === activeDetailClientId);
   if (!client) return;
 
-  const res = await api(`/api/clients/${client.id}/promote-commercial`, 'POST', { taux_commission: 1 });
+  const res = await api(`/api/clients/${client.id}/promote-commercial`, 'POST', { taux_commission: 0 });
   if (res.success && res.commercial) {
     await Promise.all([loadClients(), loadCommerciaux(), loadUsers()]);
     openClientDetailPage(client.id, false);
     const pinTxt = (res.user && res.user.pin) ? ` | Code PIN Espace Commercial : ${res.user.pin}` : '';
     showAppToast(
-      "Client Activé comme Commercial Parrain (1%)",
-      `${client.name} dispose désormais du code promo ${res.commercial.code_promo} (Commission 1%)${pinTxt}. Vous pouvez lui envoyer sa carte QR Code sur WhatsApp !`,
+      "Espace Commercial Activé",
+      `${client.name} est activé comme Commercial / Parrain avec le code ${res.commercial.code_promo} (commission par article en FCFA)${pinTxt}. Vous pouvez lui envoyer sa carte QR Code sur WhatsApp !`,
       "success",
       7000
     );
   } else {
-    showAppToast("Activation impossible", res.message || "Erreur lors de la promotion du client.", "error", 4500);
+    showAppToast("Activation impossible", res.message || "Erreur lors de l'activation du compte commercial.", "error", 4500);
   }
 }
 
@@ -13729,6 +13733,16 @@ function openClientCommercialCardFromDetail() {
   const comm = getLinkedCommercialForActiveClient();
   if (comm) {
     openBusinessCardModal(comm.id);
+    return;
+  }
+  const client = (clientsList || []).find(c => c.id === activeDetailClientId);
+  if (client && client.code_promo) {
+    openBusinessCardModal({
+      name: client.name,
+      phone: client.phone || '',
+      profession: 'Client Parrain',
+      code_promo: client.code_promo
+    });
   }
 }
 
@@ -14169,43 +14183,43 @@ async function submitCreditPayment() {
 /* Guides Pédagogiques enrichis */
 if (typeof FEATURE_GUIDES !== 'undefined') {
   FEATURE_GUIDES['commerciaux'] = {
-    title: "Commerciaux & Apporteurs d'Affaires (Prescripteurs BTP)",
+    title: "Commerciaux, Apporteurs & Clients Parrains",
     icon: "fa-user-tie",
-    summary: "Gestion du réseau d'artisans prescripteurs, codes promos, commissions et calcul du résultat net.",
+    summary: "Codes promo automatiques, commissions négociées en FCFA par article/unité (pendant ou après la vente) et règlements.",
     content: `
       <div style="margin-bottom:12px; background:#f8fafc; border-left:4px solid #1e3a8a; padding:10px 14px; border-radius:4px;">
-        <strong>Comment fonctionne le réseau d'apporteurs d'affaires ?</strong>
+        <strong>Fonctionnement adapté au marché camerounais (sans pourcentage fixe) :</strong>
       </div>
-      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-handshake"></i> 1. Attribution du Code Promo</h4>
-      <p>Chaque artisan (charpentier, maître carreleur, architecte, chef de chantier) reçoit un code promo exclusif (ex: <code>TCHOUA-TOLE</code>, <code>CARRO-ALAIN</code>).</p>
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-handshake"></i> 1. Code Promo pour Commerciaux & Tous les Clients</h4>
+      <p>Chaque artisan prescripteur (charpentier, carreleur, architecte) dispose de son code promo (ex: <code>TCHOUA-TOLE</code>), et <strong>chaque client nominatif</strong> reçoit aussi automatiquement un code promo personnel (<code>PAR-...</code>) lui permettant de parrainer des ventes comme commercial.</p>
       
-      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-cash-register"></i> 2. Prise en compte à la Vente</h4>
-      <p>Quand le client arrive au magasin sur recommandation de l'artisan, la caissière saisit son code promo dans la zone dédiée au panier. Le système valide automatiquement le commercial et calcule le montant de sa commission selon son taux négocié (ex: 3% à 5%).</p>
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-cash-register"></i> 2. Commission Négociée par Article (FCFA / Unité)</h4>
+      <p>Lorsqu'un code promo est renseigné dans le panier (<em>Options → Code promo</em>), une case <strong>Comm./u (F)</strong> s'affiche sur chaque ligne d'article pour saisir le montant négocié par unité (ex: <code>200 F / carton</code>). Le montant reste discret en caisse et est automatiquement crédité au compte du commercial.</p>
 
-      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-coins"></i> 3. Compte Individuel & Règlements</h4>
-      <p>Chaque commercial dispose de sa fiche récapitulant le nombre de clients envoyés, le total du CA apporté et le montant des commissions dues.</p>
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-clock-rotate-left"></i> 3. Ajout ou Ajustement Après la Vente</h4>
+      <p>Même si le client est déjà parti avec son reçu, ouvrez la <strong>Fiche Vente</strong> (depuis Caisse ou Historique Ventes) pour attribuer un code commercial/parrain et saisir ses commissions par article sur toute la commande.</p>
 
-      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-scale-balanced"></i> 4. Intégration en Charges & Résultat Net</h4>
-      <p>Lorsqu'une commission est réglée (en espèces boutique ou par Mobile Money), le système génère automatiquement une écriture de <strong>Charge d'Exploitation (Commissions Apporteurs)</strong> dans la comptabilité, venant s'imputer directement dans le calcul du Résultat Net de la société.</p>
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-scale-balanced"></i> 4. Compte Individuel, Carte QR & Règlements</h4>
+      <p>Chaque apporteur possède sa fiche dédiée (ventes apportées, commissions générées, versées et dues) et sa carte de visite QR. Chaque paiement de commission génère automatiquement une écriture en <strong>Charge d'Exploitation (Commissions Apporteurs)</strong> dans la comptabilité.</p>
     `
   };
 
   FEATURE_GUIDES['orders'] = {
-    title: "Commandes Fournisseurs & Approvisionnements",
+    title: "Commandes Fournisseurs, Transport & Livraisons",
     icon: "fa-truck-moving",
-    summary: "Approvisionnement auprès des usines (King Steel, Alucam) et réassortiment des ruptures clients.",
+    summary: "Approvisionnement complet chez les usines (sans subdivision), frais de transport, réception PUMP et livraison.",
     content: `
       <div style="margin-bottom:12px; background:#f8fafc; border-left:4px solid #1e3a8a; padding:10px 14px; border-radius:4px;">
         <strong>Gestion de la Chaîne d'Approvisionnement :</strong>
       </div>
-      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-triangle-exclamation"></i> 1. Besoins Détectés Automatiquement</h4>
-      <p>Dès qu'une vente au comptoir comprend une quantité supérieure au stock disponible en boutique, le reliquat manquant apparaît instantanément dans la table des besoins à approvisionner.</p>
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-truck-fast"></i> 1. Dispatch Immédiat Après Vente (Sans Subdivision)</h4>
+      <p>Lorsqu'une vente porte sur un article en stock insuffisant, l'écran suivant propose directement de commander la quantité complète chez le fournisseur choisi (en indiquant le prix d'achat, l'avance fournisseur et les <strong>frais de transport</strong>).</p>
 
-      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-file-invoice-dollar"></i> 2. Émission du Bon de Commande Fournisseur</h4>
-      <p>La direction regroupe les besoins et génère un bon de commande fournisseur adressé à l'usine partenaire (King Steel, Alucam, etc.).</p>
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-box-open"></i> 2. Réception Magasin, PUMP & Livraison Client</h4>
+      <p>À réception du lot, cliquez sur <strong>[ Réceptionner ]</strong> pour intégrer le stock et mettre à jour le PUMP, puis prévenez le client sur WhatsApp et marquez la commande livrée une fois récupérée.</p>
 
-      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-box-open"></i> 3. Réception en Magasin & PUMP</h4>
-      <p>À l'arrivée du camion au dépôt, un clic sur <strong>[ Réceptionner ]</strong> intègre immédiatement les quantités au stock physique, recalcule le PUMP selon les normes SYSCOHADA et bascule les commandes clients associées au statut « Prêt en magasin ».</p>
+      <h4 style="font-size:14px; color:#1e3a8a; margin:12px 0 6px;"><i class="fa-solid fa-pen-to-square"></i> 3. Modification Direction</h4>
+      <p>Les Directeurs et rôles supérieurs peuvent modifier les quantités, prix d'achat, frais de transport ou montants versés d'une commande fournisseur à tout moment.</p>
     `
   };
 }
@@ -14266,7 +14280,14 @@ function openBusinessCardModal(commOrId) {
   // Génération du QR Code officiel scannable
   const compName = getCompanyDisplayName();
   const compPhone = (companySettings && companySettings.phone) ? companySettings.phone.split('/')[0].trim() : '+237 699 00 11 22';
-  const qrData = `${compName.toUpperCase()}-COMMERCIAL\nNom: ${comm.name}\nTel: ${comm.phone || ''}\nCode Promo: ${comm.code_promo}\nRemise immediate en boutique ${compName} (${compPhone})`;
+  const compAddr = (companySettings && (companySettings.physical_site || companySettings.address)) || 'Douala, Cameroun';
+  const elCardAddr = document.getElementById('cardShowroomAddress');
+  if (elCardAddr) elCardAddr.innerText = compAddr;
+  const elCardPhone = document.getElementById('cardShowroomPhone');
+  if (elCardPhone) elCardPhone.innerText = compPhone;
+  const elCardWa = document.getElementById('cardShowroomWhatsapp');
+  if (elCardWa) elCardWa.innerText = compPhone;
+  const qrData = `${compName.toUpperCase()}-COMMERCIAL\nNom: ${comm.name}\nTel: ${comm.phone || ''}\nCode Promo: ${comm.code_promo}\nAvantage client en boutique ${compName} (${compPhone})`;
   const qrImg = document.getElementById('cardQrImage');
   if (qrImg) {
     qrImg.crossOrigin = "anonymous";
@@ -14682,10 +14703,10 @@ const DEFAULT_WA_CONFIG_CLIENT = {
     {
       id: 'thanks_referral',
       icon: '🙏',
-      title: 'Merci & Parrainage 1%',
-      desc: 'Remercier après achat et présenter la commission 1%.',
+      title: 'Merci & Parrainage',
+      desc: 'Remercier après achat et présenter le parrainage par code promo.',
       subject: 'Merci pour votre achat — {ENTREPRISE}',
-      body: 'Bonjour {CLIENT} 🙏,\n\nMerci beaucoup pour votre achat chez *{ENTREPRISE}* !\n💡 *Astuce :* Recommandez un proche ou un chantier et recevez automatiquement *1% de commission* en avoir ou espèces sur chaque vente réalisée grâce à vous.\n\nBon chantier et à très bientôt !'
+      body: 'Bonjour {CLIENT} 🙏,\n\nMerci beaucoup pour votre achat chez *{ENTREPRISE}* !\n💡 *Astuce :* Recommandez un proche ou un chantier avec votre code promo personnel : chaque commande apportée vous donne droit à une *commission négociée par article* (en espèces ou avoir boutique).\n\nBon chantier et à très bientôt !'
     }
   ]
 };
@@ -15655,16 +15676,32 @@ const FULL_ONBOARDING_STEPS = [
     minRole: 'commercial',
     selector: '#btnOpenHelpCenter',
     title: 'Bienvenue dans votre espace de travail',
-    body: 'Ce bouton « Guide & Aide » reste toujours accessible en haut de l\'écran pour relancer la visite ou consulter un mini-guide « Comment faire… ? » à tout moment.',
+    body: 'Ce bouton « Guide & Aide » reste toujours accessible en haut de l\'écran pour relancer la visite ou consulter un mini-guide « Comment faire… ? ». La navigation latérale regroupe vos écrans essentiels avec des sous-onglets contextuels en haut de page.',
     tip: 'Vous pouvez avancer à votre rythme, passer une étape ou fermer le guide : votre préférence est mémorisée.'
+  },
+  {
+    minRole: 'employe',
+    tab: 'tab-caisse',
+    selector: '#caisseDailySummaryCard',
+    title: 'Caisse du Jour — Tableau de Bord Synthétique (Accueil)',
+    body: 'Dès la connexion, cet écran résume votre journée en 6 cartes : Encaissé Aujourd\'hui (ventes + mensualités + crédits), Vendu Aujourd\'hui, Commandes Fournisseurs & Transport, Achat Matériel Vendu, Reste à Solder Clients et Reste en Caisse (+ Marge nette masquable via l\'œil).',
+    tip: 'Les employés disposent aussi de raccourcis rapides au-dessus, et les managers accèdent directement à la synthèse.'
+  },
+  {
+    minRole: 'employe',
+    tab: 'tab-caisse',
+    selector: '#caisseDetailsTabsContainer',
+    title: 'Encaissements, Restes à Solder & Trésorerie',
+    body: 'Basculez entre 3 onglets clairs : Encaissements du jour (double-cliquez pour ouvrir la Fiche Vente), Restes à solder clients (encaissement en 1 clic) et Trésorerie & Dépenses (espèces, MTN MoMo, Orange Money et sorties journalières).',
+    tip: 'En fin de journée, effectuez votre clôture de caisse pour vérifier l\'écart réel vs théorique.'
   },
   {
     minRole: 'employe',
     tab: 'tab-pos',
     selector: '#posCatalogStickyHeader',
-    title: 'Barre persistante « Article & Format »',
-    body: 'Sur l\'écran Vendre (page d\'accueil), cette barre reste toujours collée en haut pendant que vous faites défiler les articles : recherche par nom/format/code-barres, filtre catégorie et bouton Panier.',
-    tip: 'Tapez un mot-clé (ex: 60x60, Bac Alu) ou scannez un code-barres pour trouver un produit en 1 seconde.'
+    title: 'Vendre — Barre persistante « Article & Format »',
+    body: 'Sur l\'écran Vendre, cette barre reste collée en haut pour chercher par nom, format, catégorie ou code-barres. Sur mobile, la liste d\'articles reste dans une fenêtre compacte (4 articles visibles avec défilement) pour accéder facilement au panier en dessous.',
+    tip: 'Tapez un mot-clé (ex: 60x60, Bac Alu) ou cliquez sur le nom noir souligné en pointillés d\'un article pour voir sa fiche.'
   },
   {
     minRole: 'employe',
@@ -15678,33 +15715,33 @@ const FULL_ONBOARDING_STEPS = [
     minRole: 'employe',
     tab: 'tab-pos',
     selector: '#tablePosCatalog',
-    title: 'Ajouter au panier directement sur la ligne (style boutique)',
-    body: 'Sans ouvrir de fenêtre pop-up : ajustez la Quantité (− / +) et le Prix négocié (pré-rempli au Prix de Détail, avec les boutons Détail et Gros juste en dessous) directement sur la ligne, puis cliquez sur « + Panier ».',
-    tip: 'Vous restez sur la liste « Article & Format » pour continuer à sélectionner d\'autres articles sans vous perdre !'
+    title: 'Ajouter au panier directement sur la ligne',
+    body: 'Sans ouvrir de fenêtre pop-up : ajustez la Quantité (− / +) et le Prix négocié (pré-rempli au Prix de Détail, avec les raccourcis Détail et Gros juste en dessous), puis cliquez sur « + Panier ».',
+    tip: 'Vous restez sur la liste « Article & Format » pour continuer à ajouter d\'autres articles sans vous perdre !'
   },
   {
     minRole: 'employe',
     tab: 'tab-pos',
     selector: '#btnTopbarPosCart',
     title: 'Icône Panier 🛒 en haut à droite',
-    body: 'Le compteur en haut à droite indique en temps réel combien d\'articles sont dans le panier. Une fois tous les articles du client ajoutés, cliquez dessus pour descendre directement au panier.',
-    tip: 'Chaque article déjà dans le panier affiche aussi un petit badge bleu 🛒 avec sa quantité dans la liste.'
+    body: 'Le compteur en haut à droite indique en temps réel combien d\'articles sont dans le panier. Une fois tous les articles du client sélectionnés, cliquez dessus pour descendre directement au panier encadré.',
+    tip: 'Chaque article déjà dans le panier affiche aussi un petit badge 🛒 avec sa quantité.'
   },
   {
     minRole: 'employe',
     tab: 'tab-pos',
-    selector: '#posCartSessionsBar',
-    title: 'Paniers persistants & Multi-Clients (Client 1, Client 2…)',
-    body: 'Pour ne jamais perdre un panier en cours, il est automatiquement sauvegardé sous « Client 1 » jusqu\'à ce que vous choisissiez le vrai client ci-dessous. Vous pouvez même ouvrir « + Client 2 » en parallèle !',
-    tip: 'Dans le panier, chaque ligne garde les boutons Détail / Gros directement sous le champ Prix négocié.'
+    selector: '#posCartCardSection',
+    title: 'Panier Encadré : Client, Multi-Paniers & Encaissement',
+    body: 'Commencez par choisir le client en tête du panier (recherche par nom/téléphone parmi Clients, Fournisseurs et Commerciaux, ou « + Nouveau Client » directement dans la liste). Gérez plusieurs clients en parallèle (Client 1, Client 2…), choisissez le mode de règlement compact puis encaissez, enregistrez une avance ou choisissez « Payer plus tard ».',
+    tip: 'Dans « Options (Code promo / Remise) », saisissez un code commercial ou client parrain pour indiquer une commission en FCFA par unité sur chaque article.'
   },
   {
     minRole: 'employe',
-    tab: 'tab-pos',
-    selector: '#posClientSelect',
-    title: 'Choisir le client final (recherche multi-tiers)',
-    body: 'Saisissez un nom ou un numéro de téléphone : la recherche retrouve vos Clients, Fournisseurs et Commerciaux. Si vous vendez à un fournisseur ou un commercial, il est ajouté automatiquement à vos clients.',
-    tip: 'Cliquez sur « + Nouveau Client » juste au-dessus pour enregistrer un nouveau client en 10 secondes.'
+    tab: 'tab-orders',
+    selector: '#tab-orders .screen-header',
+    title: 'Commandes Fournisseurs, Transport & Livraisons',
+    body: 'Si le stock boutique ne couvre pas une vente, l\'application propose immédiatement de commander la quantité complète chez l\'usine choisie (sans subdiviser l\'article) avec ses frais de transport. Suivez ici la réception (PUMP) et la livraison client.',
+    tip: 'Le Directeur et les rôles supérieurs peuvent modifier ou supprimer une commande fournisseur si nécessaire.'
   },
   {
     minRole: 'employe',
@@ -15712,47 +15749,31 @@ const FULL_ONBOARDING_STEPS = [
     selector: '#tab-quotes .screen-header',
     title: 'Devis & Factures Proformas',
     body: 'Créez vos devis depuis le même écran Vendre (avec prix négociés), imprimez-les et convertissez-les en vente réelle en un clic dès que le client confirme.',
-    tip: 'Un devis converti génère automatiquement la facture et sort le stock sans rien ressaisir.'
+    tip: 'Un devis converti génère automatiquement la facture sans rien ressaisir.'
   },
   {
     minRole: 'employe',
     tab: 'tab-stock',
     selector: '#searchStockInput',
-    title: 'Gestion des stocks & Fiches Articles',
-    body: 'Consultez votre catalogue, filtrez Manuels/Initiaux, ajoutez de nouveaux articles (avec photo compressée, lieu de stockage et provenance des carreaux) et enregistrez vos réceptions fournisseurs (BL + PUMP).',
-    tip: 'Double-cliquez sur une ligne pour ouvrir la fiche complète de l\'article (photo, mouvements et ventes).'
-  },
-  {
-    minRole: 'employe',
-    tab: 'tab-caisse',
-    selector: '#caisseSoldeTheorique',
-    title: 'Caisse & Règlements journaliers',
-    body: 'Suivez en temps réel votre caisse espèces, MTN MoMo, Orange Money et vos petites dépenses journalières (dockers, carburant, transport).',
-    tip: 'Vérifiez le solde théorique chaque soir lors de la clôture journalière.'
+    title: 'Gestion des stocks, Doublons & Archivage',
+    body: 'Filtrez par catégorie, par origine (Manuels / Initiaux) ou par statut (Actifs / Archivés). Les codes-barres et références sont pré-remplis automatiquement avec contrôle anti-doublons, photo compressée, provenance des carreaux et liaison multi-fournisseurs.',
+    tip: 'Double-cliquez sur une ligne pour ouvrir la fiche article ; les Directeurs+ peuvent archiver un article sans perdre son historique.'
   },
   {
     minRole: 'employe',
     tab: 'tab-partners',
     selector: '#searchClientsInput',
-    title: 'Clients, Crédits & Mensualités',
-    body: 'Retrouvez ici tous vos clients (téléphone + e-mail optionnel), leur historique d\'achats, leurs crédits en cours et leurs mensualités. Double-cliquez sur une ligne pour ouvrir la fiche client complète.',
-    tip: 'Vous pouvez encaisser un règlement partiel ou total sur un crédit en 1 clic.'
-  },
-  {
-    minRole: 'employe',
-    tab: 'tab-whatsapp',
-    selector: '#waProductsPickerList',
-    title: 'WhatsApp & Campagnes Commerciales',
-    body: 'Cochez vos carreaux, tôles ou accessoires, envoyez le catalogue (+ photos) en 2 clics, lancez une campagne promo sur plusieurs contacts cochés et personnalisez vos messages par défaut.',
-    tip: 'Tous vos textes par défaut sont modifiables durablement dans l\'onglet « Modèles & Messages par Défaut ».'
+    title: 'Clients, Code Promo Automatique & Crédits',
+    body: 'Chaque client nominatif reçoit automatiquement un code promo personnel (PAR-...) lui permettant aussi de parrainer des ventes. Retrouvez ici leurs achats, crédits en cours et plans mensualités.',
+    tip: 'Double-cliquez sur un client pour ouvrir sa fiche complète, sa carte QR de parrainage ou encaisser un reliquat.'
   },
   {
     minRole: 'commercial',
     tab: 'tab-commerciaux',
     selector: '#tab-commerciaux .screen-header',
-    title: 'Espace Commerciaux, Apporteurs & Commissions',
-    body: 'Suivez les codes promo des apporteurs d\'affaires et clients parrains (commission 1%), le volume de ventes générées et le règlement des commissions.',
-    tip: 'Double-cliquez sur un commercial pour consulter sa fiche détaillée et sa carte de visite.'
+    title: 'Commerciaux, Apporteurs & Commissions par Article',
+    body: 'Suivez les apporteurs d\'affaires et clients parrains : les commissions sont négociées en FCFA par unité et par article (jamais un pourcentage fixe), saisissables pendant la vente ou après la vente depuis la Fiche Vente.',
+    tip: 'Double-cliquez sur un commercial pour consulter ses ventes référées, sa carte QR ou régler ses commissions dues.'
   },
   {
     minRole: 'employe',
@@ -15763,19 +15784,27 @@ const FULL_ONBOARDING_STEPS = [
     tip: 'Vous pouvez lier plusieurs articles à un fournisseur et plusieurs fournisseurs à un même article.'
   },
   {
+    minRole: 'employe',
+    tab: 'tab-whatsapp',
+    selector: '#waProductsPickerList',
+    title: 'WhatsApp & Campagnes Commerciales',
+    body: 'Cochez vos carreaux, tôles ou accessoires, envoyez le catalogue (+ photos) en 2 clics, lancez une campagne promo sur plusieurs contacts cochés et personnalisez vos messages par défaut.',
+    tip: 'Tous vos textes par défaut sont modifiables durablement dans l\'onglet « Modèles & Messages par Défaut ».'
+  },
+  {
     minRole: 'directeur',
     tab: 'tab-dashboard',
     selector: '#tab-dashboard .screen-header',
-    title: 'Tableau de Bord & Indicateurs (Direction)',
-    body: 'Suivez le chiffre d\'affaires, les marges, les top articles, les alertes de stock bas et la performance globale de la boutique en temps réel.',
-    tip: 'Toutes les valeurs financières sont consolidées en FCFA.'
+    title: 'Tableau de Bord & Pilotage (Direction)',
+    body: 'Suivez le chiffre d\'affaires, les marges, les top articles et la performance globale en FCFA. En tant que Directeur+, vous pouvez aussi modifier ou supprimer des ventes, commandes fournisseurs et dépenses de caisse, ainsi qu\'archiver des articles.',
+    tip: 'Toutes les modifications sensibles sont enregistrées automatiquement dans le Journal d\'Audit.'
   },
   {
     minRole: 'directeur',
     tab: 'tab-settings',
     selector: '#hubCardReferentielsLink',
     title: 'Paramètres Société, Site Physique & Listes Déroulantes',
-    body: 'Configurez l\'identité de la boutique, l\'e-mail, le site physique principal (lieu de stockage par défaut) et les 12 listes déroulantes configurables (dépôts, provenances carreaux, unités, comptes, modes de règlement…).',
+    body: 'Configurez l\'identité de la boutique, le logo, l\'e-mail, le site physique principal (lieu de stockage par défaut) et les 12 listes déroulantes configurables (dépôts, provenances carreaux, unités, comptes, modes de règlement…).',
     tip: 'Aucune liste n\'est figée : toute modification se répercute immédiatement partout.'
   },
   {
@@ -15799,7 +15828,7 @@ const FULL_ONBOARDING_STEPS = [
     tab: 'tab-audit',
     selector: '#tab-audit .screen-header',
     title: 'Journal d\'Audit & Traçabilité (Partenaires)',
-    body: 'Consultez l\'historique horodaté de toutes les opérations critiques : connexions, ventes, modifications de stock, fournisseurs, clients, paramètres et comptes.',
+    body: 'Consultez l\'historique horodaté de toutes les opérations critiques : connexions, ventes, modifications de stock, commandes, commissions, fournisseurs, clients, paramètres et comptes.',
     tip: 'Garantit une transparence totale entre associés.'
   },
   {
@@ -15807,7 +15836,7 @@ const FULL_ONBOARDING_STEPS = [
     tab: 'tab-settings',
     selector: '#hubCardUsersLink',
     title: 'Gestion des Comptes Utilisateurs & Multi-Rôles',
-    body: 'Créez, modifiez, désactivez ou réinitialisez les mots de passe des utilisateurs. Un même compte peut cumuler plusieurs rôles (ex. Actionnaire + Directeur).',
+    body: 'Créez, modifiez, désactivez ou réinitialisez les mots de passe des utilisateurs. Un même compte peut cumuler plusieurs rôles (ex. Actionnaire + Directeur) et dispose d\'un code acronyme vendeur discret pour les reçus.',
     tip: 'Double-cliquez sur un utilisateur dans la liste pour consulter son profil complet.'
   },
   {
@@ -15815,12 +15844,12 @@ const FULL_ONBOARDING_STEPS = [
     tab: 'tab-settings',
     selector: '#hubCardPermissionsLink',
     title: 'Droits d\'Accès par Rôle (Super Admin uniquement)',
-    body: 'En tant qu\'Administrateur Plateforme, cochez ou décochez précisément les 22 permissions de chaque rôle (création/suppression d\'articles, remises, caisse, comptabilité, paramètres…).',
+    body: 'En tant qu\'Administrateur Plateforme, cochez ou décochez précisément les permissions de chaque rôle (création/modification/suppression d\'articles, ventes, commandes, caisse, comptabilité, paramètres…).',
     tip: 'Toute modification s\'applique immédiatement aux utilisateurs concernés.'
   },
   {
     minRole: 'super_admin',
-    tab: 'tab-pos',
+    tab: 'tab-caisse',
     selector: '#btnProfileAvatar',
     title: 'Prévisualiser une vue par rôle (Super Admin uniquement)',
     body: 'Cliquez sur votre avatar en haut à droite pour simuler la vue d\'un Directeur, Actionnaire, Employé ou Commercial tout en conservant votre compte Super Admin, puis revenez en 1 clic à votre Vue Globale.',
@@ -15835,35 +15864,115 @@ const HOWTO_INTERACTIVE_GUIDES = [
     minRole: 'employe',
     category: 'Ventes & Comptoir',
     icon: 'fa-cart-shopping',
-    title: 'Enregistrer une vente (ajout rapide & prix négocié)',
-    desc: 'Choisir quantité et prix Détail/Gros directement dans la liste, remplir le panier et encaisser.',
-    keywords: 'vente vendre panier prix negocie detail gros encaisser facture client comptoir amazon quantite',
+    title: 'Enregistrer une vente (panier, client & prix négocié)',
+    desc: 'Ajouter des articles depuis la liste compacte, choisir ou créer un client et encaisser ou noter une avance.',
+    keywords: 'vente vendre panier prix negocie detail gros encaisser facture client nouveau avance payer plus tard quantite',
     requiredTab: 'tab-pos',
     steps: [
       {
         tab: 'tab-pos',
         selector: '#posCatalogStickyHeader',
         title: 'Étape 1 : Rechercher dans « Article & Format »',
-        body: 'Utilisez cette barre (qui reste collée en haut pendant le défilement) pour trouver vos articles par nom, format, catégorie ou scan code-barres.'
+        body: 'Utilisez cette barre collante pour trouver vos articles par nom, format, catégorie ou scan code-barres. Sur mobile, la liste reste compacte (4 articles visibles) pour atteindre rapidement le panier.'
       },
       {
         tab: 'tab-pos',
         selector: '#tablePosCatalog',
         title: 'Étape 2 : Quantité + Prix (Détail/Gros) puis « + Panier »',
-        body: 'Directement sur la ligne de l\'article : ajustez la quantité (− / +), gardez le Prix de Détail par défaut ou cliquez sur le bouton Gros juste en dessous (ou tapez un prix négocié), puis cliquez sur « + Panier ».',
-        tip: 'Vous restez sur la liste pour ajouter d\'autres articles sans être coupé !'
+        body: 'Directement sur la ligne : ajustez la quantité (− / +), gardez le Prix Détail ou cliquez sur le raccourci Gros juste en dessous (ou tapez un prix négocié), puis cliquez sur « + Panier ».',
+        tip: 'Vous restez sur la liste pour sélectionner d\'autres articles sans être coupé !'
       },
       {
         tab: 'tab-pos',
         selector: '#btnTopbarPosCart',
-        title: 'Étape 3 : Ouvrir le Panier quand tout est sélectionné',
-        body: 'Le compteur en haut à droite indique le nombre d\'articles dans le panier. Cliquez dessus une fois la sélection terminée pour descendre directement au panier.'
+        title: 'Étape 3 : Descendre au Panier Encadré',
+        body: 'Le compteur en haut à droite indique le nombre d\'articles dans le panier. Cliquez dessus une fois votre sélection terminée.'
       },
       {
         tab: 'tab-pos',
-        selector: '#posCartSessionsBar',
-        title: 'Étape 4 : Attribuer le client et encaisser',
-        body: 'Votre panier est sauvegardé sous « Client 1 » (vous pouvez même servir « + Client 2 » en parallèle). Sélectionnez le vrai client ci-dessous, vérifiez les prix, puis cliquez sur le bouton vert d\'encaissement !'
+        selector: '#posCartCardSection',
+        title: 'Étape 4 : Client (ou + Nouveau Client), Règlement & Validation',
+        body: 'Choisissez le client en tête du panier — vous pouvez aussi cliquer sur « + Nouveau Client » directement dans la liste déroulante ! Choisissez le mode de règlement compact, saisissez le montant reçu (Encaisser / Enregistrer l\'Avance / Payer plus tard) et validez.'
+      }
+    ]
+  },
+  {
+    id: 'commercial_commission',
+    minRole: 'employe',
+    category: 'Commerciaux & Parrainage',
+    icon: 'fa-user-tie',
+    title: 'Attribuer une commission par article (pendant ou après la vente)',
+    desc: 'Utiliser un code promo commercial ou client parrain et fixer la commission en FCFA/unité par article.',
+    keywords: 'commercial commission par article fcfa unite code promo parrain apres vente fiche vente payer apporteur',
+    requiredTab: 'tab-pos',
+    steps: [
+      {
+        tab: 'tab-pos',
+        selector: '#btnTogglePosAdvancedOpts',
+        beforeStep: () => {
+          const wrap = document.getElementById('posAdvancedOptionsWrap');
+          if (wrap && wrap.style.display === 'none' && typeof togglePosAdvancedOptions === 'function') {
+            togglePosAdvancedOptions();
+          }
+        },
+        title: 'Étape 1 : Ouvrir « Options (Code promo / Remise) »',
+        body: 'En bas du panier, dépliez ce bloc discret pour saisir un code commercial ou sélectionner un client parrain (tous les clients nominatifs ont un code promo PAR-...).'
+      },
+      {
+        tab: 'tab-pos',
+        selector: '#posAdvancedOptionsWrap',
+        beforeStep: () => {
+          const wrap = document.getElementById('posAdvancedOptionsWrap');
+          if (wrap && wrap.style.display === 'none' && typeof togglePosAdvancedOptions === 'function') {
+            togglePosAdvancedOptions();
+          }
+        },
+        title: 'Étape 2 : Saisir la commission en FCFA par unité sur chaque article',
+        body: 'Dès qu\'un code promo est reconnu, une case discrète « Comm./u (F) » apparaît sur chaque ligne d\'article du panier (ex: 200 F / carton). Aucun pourcentage fixe : vous saisissez le montant négocié par article.',
+        tip: 'Aucun résumé nominatif ne s\'affiche dans le panier pour rester discret devant le client.'
+      },
+      {
+        tab: 'tab-sales-history',
+        selector: '#tab-sales-history .screen-header',
+        title: 'Étape 3 : Ajouter ou modifier la commission APRÈS la vente',
+        body: 'Si le client est déjà parti avec son reçu, ouvrez la Fiche Vente (double-clic depuis Caisse ou Historique Ventes) et utilisez le bloc « Commercial / Commission par article » pour rattacher le code promo et les montants par article.'
+      },
+      {
+        tab: 'tab-commerciaux',
+        selector: '#tab-commerciaux .screen-header',
+        title: 'Étape 4 : Suivre et payer les commissions dues',
+        body: 'Sur la page Commerciaux & Apporteurs, retrouvez le cumul des commissions générées, payées et dues, puis cliquez sur « Payer » pour enregistrer le versement en comptabilité.'
+      }
+    ]
+  },
+  {
+    id: 'supplier_order_transport',
+    minRole: 'employe',
+    category: 'Ventes & Commandes',
+    icon: 'fa-truck-moving',
+    title: 'Enregistrer une avance & commander chez le fournisseur (+ transport)',
+    desc: 'Gérer une vente hors-stock, envoyer la commande complète à l\'usine avec transport et suivre la livraison.',
+    keywords: 'avance commande fournisseur usine transport rupture stock reception livrer marge',
+    requiredTab: 'tab-orders',
+    steps: [
+      {
+        tab: 'tab-pos',
+        selector: '#posCartCardSection',
+        title: 'Étape 1 : Enregistrer la vente ou l\'avance du client',
+        body: 'Composez le panier du client, saisissez le montant de son avance (le bouton passe automatiquement à « Enregistrer l\'Avance », ou « Payer plus tard » si 0 F). L\'œil Revolut permet de vérifier votre marge potentielle en toute discrétion.'
+      },
+      {
+        tab: 'tab-orders',
+        selector: '#tab-orders .screen-header',
+        title: 'Étape 2 : Dispatch Fournisseur + Transport (sans subdiviser)',
+        body: 'Si un article manque en stock, l\'écran suivant propose de commander la quantité complète chez le fournisseur choisi (sans diviser la ligne), en saisissant le prix d\'achat, l\'avance versée et les frais de transport.',
+        tip: 'Vous pouvez aussi créer ou modifier une commande fournisseur directement depuis cette page Commandes.'
+      },
+      {
+        tab: 'tab-orders',
+        selector: '#tbodySupplierOrdersList',
+        title: 'Étape 3 : Réceptionner, notifier sur WhatsApp et livrer',
+        body: 'À l\'arrivée de la marchandise, réceptionnez la commande pour mettre à jour le stock et le PUMP, prévenez le client en 1 clic sur WhatsApp puis marquez la vente comme livrée.'
       }
     ]
   },
@@ -15947,9 +16056,9 @@ const HOWTO_INTERACTIVE_GUIDES = [
     id: 'add_product',
     category: 'Stock & Catalogue',
     icon: 'fa-cube',
-    title: 'Ajouter un nouvel article (photo & provenance carreaux)',
-    desc: 'Créer un produit avec ses prix, son lieu de stockage, sa photo compressée et son origine.',
-    keywords: 'ajouter article produit creer stock photo image carreau provenance camerounais italien chinois',
+    title: 'Ajouter un nouvel article (photo, provenance & anti-doublons)',
+    desc: 'Créer un produit avec code pré-rempli, photo compressée, provenance carreaux et fournisseurs liés.',
+    keywords: 'ajouter article produit creer stock photo image carreau provenance camerounais italien chinois code barre reference doublon',
     requiredTab: 'tab-stock',
     steps: [
       {
@@ -15960,16 +16069,16 @@ const HOWTO_INTERACTIVE_GUIDES = [
       },
       {
         tab: 'tab-stock',
-        selector: '#stockOriginFilterSelect',
-        title: 'Étape 2 : Remplir la fiche (Photo & Provenance)',
-        body: 'Dans la fenêtre de création : choisissez la catégorie (si c\'est un carreau, le champ « Provenance des Carreaux » apparaît), ajoutez une photo (compressée automatiquement), indiquez le lieu de stockage et vos prix d\'achat / détail / gros.',
+        selector: '#stockCategoryFilterSelect',
+        title: 'Étape 2 : Remplir la fiche (Format, Code auto, Photo & Provenance)',
+        body: 'Saisissez le nom et le format : le code-barres et la référence interne se pré-remplissent automatiquement (modifiables, avec blocage en cas de doublon). Ajoutez la photo compressée, la provenance (si carreaux), les fournisseurs et vos prix.',
         tip: 'La marge (Vente − Achat) s\'affiche automatiquement pendant votre saisie.'
       },
       {
         tab: 'tab-stock',
         selector: '#tableStockInventory',
-        title: 'Étape 3 : Consulter ou modifier la fiche complète',
-        body: 'Votre nouvel article apparaît dans le tableau (et est filtrable sous « Manuels »). Double-cliquez sur sa ligne pour ouvrir sa fiche détaillée avec photo, mouvements et ventes.'
+        title: 'Étape 3 : Consulter la fiche complète ou filtrer',
+        body: 'Votre article est filtrable par Catégorie, Origine (Manuels / Initiaux) et Statut (Actifs / Archivés). Double-cliquez sur sa ligne pour ouvrir sa fiche complète.'
       }
     ]
   },
@@ -15993,6 +16102,30 @@ const HOWTO_INTERACTIVE_GUIDES = [
         selector: '#tableStockInventory',
         title: 'Étape 2 : Renseigner l\'article, la quantité et le prix BL',
         body: 'Choisissez l\'article, la quantité reçue, le prix d\'achat unitaire sur le BL, le fournisseur et le lieu de stockage. L\'application simule et met à jour automatiquement votre coût moyen (PUMP) et votre stock !'
+      }
+    ]
+  },
+  {
+    id: 'archive_and_edit',
+    minRole: 'directeur',
+    category: 'Stock & Direction',
+    icon: 'fa-box-archive',
+    title: 'Archiver un article ou modifier une vente / commande (Direction+)',
+    desc: 'Retirer un article du catalogue actif sans casser les historiques, et corriger une vente, commande ou dépense.',
+    keywords: 'archiver restaurer article modifier supprimer vente commande depense directeur correction',
+    requiredTab: 'tab-stock',
+    steps: [
+      {
+        tab: 'tab-stock',
+        selector: '#stockArchiveFilterSelect',
+        title: 'Étape 1 : Archiver ou restaurer un article',
+        body: 'Depuis le tableau de stock ou la fiche d\'un article, cliquez sur « Archiver » : l\'article disparaît de Vendre et du stock actif tout en restant intact dans les anciennes factures. Utilisez ce filtre « Actifs / Archivés / Tous » pour le retrouver ou le restaurer.'
+      },
+      {
+        tab: 'tab-sales-history',
+        selector: '#tab-sales-history .screen-header',
+        title: 'Étape 2 : Modifier ou supprimer une vente / commande / dépense',
+        body: 'En tant que Directeur ou rôle supérieur, ouvrez une Fiche Vente, une commande fournisseur ou l\'onglet Trésorerie & Dépenses de la Caisse pour corriger les montants, quantités, frais de transport ou supprimer une saisie erronée (chaque action est auditée).'
       }
     ]
   },
@@ -16024,28 +16157,28 @@ const HOWTO_INTERACTIVE_GUIDES = [
     id: 'add_client_credit',
     category: 'Tiers & Partenaires',
     icon: 'fa-users',
-    title: 'Ajouter un client, voir sa fiche et gérer ses crédits',
-    desc: 'Créer un client (téléphone + e-mail optionnel), consulter sa fiche et encaisser un crédit.',
-    keywords: 'client ajouter creer email credit mensualite remboursement fiche parrainage',
+    title: 'Ajouter un client, voir son code promo et gérer ses crédits',
+    desc: 'Créer un client (téléphone + e-mail optionnel), consulter sa fiche, son code promo auto et ses crédits.',
+    keywords: 'client ajouter creer email credit mensualite remboursement fiche parrainage code promo',
     requiredTab: 'tab-partners',
     steps: [
       {
         tab: 'tab-partners',
         selector: '#tab-partners [onclick*="openQuickClientModal"]',
-        title: 'Étape 1 : Ajouter un client',
-        body: 'Cliquez ici pour enregistrer un nouveau client (nom, téléphone WhatsApp, e-mail optionnel, ville et plafond crédit éventuel).'
+        title: 'Étape 1 : Ajouter un client (avec code promo automatique)',
+        body: 'Cliquez ici pour enregistrer un nouveau client (ou directement via « + Nouveau Client » dans le menu déroulant de la page Vendre). Un code promo personnel PAR-... lui est généré automatiquement.'
       },
       {
         tab: 'tab-partners',
         selector: '#tableClients',
         title: 'Étape 2 : Consulter la fiche détaillée du client',
-        body: 'Double-cliquez sur une ligne client pour voir toutes ses ventes, ses crédits en cours, son code parrainage 1% et ses coordonnées.'
+        body: 'Double-cliquez sur une ligne client pour voir toutes ses ventes, ses crédits en cours, son code promo personnel, sa carte QR de parrainage et ses coordonnées.'
       },
       {
         tab: 'tab-partners',
         selector: '#btnSubtabCredits',
-        title: 'Étape 3 : Suivre et encaisser les crédits',
-        body: 'Basculez sur « Crédits Clients » ou « Mensualités » pour voir qui doit régler et enregistrer un encaissement en 1 clic.'
+        title: 'Étape 3 : Suivre et encaisser les crédits & mensualités',
+        body: 'Basculez sur « Crédits Clients » ou « Mensualités » pour voir qui doit régler et enregistrer un encaissement en 1 clic (automatiquement comptabilisé dans l\'Encaissé du Jour).'
       }
     ]
   },
@@ -16053,22 +16186,30 @@ const HOWTO_INTERACTIVE_GUIDES = [
     id: 'daily_cash',
     category: 'Caisse & Trésorerie',
     icon: 'fa-cash-register',
-    title: 'Gérer la caisse du jour et les petites dépenses',
-    desc: 'Vérifier le solde théorique, les flux MoMo/OM et noter une sortie de caisse.',
-    keywords: 'caisse ouvrir cloturer depense docker carburant especes momo orange money solde',
+    title: 'Piloter la Caisse du Jour, les restes à solder et les dépenses',
+    desc: 'Lire le tableau synthétique 6 KPI, encaisser un reste à solder et saisir une dépense ou la clôture.',
+    keywords: 'caisse ouvrir cloturer depense docker carburant especes momo orange money solde reste a solder encaisse vendu',
     requiredTab: 'tab-caisse',
     steps: [
       {
         tab: 'tab-caisse',
-        selector: '#caisseSoldeTheorique',
-        title: 'Étape 1 : Contrôler le solde en temps réel',
-        body: 'Ce bloc résume instantanément votre fond d\'ouverture, vos encaissements espèces, vos petites dépenses et le solde théorique attendu dans le tiroir-caisse.'
+        selector: '#caisseDailySummaryCard',
+        title: 'Étape 1 : Lire la synthèse financière du jour',
+        body: 'Ces 6 cartes affichent en direct ce qui est Encaissé Aujourd\'hui (ventes + mensualités + crédits), Vendu Aujourd\'hui, Commandes Fournisseurs & Transport, Achat Matériel Vendu, Reste à Solder Clients et Reste en Caisse (+ Marge masquable).'
       },
       {
         tab: 'tab-caisse',
-        selector: '#tab-caisse .screen-header',
-        title: 'Étape 2 : Enregistrer une dépense ou clôturer',
-        body: 'Utilisez les boutons en haut de l\'écran pour saisir une sortie de caisse (dockers, transport, carburant…) ou procéder à la clôture journalière.'
+        selector: '#caisseTabBtnPending',
+        beforeStep: () => { if (typeof switchCaisseDetailTab === 'function') switchCaisseDetailTab('pending'); },
+        title: 'Étape 2 : Suivre les Restes à Solder Clients',
+        body: 'Cet onglet regroupe toutes les factures en attente de solde ou avances clients pour encaisser un complément ou relancer le client sur WhatsApp en 1 clic.'
+      },
+      {
+        tab: 'tab-caisse',
+        selector: '#caisseTabBtnTreasury',
+        beforeStep: () => { if (typeof switchCaisseDetailTab === 'function') switchCaisseDetailTab('treasury'); },
+        title: 'Étape 3 : Contrôler Espèces / MoMo / OM, Dépenses & Clôture',
+        body: 'Vérifiez ici le tiroir espèces, MTN MoMo, Orange Money et vos petites dépenses journalières (dockers, carburant, transport…), puis effectuez la clôture en fin de journée.'
       }
     ]
   },
@@ -16121,8 +16262,8 @@ const HOWTO_INTERACTIVE_GUIDES = [
       {
         tab: 'tab-settings',
         selector: '#tab-settings a[href="#parametres-societe"]',
-        title: 'Étape 1 : Identité, E-mail & Site Physique',
-        body: 'Ouvrez « Identité Société & Fiscalité » pour renseigner le nom, le téléphone, l\'e-mail et le site physique principal (utilisé par défaut pour le stock).'
+        title: 'Étape 1 : Identité, Logo, E-mail & Site Physique',
+        body: 'Ouvrez « Identité Société & Fiscalité » pour renseigner le nom, le logo, le téléphone, l\'e-mail et le site physique principal (utilisé par défaut pour le stock et les reçus).'
       },
       {
         tab: 'tab-settings',
@@ -16179,7 +16320,7 @@ const HOWTO_INTERACTIVE_GUIDES = [
         body: 'Ouvrez cette page (réservée au Super Admin) pour cocher ou décocher exactement ce que chaque rôle peut voir, créer, modifier ou supprimer.'
       },
       {
-        tab: 'tab-pos',
+        tab: 'tab-caisse',
         selector: '#btnProfileAvatar',
         title: 'Étape 2 : Prévisualiser la vue d\'un autre rôle',
         body: 'Cliquez sur votre avatar en haut à droite → « Prévisualiser une vue par rôle » pour voir l\'application comme un Directeur, un Actionnaire ou un Employé sans quitter votre compte Super Admin.'
@@ -16203,16 +16344,24 @@ const INTERACTIVE_HOTSPOTS_DEF = [
     anchorSelector: '#tab-pos label[for="posClientSelect"], #tab-pos .pos-client-label-anchor',
     fallbackSelector: '#posClientSelect',
     mode: 'after',
-    title: 'Astuce : Recherche multi-tiers',
-    text: 'Tapez un nom ou un numéro de téléphone : la liste cherche parmi vos Clients, Fournisseurs et Commerciaux. S\'il n\'est pas encore client, il est ajouté automatiquement lors de la vente.',
+    title: 'Astuce : Recherche multi-tiers & + Nouveau Client',
+    text: 'Tapez un nom ou un téléphone parmi Clients, Fournisseurs et Commerciaux, ou créez un « + Nouveau Client » directement depuis la liste déroulante.',
     guideId: 'sell_negotiated'
   },
   {
-    id: 'hs_stock_dblclick',
-    anchorSelector: '#stockCountBadge',
+    id: 'hs_pos_comm',
+    anchorSelector: '#btnTogglePosAdvancedOpts',
     mode: 'after',
-    title: 'Astuce : Fiche Article détaillée',
-    text: 'Double-cliquez sur n\'importe quelle ligne du tableau de stock pour ouvrir la fiche complète de l\'article (photo, mouvements et historique de ventes).',
+    title: 'Astuce : Commission par article (FCFA/unité)',
+    text: 'Dépliez ce bloc pour saisir un code promo commercial ou client parrain et indiquer la commission par article (également modifiable après la vente sur la Fiche Vente).',
+    guideId: 'commercial_commission'
+  },
+  {
+    id: 'hs_stock_dblclick',
+    anchorSelector: '#stockArchiveFilterSelect',
+    mode: 'after',
+    title: 'Astuce : Fiche Article & Archivage',
+    text: 'Double-cliquez sur une ligne pour ouvrir la fiche article (photo, mouvements, fournisseurs). Les Directeurs+ peuvent archiver un article sans perdre son historique.',
     guideId: 'add_product'
   },
   {

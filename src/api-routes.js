@@ -2114,7 +2114,7 @@ app.delete('/api/clients/:id', (req, res) => {
   res.json({ success: true, message: `Client "${deleted.name}" supprimé.` });
 });
 
-// Promouvoir un client existant en Commercial / Client Parrain (1% par défaut)
+// Activer l'Espace Commercial (compte PIN + suivi) d'un client existant (commissions par article en FCFA)
 app.post('/api/clients/:id/promote-commercial', (req, res) => {
   const authUser = getAuthUser(req);
   if (authUser && authUser.role === 'commercial') {
@@ -2172,8 +2172,8 @@ app.post('/api/clients/:id/promote-commercial', (req, res) => {
   }
 
   const taux = (req.body.taux_commission !== undefined && req.body.taux_commission !== '')
-    ? Math.max(0.5, Number(req.body.taux_commission))
-    : 1.0; // 1% par défaut pour un Client Parrain
+    ? Math.max(0, Number(req.body.taux_commission) || 0)
+    : 0; // Commission négociée par article (FCFA / unité)
 
   const newComm = {
     id: "com_cli_" + Date.now(),
@@ -2184,8 +2184,9 @@ app.post('/api/clients/:id/promote-commercial', (req, res) => {
     profession: req.body.profession ? req.body.profession.trim() : "Client Parrain (Ambassadeur)",
     code_promo: finalCode,
     taux_commission: taux,
+    mode_commission: "PAR_ARTICLE",
     statut: "actif",
-    notes: req.body.notes ? req.body.notes.trim() : `Client fidèle promu Parrain/Commercial (${taux}% de commission sur les achats référés).`,
+    notes: req.body.notes ? req.body.notes.trim() : `Client fidèle activé en Espace Commercial / Parrain (commission négociée par article en FCFA/unité).`,
     date_creation: new Date().toISOString()
   };
 
@@ -2210,7 +2211,7 @@ app.post('/api/clients/:id/promote-commercial', (req, res) => {
       username: cleanUsername,
       password: "123",
       role: "commercial",
-      roleLabel: `Client Parrain / Commercial (${taux}%)`,
+      roleLabel: "Client Parrain / Commercial",
       phone: client.phone || "",
       commercial_id: newComm.id,
       client_id: client.id,
@@ -2225,7 +2226,7 @@ app.post('/api/clients/:id/promote-commercial', (req, res) => {
   DB.logAudit(
     authUser,
     "PROMOTION_CLIENT_COMMERCIAL",
-    `Client ${client.name} (${client.id}) activé comme Client Parrain / Commercial (Code: ${newComm.code_promo}, Taux: ${taux}%)`,
+    `Client ${client.name} (${client.id}) activé comme Client Parrain / Commercial (Code: ${newComm.code_promo}, Commission par article FCFA/u)`,
     "PARAMETRES"
   );
 
@@ -2234,7 +2235,7 @@ app.post('/api/clients/:id/promote-commercial', (req, res) => {
     commercial: newComm,
     client: clients[clientIdx],
     user: { id: linkedUser.id, username: linkedUser.username, pin: linkedUser.pin, code_promo: linkedUser.code_promo },
-    message: `${client.name} est désormais Client Parrain (${taux}%) avec le code promo ${newComm.code_promo} !`
+    message: `${client.name} est désormais activé en Espace Commercial avec le code promo ${newComm.code_promo} (commission par article en FCFA) !`
   });
 });
 
@@ -6596,7 +6597,8 @@ app.post('/api/commerciaux', (req, res) => {
     phone: phone ? phone.trim() : "",
     profession: profession ? profession.trim() : "Apporteur Indépendant",
     code_promo: cleanCode,
-    taux_commission: Number(taux_commission) || 3.0,
+    taux_commission: Number(taux_commission) || 0,
+    mode_commission: "PAR_ARTICLE",
     statut: "actif",
     notes: notes ? notes.trim() : "",
     date_creation: new Date().toISOString()
@@ -6604,7 +6606,7 @@ app.post('/api/commerciaux', (req, res) => {
 
   commerciaux.push(newComm);
   DB.saveCommerciaux(commerciaux);
-  DB.logAudit(authUser, "CREATION_COMMERCIAL", `Création apporteur d'affaires ${newComm.name} (Code: ${newComm.code_promo}, Commission: ${newComm.taux_commission}%)`, "PARAMETRES");
+  DB.logAudit(authUser, "CREATION_COMMERCIAL", `Création apporteur d'affaires ${newComm.name} (Code: ${newComm.code_promo}, Commission par article FCFA/u)`, "PARAMETRES");
 
   res.json({ success: true, commercial: newComm });
 });
