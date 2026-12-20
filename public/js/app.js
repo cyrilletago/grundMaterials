@@ -5558,13 +5558,11 @@ function renderPosCatalog(products) {
 
     let stockBadge = '';
     if (isUnset) {
-      stockBadge = '<span class="status-pill gray" style="font-size:10px; padding:2px 6px;">À renseigner</span>';
+      stockBadge = '<span class="pos-stock-pill">À renseigner</span>';
     } else if (isOut) {
-      stockBadge = '<span class="status-pill red" style="font-size:10px; padding:2px 6px;">Épuisé</span>';
-    } else if (isLow) {
-      stockBadge = `<span class="status-pill amber" style="font-size:10px; padding:2px 6px;">${stockQty} ${p.unite_stock || ''}</span>`;
+      stockBadge = '<span class="pos-stock-pill is-out">Épuisé</span>';
     } else {
-      stockBadge = `<span class="status-pill green" style="font-size:10px; padding:2px 6px;">${stockQty} ${p.unite_stock || ''}</span>`;
+      stockBadge = `<span class="pos-stock-pill">${stockQty} ${p.unite_stock || ''}</span>`;
     }
 
     const detailTtc = Number(p.prix_vente_detail_ttc || p.prix_vente_ttc) || 0;
@@ -5575,7 +5573,7 @@ function renderPosCatalog(products) {
     const specTxt = p.format || p.epaisseur || '';
     const inCart = currentPosCart.find(it => it.product_id === p.id);
     const inCartBadge = inCart
-      ? `<span class="status-pill blue" style="font-size:9.5px; padding:1px 5px; margin-left:4px;">🛒 ${inCart.quantite}</span>`
+      ? `<span class="pos-neutral-pill" style="font-size:9.5px; padding:1px 5px; margin-left:4px;">🛒 ${inCart.quantite}</span>`
       : '';
     const safeId = escapeHtmlAttr(p.id);
     const rowKey = `r${idx}`;
@@ -6294,11 +6292,10 @@ async function verifyPosCommercialCode() {
       }
 
       activePosCommercial = res.commercial;
-      const isClientParrain = res.commercial.type_apporteur === 'CLIENT_PARRAIN';
-      feedback.innerHTML = `<span style="color:#059669;"><i class="fa-solid fa-check-circle"></i> ${isClientParrain ? 'Client Parrain' : 'Commercial Reconnu'}</span>`;
+      feedback.innerHTML = `<span style="color:#334155;"><i class="fa-solid fa-check-circle"></i> Code actif</span>`;
       if (details) {
         details.style.display = 'block';
-        details.innerHTML = `<strong>${escapeDialogHtml(res.commercial.name)}</strong> (${escapeDialogHtml(res.commercial.code_promo)}) — saisissez la commission <strong>FCFA / unité</strong> sur chaque article du panier ci-dessus.`;
+        details.innerHTML = `Code <strong>${escapeDialogHtml(res.commercial.code_promo)}</strong> appliqué — renseignez <strong>Comm./u</strong> sur les articles du panier.`;
       }
       renderPosCart();
     } else {
@@ -6459,15 +6456,15 @@ function renderPosCart(triggerBump = false) {
     const tr = document.createElement('tr');
     tr.innerHTML = `
       <td>
-        <strong style="display:block; line-height:1.25;">${escapeDialogHtml(it.name)}</strong>
+        <div style="display:block; line-height:1.25;">${renderProductLink(it.product_id, it.name)}</div>
         ${!it.is_prestation ? `
           <div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:4px; align-items:center;">
             ${manquant > 0 ? `
-              <span class="badge" style="background:#fee2e2; color:#b91c1c; font-size:9.5px;">
+              <span class="pos-stock-pill is-out">
                 <i class="fa-solid fa-truck"></i> ${manquant} à cmd
               </span>
             ` : `
-              <span class="badge" style="background:#dcfce7; color:#15803d; font-size:9.5px;">
+              <span class="pos-stock-pill">
                 <i class="fa-solid fa-check"></i> ${dispo} dispo
               </span>
             `}
@@ -6478,10 +6475,10 @@ function renderPosCart(triggerBump = false) {
         ` : `<small style="color:#64748b;">Prestation de service</small>`}
         ${hasCommActive ? `
           <div class="pos-cart-comm-inline">
-            <span style="font-weight:700;"><i class="fa-solid fa-handshake"></i> Comm./unité (F) :</span>
+            <span style="font-weight:700;">Comm./u (F) :</span>
             <span style="display:inline-flex; align-items:center; gap:5px;">
               <input type="number" class="form-control" min="0" step="1" value="${unitComm}" placeholder="0" oninput="updateCartItemCommission('${it.product_id}', this.value, ${idx})">
-              <strong id="posLineCommTotal_${idx}" style="min-width:56px; text-align:right;">${lineComm.toLocaleString()} F</strong>
+              <strong id="posLineCommTotal_${idx}" style="min-width:52px; text-align:right; color:#334155;">${lineComm.toLocaleString()} F</strong>
             </span>
           </div>
         ` : ''}

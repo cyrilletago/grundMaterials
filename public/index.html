@@ -413,21 +413,18 @@
           </div>
         </div>
 
-        <!-- Colonne Droite : Panier scindé en 2 ZONES CLAIRES (1. Articles du panier | 2. Client & Règlement) -->
+        <!-- Colonne Droite : Panier entouré d'un cadre fort identifiable (Client d'abord -> Articles -> Règlement) -->
         <div id="posCartCardSection">
-          <div class="card pos-cart-card" style="position:sticky; top:76px; padding:0; overflow:hidden;">
-            <!-- ZONE 1 : ARTICLES DU PANIER (fond blanc pur, taille complète sur mobile) -->
+          <div class="card pos-cart-card pos-cart-framed" style="position:sticky; top:76px; padding:0; overflow:hidden;">
+            <!-- ZONE 1 : EN-TÊTE, CLIENT & ARTICLES DU PANIER -->
             <div class="pos-cart-items-zone">
-              <div class="card-header" style="margin-bottom:8px; padding-bottom:8px;">
-                <div class="card-title" style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">
-                  <i class="fa-solid fa-cart-shopping" style="color:#0f766e;"></i>
-                  <span>Panier — <span id="posActiveCartHeaderName" style="color:#0f766e;">Client 1</span></span>
-                  <span id="posCartItemsCountPill" class="status-pill blue" style="font-size:10.5px; padding:1px 7px;">0 article</span>
+              <div class="card-header" style="margin-bottom:8px; padding-bottom:8px; border-bottom:1px solid #cbd5e1;">
+                <div class="card-title" style="display:flex; align-items:center; gap:7px; flex-wrap:wrap; color:#0f172a;">
+                  <i class="fa-solid fa-cart-shopping"></i>
+                  <span>Panier — <span id="posActiveCartHeaderName" style="color:#0f172a;">Client 1</span></span>
+                  <span id="posCartItemsCountPill" class="pos-neutral-pill">0 article</span>
                 </div>
                 <div style="display:flex; gap:6px; align-items:center;">
-                  <button type="button" class="btn btn-sm btn-outline-primary" onclick="scrollToPosCatalog()" title="Revenir à la liste Article & Format" style="font-size:11px;">
-                    <i class="fa-solid fa-plus"></i> Articles
-                  </button>
                   <button class="btn btn-sm btn-secondary" onclick="clearPosCart()" title="Vider ce panier"><i class="fa-solid fa-trash"></i> Vider</button>
                 </div>
               </div>
@@ -438,19 +435,32 @@
               </div>
 
               <!-- Bandeau Mode Création de Devis / Proforma -->
-              <div id="posQuoteModeBanner" style="display:none; background:#eff6ff; border:1px solid #93c5fd; border-left:4px solid #2563eb; padding:9px 12px; border-radius:8px; margin-bottom:10px;">
+              <div id="posQuoteModeBanner" style="display:none; background:#ffffff; border:1px solid #94a3b8; border-left:4px solid #334155; padding:9px 12px; border-radius:8px; margin-bottom:10px;">
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-                  <div style="font-size:12px; color:#1e3a8a; line-height:1.4;">
+                  <div style="font-size:12px; color:#1e293b; line-height:1.4;">
                     <strong><i class="fa-solid fa-file-invoice"></i> Mode Devis / Facture Proforma</strong><br>
                     Ajoutez vos articles puis cliquez sur <strong>« Enregistrer en Devis »</strong>.
                   </div>
-                  <button type="button" class="btn btn-sm btn-outline-primary" onclick="exitPosQuoteMode()" style="font-size:11px; padding:4px 9px; white-space:nowrap;">
+                  <button type="button" class="btn btn-sm btn-secondary" onclick="exitPosQuoteMode()" style="font-size:11px; padding:4px 9px; white-space:nowrap;">
                     <i class="fa-solid fa-xmark"></i> Mode Vente
                   </button>
                 </div>
               </div>
 
-              <!-- Lignes du Panier (pleine hauteur sur mobile, 4 colonnes propres : Supprimer à droite du Total) -->
+              <!-- Client tout en haut du Panier (PC & Mobile) -->
+              <div class="form-group pos-cart-client-top" style="margin-bottom:10px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                  <label class="form-label" style="margin:0; font-size:12px; color:#0f172a; font-weight:700;">Client :</label>
+                  <button type="button" class="btn btn-sm btn-secondary" onclick="openQuickClientModal('posClientSelect')" style="padding:2px 8px; font-size:11px;" title="Enregistrer un nouveau client en 10 secondes">
+                    <i class="fa-solid fa-user-plus"></i> + Nouveau Client
+                  </button>
+                </div>
+                <select id="posClientSelect" class="form-control" onchange="onPosClientChanged()">
+                  <!-- Rempli dynamiquement -->
+                </select>
+              </div>
+
+              <!-- Lignes du Panier (pleine hauteur sur mobile, fond blanc net dans le cadre gris du panier) -->
               <div class="table-responsive pos-cart-items-scroll">
                 <table class="data-table pos-cart-table" id="tablePosCart">
                   <thead>
@@ -463,7 +473,7 @@
                   </thead>
                   <tbody id="tbodyPosCart">
                     <tr>
-                      <td colspan="4" style="text-align:center; padding:20px; color:#94a3b8;">
+                      <td colspan="4" style="text-align:center; padding:20px; color:#64748b;">
                         Le panier est vide. Sélectionnez un article ci-dessus.
                       </td>
                     </tr>
@@ -471,40 +481,19 @@
                 </table>
               </div>
 
-              <!-- Résumé Commissions Commercial (visible uniquement lorsqu'un code commercial/parrain est actif) -->
-              <div id="posCommissionSummaryBanner" style="display:none; background:#f0fdfa; border:1px solid #99f6e4; border-radius:8px; padding:8px 11px; margin-top:8px; font-size:12px; color:#0f766e;">
-                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-                  <span><i class="fa-solid fa-handshake"></i> Commission <strong id="posCommSummaryName">—</strong> <span style="font-size:10.5px; color:#64748b;">(interne, hors reçu client)</span> :</span>
-                  <strong id="posCommSummaryTotal" style="font-size:13.5px; color:#0f766e;">0 FCFA</strong>
-                </div>
-              </div>
-
-              <!-- Calcul automatique Stock Boutique vs Commande Fournisseur -->
-              <div id="cartStockSplitBanner" style="display:none; background:#fff7ed; border:1px solid #fed7aa; padding:7px 10px; border-radius:6px; margin-top:8px; font-size:11.5px;">
+              <!-- Calcul automatique Stock Boutique vs Commande Fournisseur (sobre gris) -->
+              <div id="cartStockSplitBanner" style="display:none; background:#ffffff; border:1px solid #cbd5e1; padding:7px 10px; border-radius:6px; margin-top:8px; font-size:11.5px; color:#334155;">
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
-                  <span style="color:#166534; font-weight:700;"><i class="fa-solid fa-circle-check"></i> En stock : <strong id="cartStockDispoCount">0</strong></span>
-                  <span style="color:#c2410c; font-weight:700;"><i class="fa-solid fa-truck-fast"></i> À commander usine : <strong id="cartStockOrderCount">0</strong></span>
+                  <span style="font-weight:700;"><i class="fa-solid fa-check"></i> En stock : <strong id="cartStockDispoCount">0</strong></span>
+                  <span style="font-weight:700;"><i class="fa-solid fa-truck-fast"></i> À commander usine : <strong id="cartStockOrderCount">0</strong></span>
                 </div>
               </div>
             </div>
 
-            <!-- ZONE 2 : CLIENT, OPTIONS & RÈGLEMENT (visuellement séparée des articles) -->
+            <!-- ZONE 2 : OPTIONS, TOTAL & RÈGLEMENT -->
             <div class="pos-cart-checkout-zone">
               <div class="pos-checkout-section-title">
-                <i class="fa-solid fa-file-invoice-dollar"></i> Client &amp; Encaissement
-              </div>
-
-              <!-- Client -->
-              <div class="form-group" style="margin-bottom:10px;">
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
-                  <label class="form-label" style="margin:0; font-size:12px;">Client :</label>
-                  <button type="button" class="btn btn-sm btn-outline-primary" onclick="openQuickClientModal('posClientSelect')" style="padding:2px 8px; font-size:11px;" title="Enregistrer un nouveau client en 10 secondes">
-                    <i class="fa-solid fa-user-plus"></i> + Nouveau Client
-                  </button>
-                </div>
-                <select id="posClientSelect" class="form-control" onchange="onPosClientChanged()">
-                  <!-- Rempli dynamiquement -->
-                </select>
+                <i class="fa-solid fa-file-invoice-dollar"></i> Règlement &amp; Encaissement
               </div>
 
               <!-- Options avancées repliées par défaut : Remise & Code Commercial / Parrain -->
@@ -512,7 +501,7 @@
               <div class="pos-adv-toggle-bar">
                 <button type="button" class="pos-adv-toggle-btn" id="btnTogglePosAdvancedOpts" onclick="togglePosAdvancedOptions()">
                   <span><i class="fa-solid fa-sliders"></i> Remise &amp; Code commercial / parrain</span>
-                  <span id="posAdvOptsBadge" class="status-pill blue" style="display:none; font-size:10px; padding:1px 6px;">Actif</span>
+                  <span id="posAdvOptsBadge" class="pos-neutral-pill" style="display:none; font-size:10px; padding:1px 6px;">Actif</span>
                   <i class="fa-solid fa-chevron-down" id="iconPosAdvOpts"></i>
                 </button>
               </div>
@@ -520,8 +509,8 @@
                 <!-- Code Promo Commercial / Apporteur / Client Parrain (commission par article) -->
                 <div class="form-group" style="background:#ffffff; border:1px solid #cbd5e1; padding:9px 10px; border-radius:8px; margin-bottom:8px;">
                   <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
-                    <label class="form-label" style="font-size:11.5px; margin:0; color:#0f766e; font-weight:700;">
-                      <i class="fa-solid fa-user-tie"></i> Commercial / Client Parrain (commission par article) :
+                    <label class="form-label" style="font-size:11.5px; margin:0; color:#334155; font-weight:700;">
+                      <i class="fa-solid fa-user-tie"></i> Code Commercial / Parrain :
                     </label>
                     <span id="posCommercialFeedback" style="font-size:11px; font-weight:700;"></span>
                   </div>
@@ -534,14 +523,14 @@
                       <option value="">-- Ou choisir un commercial / client parrain --</option>
                     </select>
                   </div>
-                  <div id="posCommercialDetails" style="display:none; font-size:11px; color:#0f766e; margin-top:5px;"></div>
+                  <div id="posCommercialDetails" style="display:none; font-size:11px; color:#475569; margin-top:5px;"></div>
                 </div>
 
                 <!-- Réduction / Déduction Temporaire -->
-                <div style="background:#ffffff; border:1px solid #e2e8f0; padding:8px 10px; border-radius:8px;">
+                <div style="background:#ffffff; border:1px solid #cbd5e1; padding:8px 10px; border-radius:8px;">
                   <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
-                    <span style="font-size:11.5px; font-weight:700; color:#475569;">
-                      <i class="fa-solid fa-tags" style="color:#d97706;"></i> Remise / Déduction (FCFA) :
+                    <span style="font-size:11.5px; font-weight:700; color:#334155;">
+                      <i class="fa-solid fa-tags"></i> Remise / Déduction (FCFA) :
                     </span>
                     <input type="number" id="posDiscountInput" class="form-control" style="width:110px; text-align:right;" value="0" placeholder="0 FCFA" oninput="updatePosTotals()">
                   </div>
@@ -553,9 +542,9 @@
               <div class="pos-net-total-box">
                 <div style="display:flex; justify-content:space-between; align-items:baseline; gap:8px;">
                   <span style="font-size:14px; font-weight:800; color:#0f172a;">NET À PAYER</span>
-                  <span id="posTotalDisplay" style="font-size:20px; font-weight:900; color:#0f766e;">0 FCFA</span>
+                  <span id="posTotalDisplay" style="font-size:20px; font-weight:900; color:#0f172a;">0 FCFA</span>
                 </div>
-                <div id="posDiscountSubHint" style="display:none; font-size:11px; color:#b45309; text-align:right; margin-top:2px;"></div>
+                <div id="posDiscountSubHint" style="display:none; font-size:11px; color:#475569; text-align:right; margin-top:2px;"></div>
 
                 <!-- Gain potentiel estimé — masqué par défaut façon Revolut -->
                 <div id="posPotentialGainBar" class="revolut-margin-bar" style="display:none; margin-top:8px;">
