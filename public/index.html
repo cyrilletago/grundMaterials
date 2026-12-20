@@ -447,33 +447,28 @@
                 </div>
               </div>
 
-              <!-- Client tout en haut du Panier (PC & Mobile) -->
-              <div class="form-group pos-cart-client-top" style="margin-bottom:10px;">
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
-                  <label class="form-label" style="margin:0; font-size:12px; color:#0f172a; font-weight:700;">Client :</label>
-                  <button type="button" class="btn btn-sm btn-secondary" onclick="openQuickClientModal('posClientSelect')" style="padding:2px 8px; font-size:11px;" title="Enregistrer un nouveau client en 10 secondes">
-                    <i class="fa-solid fa-user-plus"></i> + Nouveau Client
-                  </button>
-                </div>
+              <!-- Client tout en haut du Panier (+ Nouveau Client intégré dans le menu déroulant) -->
+              <div class="form-group pos-cart-client-top" style="margin-bottom:14px;">
+                <label class="form-label" style="margin:0 0 5px; font-size:12px; color:#334155; font-weight:600;">Client :</label>
                 <select id="posClientSelect" class="form-control" onchange="onPosClientChanged()">
                   <!-- Rempli dynamiquement -->
                 </select>
               </div>
 
-              <!-- Lignes du Panier (pleine hauteur sur mobile, fond blanc net dans le cadre gris du panier) -->
+              <!-- Lignes du Panier (cadre fort gris bien identifiable autour des articles, pleine hauteur sur mobile) -->
               <div class="table-responsive pos-cart-items-scroll">
                 <table class="data-table pos-cart-table" id="tablePosCart">
                   <thead>
                     <tr>
                       <th>Article</th>
-                      <th style="width:64px;">Qté</th>
-                      <th style="width:118px;">Prix Final (F)</th>
+                      <th style="width:66px;">Qté</th>
+                      <th style="width:120px;">Prix Final (F)</th>
                       <th style="width:118px; text-align:right;">Total</th>
                     </tr>
                   </thead>
                   <tbody id="tbodyPosCart">
                     <tr>
-                      <td colspan="4" style="text-align:center; padding:20px; color:#64748b;">
+                      <td colspan="4" style="text-align:center; padding:24px; color:#64748b;">
                         Le panier est vide. Sélectionnez un article ci-dessus.
                       </td>
                     </tr>
@@ -481,12 +476,10 @@
                 </table>
               </div>
 
-              <!-- Calcul automatique Stock Boutique vs Commande Fournisseur (sobre gris) -->
-              <div id="cartStockSplitBanner" style="display:none; background:#ffffff; border:1px solid #cbd5e1; padding:7px 10px; border-radius:6px; margin-top:8px; font-size:11.5px; color:#334155;">
-                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
-                  <span style="font-weight:700;"><i class="fa-solid fa-check"></i> En stock : <strong id="cartStockDispoCount">0</strong></span>
-                  <span style="font-weight:700;"><i class="fa-solid fa-truck-fast"></i> À commander usine : <strong id="cartStockOrderCount">0</strong></span>
-                </div>
+              <!-- Calcul automatique Stock Boutique vs Commande Fournisseur (petit, italique, sans gras) -->
+              <div id="cartStockSplitBanner" class="pos-stock-split-note" style="display:none;">
+                <div>En stock : <span id="cartStockDispoCount">0</span></div>
+                <div>À commander usine : <span id="cartStockOrderCount">0</span></div>
               </div>
             </div>
 
@@ -558,17 +551,17 @@
                 </div>
               </div>
 
-            <!-- Mode de Paiement Direct -->
-            <div class="form-group">
-              <label class="form-label">Mode de règlement :</label>
-              <div style="display:grid; grid-template-columns: repeat(3, 1fr); gap:6px;">
-                <label style="background:#f1f5f9; padding:6px; border-radius:6px; font-size:11px; font-weight:600; cursor:pointer; text-align:center; border:1px solid #cbd5e1;">
+            <!-- Mode de Paiement Direct (compact sur une seule ligne) -->
+            <div class="pos-paymode-row">
+              <span class="pos-paymode-label">Règlement :</span>
+              <div class="pos-paymode-pills">
+                <label class="pos-paymode-pill">
                   <input type="radio" name="directPayMode" value="especes" checked onchange="toggleDirectPayFields()"> Espèces
                 </label>
-                <label style="background:#fef3c7; padding:6px; border-radius:6px; font-size:11px; font-weight:600; cursor:pointer; text-align:center; border:1px solid #f59e0b;">
-                  <input type="radio" name="directPayMode" value="momo" onchange="toggleDirectPayFields()"> MTN MoMo
+                <label class="pos-paymode-pill">
+                  <input type="radio" name="directPayMode" value="momo" onchange="toggleDirectPayFields()"> MoMo
                 </label>
-                <label style="background:#ffedd5; padding:6px; border-radius:6px; font-size:11px; font-weight:600; cursor:pointer; text-align:center; border:1px solid #f97316;">
+                <label class="pos-paymode-pill">
                   <input type="radio" name="directPayMode" value="orange_money" onchange="toggleDirectPayFields()"> Orange Money
                 </label>
               </div>

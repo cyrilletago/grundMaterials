@@ -3473,30 +3473,32 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  font-size: 10px;
-  font-weight: 700;
-  padding: 1px 6px;
+  font-size: 9px !important;
+  font-weight: 500 !important;
+  line-height: 1.2;
+  padding: 1px 5px !important;
   border-radius: 9999px;
   cursor: pointer;
   border: 1px solid transparent;
-  transition: filter 0.15s ease;
+  transition: filter 0.15s ease, border-color 0.15s ease;
 }
 
 .pos-ref-price-chip:hover {
-  filter: brightness(0.93);
+  filter: brightness(0.95);
 }
 
-/* Prix Détail = gris foncé, Prix Gros = gris clair (sobre, sans surcharge de couleurs) */
+/* Prix Détail = sans fond gris (blanc / transparent) ; Prix Gros = gris clair */
 .pos-ref-price-chip.detail {
-  background: #e2e8f0;
-  color: #1e293b;
-  border-color: #94a3b8;
+  background: transparent !important;
+  color: #334155;
+  border-color: #cbd5e1;
 }
 
 .pos-ref-price-chip.detail.is-selected {
-  background: #334155 !important;
-  color: #ffffff !important;
+  background: transparent !important;
+  color: #0f172a !important;
   border-color: #334155 !important;
+  font-weight: 600 !important;
 }
 
 .pos-ref-price-chip.gros {
@@ -3506,15 +3508,16 @@ body {
 }
 
 .pos-ref-price-chip.gros.is-selected {
-  background: #64748b !important;
-  color: #ffffff !important;
+  background: #e2e8f0 !important;
+  color: #0f172a !important;
   border-color: #64748b !important;
+  font-weight: 600 !important;
 }
 
-/* Panier Vente & Comptoir : saisie manuelle du prix final négocié */
+/* Panier Vente & Comptoir : lignes bien aérées */
 .pos-cart-table th,
 .pos-cart-table td {
-  padding: 7px 6px !important;
+  padding: 10px 8px !important;
   font-size: 12px;
   vertical-align: middle;
 }
@@ -5496,20 +5499,20 @@ body.guide-hotspots-hidden .guide-hotspot-dot {
 .pos-price-chips-below .pos-ref-price-chip {
   flex: 1 1 auto;
   justify-content: center;
-  padding: 3px 6px;
-  font-size: 10px;
+  padding: 2px 5px !important;
+  font-size: 9px !important;
 }
 
 .pos-ref-price-chip.detail.is-selected {
-  background: #334155;
-  color: #ffffff;
-  border-color: #334155;
+  background: transparent !important;
+  color: #0f172a !important;
+  border-color: #334155 !important;
 }
 
 .pos-ref-price-chip.gros.is-selected {
-  background: #64748b;
-  color: #ffffff;
-  border-color: #64748b;
+  background: #e2e8f0 !important;
+  color: #0f172a !important;
+  border-color: #64748b !important;
 }
 
 /* Modale Ajout Rapide style Amazon */
@@ -6237,11 +6240,11 @@ body.auth-locked .mobile-bottom-nav {
   border-radius: 0 0 10px 10px;
 }
 
-/* Unification des noms d'articles en NOIR avec pointillés cliquables sur toute la page Vendre */
+/* Unification des noms d'articles en NOIR (sans gras) avec pointillés cliquables sur toute la page Vendre */
 #tab-pos .entity-inline-link {
   color: #0f172a !important;
-  border-bottom: 1px dashed rgba(15, 23, 42, 0.45) !important;
-  font-weight: 700;
+  border-bottom: 1px dashed rgba(15, 23, 42, 0.4) !important;
+  font-weight: 400 !important;
 }
 
 #tab-pos .entity-inline-link:hover {
@@ -6256,7 +6259,7 @@ body.auth-locked .mobile-bottom-nav {
   align-items: center;
   gap: 3px;
   font-size: 10px;
-  font-weight: 700;
+  font-weight: 500;
   padding: 2px 7px;
   border-radius: 9999px;
   background: #f1f5f9;
@@ -6266,46 +6269,58 @@ body.auth-locked .mobile-bottom-nav {
 }
 
 .pos-stock-pill.is-out {
-  background: #e2e8f0;
-  color: #334155;
+  background: #f1f5f9;
+  color: #475569;
   border-color: #94a3b8;
 }
 
-/* Cadre fort gris autour de TOUTE la zone Panier pour la distinguer nettement */
+/* Cadre fort gris autour du Panier + cadre fort spécifique autour des ARTICLES du panier + aération */
 .pos-cart-card.pos-cart-framed {
   border: 2px solid #94a3b8 !important;
-  background: #f1f5f9 !important;
+  background: #f8fafc !important;
   border-radius: 14px !important;
   box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08) !important;
 }
 
 .pos-cart-items-zone {
-  background: #f1f5f9;
-  padding: 14px 15px 12px;
+  background: #f8fafc;
+  padding: 16px 18px 14px;
 }
 
 .pos-cart-items-scroll {
-  max-height: 360px;
+  max-height: 390px;
   overflow-y: auto;
   background: #ffffff;
-  border: 1px solid #cbd5e1;
+  border: 2.5px solid #94a3b8 !important;
   border-radius: 10px;
-  padding: 4px;
+  padding: 8px 10px;
+  box-shadow: inset 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+/* Note disponibilité Stock / Usine : petit, italique, sans gras */
+.pos-stock-split-note {
+  margin-top: 8px;
+  padding: 4px 2px;
+  font-size: 10.5px;
+  font-style: italic;
+  font-weight: 400;
+  color: #64748b;
+  line-height: 1.45;
 }
 
 .pos-cart-checkout-zone {
-  background: #e2e8f0;
-  border-top: 2px solid #cbd5e1;
-  padding: 13px 15px 15px;
+  background: #f1f5f9;
+  border-top: 1.5px solid #cbd5e1;
+  padding: 15px 18px 18px;
 }
 
 .pos-checkout-section-title {
   font-size: 11px;
-  font-weight: 800;
+  font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: #334155;
-  margin-bottom: 8px;
+  color: #475569;
+  margin-bottom: 10px;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -6313,10 +6328,89 @@ body.auth-locked .mobile-bottom-nav {
 
 .pos-net-total-box {
   background: #ffffff;
-  border: 1.5px solid #94a3b8;
+  border: 1.5px solid #cbd5e1;
   border-radius: 10px;
-  padding: 11px 13px;
-  margin: 10px 0 12px;
+  padding: 12px 14px;
+  margin: 12px 0 14px;
+}
+
+/* Mode de règlement compact en 1 seule ligne */
+.pos-paymode-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.pos-paymode-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #475569;
+  white-space: nowrap;
+}
+
+.pos-paymode-pills {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1;
+  justify-content: flex-end;
+}
+
+.pos-paymode-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  font-size: 11px;
+  font-weight: 500;
+  color: #334155;
+  cursor: pointer;
+  white-space: nowrap;
+  margin: 0;
+}
+
+.pos-paymode-pill:has(input:checked) {
+  border-color: #334155;
+  background: #e2e8f0;
+  color: #0f172a;
+  font-weight: 700;
+}
+
+/* Bouton "+ Nouveau Client" intégré directement dans le menu déroulant des clients */
+.ss-footer-action {
+  border-top: 1px solid #e2e8f0;
+  padding: 6px 8px;
+  background: #f8fafc;
+  position: sticky;
+  bottom: 0;
+}
+
+.ss-new-client-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px dashed #64748b;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.ss-new-client-btn:hover {
+  background: #f1f5f9;
+  border-color: #0f172a;
 }
 
 .pos-cart-total-cell {

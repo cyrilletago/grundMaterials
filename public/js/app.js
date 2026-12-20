@@ -285,6 +285,7 @@ const SearchableSelectManager = (() => {
         if (activeInstance && activeInstance !== instance) activeInstance.close();
         if (panel) return;
 
+        const isClientDropdown = ['posClientSelect', 'advanceSaleClientSelect', 'creditClientSelect', 'orderClientSelect', 'quoteClientSelect'].includes(selectEl.id);
         panel = document.createElement('div');
         panel.className = 'ss-panel';
         panel.innerHTML = `
@@ -293,9 +294,41 @@ const SearchableSelectManager = (() => {
             <input type="text" class="ss-search-input" placeholder="Rechercher (nom, tél, code)..." autocomplete="off">
           </div>
           <div class="ss-options-list" role="listbox"></div>
+          ${isClientDropdown ? `
+            <div class="ss-footer-action">
+              <button type="button" class="ss-new-client-btn">
+                <i class="fa-solid fa-user-plus"></i> + Nouveau Client
+              </button>
+            </div>
+          ` : ''}
         `;
         searchInput = panel.querySelector('.ss-search-input');
         listEl = panel.querySelector('.ss-options-list');
+        if (isClientDropdown) {
+          const addBtn = panel.querySelector('.ss-new-client-btn');
+          if (addBtn) {
+            addBtn.addEventListener('mousedown', (e) => {
+              e.preventDefault();
+              const typedQuery = (searchInput && searchInput.value ? searchInput.value.trim() : '');
+              instance.close();
+              if (typeof openQuickClientModal === 'function') {
+                openQuickClientModal(selectEl.id);
+                if (typedQuery) {
+                  setTimeout(() => {
+                    const digitsOnly = typedQuery.replace(/[\s+\-()]/g, '');
+                    if (/^\d{6,}$/.test(digitsOnly)) {
+                      const phEl = document.getElementById('quickClientPhone');
+                      if (phEl && !phEl.value) phEl.value = typedQuery;
+                    } else {
+                      const nmEl = document.getElementById('quickClientName');
+                      if (nmEl && !nmEl.value) nmEl.value = typedQuery;
+                    }
+                  }, 60);
+                }
+              }
+            });
+          }
+        }
 
         document.body.appendChild(panel);
         renderOptions('');
