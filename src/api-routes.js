@@ -1742,12 +1742,98 @@ app.delete('/api/products/:id', (req, res) => {
 // ==========================================
 // 4. CLIENTS & SUPPLIERS & DEPOTS
 // ==========================================
+function generateUniqueClientPromoCode(clientName, clientsList = [], commerciauxList = []) {
+  const cleanWords = String(clientName || 'CLIENT')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9 ]/g, ' ')
+    .split(/\s+/)
+    .filter(w => w.length >= 2 && !['SARL', 'ETS', 'STE', 'M', 'MR', 'MME', 'MLLE', 'INGENIEUR', 'CLIENT', 'CAMEROUN', 'CHANTIER', 'DE', 'DU', 'LA', 'LE', 'DES'].includes(w));
+  const baseWord = (cleanWords[0] || 'CLIENT').slice(0, 8);
+  const baseCode = `PAR-${baseWord}`;
+  const used = new Set([
+    ...(clientsList || []).map(c => String(c.code_promo || '').trim().toUpperCase()),
+    ...(commerciauxList || []).map(cm => String(cm.code_promo || '').trim().toUpperCase())
+  ].filter(Boolean));
+  let candidate = baseCode;
+  let suffix = 2;
+  while (used.has(candidate)) {
+    candidate = `${baseCode}-${suffix}`;
+    suffix++;
+  }
+  return candidate;
+}
+
+function ensureClientsHavePromoCodes() {
+  const clients = DB.getClients();
+  const commerciaux = DB.getCommerciaux();
+  let changed = false;
+  clients.forEach(c => {
+    if (!c || c.is_default || c.id === 'CLI-001') return;
+    if (!c.code_promo || !String(c.code_promo).trim()) {
+      const linkedComm = commerciaux.find(cm => (cm.client_id && cm.client_id === c.id) || (c.commercial_id && cm.id === c.commercial_id));
+      c.code_promo = (linkedComm && linkedComm.code_promo)
+        ? linkedComm.code_promo
+        : generateUniqueClientPromoCode(c.name, clients, commerciaux);
+      changed = true;
+    }
+  });
+  if (changed) DB.saveClients(clients);
+  return clients;
+}
+
+function resolveCommercialOrClientByCode(rawCode, autoPromote = false) {
+  const codeClean = String(rawCode || '').trim().toUpperCase();
+  if (!codeClean) return null;
+
+  const commerciaux = DB.getCommerciaux();
+  const comm = commerciaux.find(c => (c.code_promo || '').trim().toUpperCase() === codeClean && c.statut !== 'inactif');
+  if (comm) return { commercial: comm, autoPromoted: false };
+
+  // Chercher parmi TOUS les clients (chaque client possède un code promo et peut agir en tant que commercial)
+  const clients = ensureClientsHavePromoCodes();
+  const cliIdx = clients.findIndex(c =>
+    c && !c.is_default && c.id !== 'CLI-001' &&
+    String(c.code_promo || '').trim().toUpperCase() === codeClean
+  );
+  if (cliIdx === -1) return null;
+
+  const client = clients[cliIdx];
+  const linked = commerciaux.find(c => (c.client_id && c.client_id === client.id) || (client.commercial_id && c.id === client.commercial_id));
+  if (linked && linked.statut !== 'inactif') return { commercial: linked, autoPromoted: false };
+
+  const virtualComm = {
+    id: "com_cli_" + client.id.replace(/[^A-Za-z0-9]/g, ''),
+    client_id: client.id,
+    type_apporteur: "CLIENT_PARRAIN",
+    name: client.name,
+    phone: client.phone || "",
+    profession: "Client Parrain / Apporteur",
+    code_promo: client.code_promo,
+    taux_commission: 0,
+    mode_commission: "PAR_ARTICLE",
+    statut: "actif",
+    notes: "Client actif avec code promo automatique (commission négociée par article).",
+    date_creation: new Date().toISOString()
+  };
+
+  if (autoPromote) {
+    commerciaux.push(virtualComm);
+    DB.saveCommerciaux(commerciaux);
+    clients[cliIdx].commercial_id = virtualComm.id;
+    clients[cliIdx].is_commercial = true;
+    DB.saveClients(clients);
+  }
+  return { commercial: virtualComm, autoPromoted: autoPromote };
+}
+
 app.get('/api/clients', (req, res) => {
   const authUser = getAuthUser(req);
   if (authUser && authUser.role === 'commercial') {
     return res.status(403).json({ success: false, message: "Accès non autorisé au répertoire des clients" });
   }
-  res.json({ success: true, clients: DB.getClients() });
+  const clients = ensureClientsHavePromoCodes();
+  res.json({ success: true, clients });
 });
 
 // ==========================================
@@ -1871,6 +1957,7 @@ function resolveOrAutoPromoteBuyerClient(rawClient, authUser) {
     return { client: existing, autoCreated: null };
   }
 
+  const commsAuto = DB.getCommerciaux();
   const newClient = {
     id: generateUniqueRecordId("CLI-", clients),
     name: (sourceRecord.name || rawClient.name || 'Client').trim(),
@@ -1878,6 +1965,7 @@ function resolveOrAutoPromoteBuyerClient(rawClient, authUser) {
     niu: (sourceRecord.contribuable || sourceRecord.niu || rawClient.niu || '').trim(),
     city: (sourceRecord.city || rawClient.city || 'Douala').trim(),
     address: (sourceRecord.address || rawClient.address || '').trim(),
+    code_promo: sourceRecord.code_promo || generateUniqueClientPromoCode(sourceRecord.name || rawClient.name || 'Client', clients, commsAuto),
     credit_limit: 0,
     solde: 0,
     source_origin: isSupplierBuyer ? 'FOURNISSEUR' : 'COMMERCIAL',
@@ -1923,6 +2011,7 @@ app.post('/api/clients', (req, res) => {
     }
   }
 
+  const commerciauxForCode = DB.getCommerciaux();
   const newClient = {
     id: generateUniqueRecordId("CLI-", clients),
     name: name,
@@ -1931,6 +2020,7 @@ app.post('/api/clients', (req, res) => {
     niu: niu,
     city: (req.body.city || 'Douala').trim(),
     address: (req.body.address || '').trim(),
+    code_promo: generateUniqueClientPromoCode(name, clients, commerciauxForCode),
     credit_limit: Number(req.body.credit_limit) || 0,
     solde: 0,
     created_at: new Date().toISOString()
@@ -2614,6 +2704,9 @@ app.post('/api/sales/direct', (req, res) => {
       ? 'LIVRE'
       : (manquant > 0 ? 'A_COMMANDER' : 'LIVRE');
 
+    const unitComm = Math.max(0, Math.round(Number(it.commission_unitaire_fcfa) || 0));
+    const lineComm = Math.round(unitComm * requestedQty);
+
     splitItems.push({
       ...it,
       is_prestation: isService,
@@ -2623,6 +2716,8 @@ app.post('/api/sales/direct', (req, res) => {
       prix_unitaire_ht: unitHt,
       total_ttc: Math.round(unitTtc * requestedQty),
       total_ht: Math.round(unitHt * requestedQty),
+      commission_unitaire_fcfa: unitComm,
+      commission_ligne_fcfa: lineComm,
       quantite_demandee: requestedQty,
       quantite_dispo: dispo,
       quantite_a_commander: manquant,
@@ -2654,12 +2749,11 @@ app.post('/api/sales/direct', (req, res) => {
     ? (montantRecu - montantPayeImmediat) 
     : 0;
 
-  // 4. Commercial / Apporteur code lookup + Garde-fou Anti-Auto-Parrainage
+  // 4. Commercial / Apporteur / Client Parrain code lookup + Commission par article & quantité + Anti-Auto-Parrainage
   let commercialData = null;
   if (commercial_code && commercial_code.trim()) {
-    const codeClean = commercial_code.trim().toUpperCase();
-    const commerciaux = DB.getCommerciaux();
-    const comm = commerciaux.find(c => c.code_promo && c.code_promo.toUpperCase() === codeClean);
+    const resolvedComm = resolveCommercialOrClientByCode(commercial_code, true);
+    const comm = resolvedComm ? resolvedComm.commercial : null;
     if (comm && comm.statut !== 'inactif') {
       // Vérification stricte anti-auto-parrainage : un client-parrain ne peut pas utiliser son propre code sur son achat
       const buyerId = client && client.id ? String(client.id) : '';
@@ -2674,17 +2768,28 @@ app.post('/api/sales/direct', (req, res) => {
         });
       }
 
-      const taux = Number(comm.taux_commission) || 1.0;
-      const commission_fcfa = Math.round(net_ht * (taux / 100));
+      const commissionsParArticle = splitItems.map((si, idx) => ({
+        item_index: idx,
+        product_id: si.product_id || '',
+        name: si.name || 'Article',
+        quantite: Number(si.quantite) || 0,
+        unite_vente: si.unite_vente || '',
+        commission_unitaire_fcfa: Number(si.commission_unitaire_fcfa) || 0,
+        commission_ligne_fcfa: Number(si.commission_ligne_fcfa) || 0
+      }));
+      const totalCommissionParArticle = commissionsParArticle.reduce((s, c) => s + (Number(c.commission_ligne_fcfa) || 0), 0);
+
       commercialData = {
         commercial_id: comm.id,
         commercial_code: comm.code_promo,
         commercial_name: comm.name,
-        commercial_phone: comm.phone,
+        commercial_phone: comm.phone || '',
         commercial_client_id: comm.client_id || null,
         type_apporteur: comm.type_apporteur || 'ARTISAN_PRO',
-        taux_commission: taux,
-        montant_commission_fcfa: commission_fcfa,
+        mode_calcul: 'PAR_ARTICLE',
+        taux_commission: Number(comm.taux_commission) || 0,
+        commissions_par_article: commissionsParArticle,
+        montant_commission_fcfa: totalCommissionParArticle,
         statut_commission: 'A_PAYER'
       };
     }
@@ -4065,6 +4170,118 @@ app.delete('/api/sales/:id', (req, res) => {
   );
 
   res.json({ success: true, message: `Vente ${sale.invoice_number} annulée et supprimée.` });
+});
+
+// Attribuer ou modifier le commercial / client-parrain et ses commissions PAR ARTICLE après une vente (sans modifier la facture client)
+app.put('/api/sales/:id/commission', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!userHasPermission(authUser, 'pos.sell') && !isDirectorOrHigher(authUser)) {
+    return res.status(403).json({ success: false, message: "Accès non autorisé pour attribuer une commission." });
+  }
+
+  const sales = DB.getSales();
+  const saleIdx = sales.findIndex(s => s.id === req.params.id || s.invoice_number === req.params.id);
+  if (saleIdx === -1) return res.status(404).json({ success: false, message: "Vente introuvable." });
+
+  const sale = sales[saleIdx];
+  const { commercial_code, item_commissions, clear_commercial } = req.body || {};
+
+  // Option : retirer le commercial / les commissions
+  if (clear_commercial || !commercial_code || !String(commercial_code).trim()) {
+    (sale.items || []).forEach(it => {
+      it.commission_unitaire_fcfa = 0;
+      it.commission_ligne_fcfa = 0;
+    });
+    sale.commercial = null;
+    sale.updated_at = new Date().toISOString();
+    sales[saleIdx] = sale;
+    DB.saveSales(sales);
+    DB.logAudit(authUser, "RETRAIT_COMMISSION_VENTE", `Retrait de la commission commercial sur la vente ${sale.invoice_number}.`, "VENTE");
+    return res.json({ success: true, sale, message: `Commission commercial retirée de ${sale.invoice_number}.` });
+  }
+
+  const resolved = resolveCommercialOrClientByCode(commercial_code, true);
+  if (!resolved || !resolved.commercial) {
+    return res.status(404).json({ success: false, message: `Code commercial / parrain "${commercial_code}" introuvable ou inactif.` });
+  }
+  const comm = resolved.commercial;
+
+  // Garde-fou anti-auto-parrainage
+  const buyerId = sale.client && sale.client.id ? String(sale.client.id) : '';
+  const buyerPhone = sale.client && sale.client.phone ? String(sale.client.phone).replace(/\D/g, '') : '';
+  const commPhone = comm.phone ? String(comm.phone).replace(/\D/g, '') : '';
+  const sameClientId = Boolean(comm.client_id && buyerId && comm.client_id === buyerId);
+  const samePhone = Boolean(comm.client_id && buyerPhone && buyerPhone.length >= 8 && buyerPhone === commPhone);
+  if (sameClientId || samePhone) {
+    return res.status(400).json({
+      success: false,
+      message: `Auto-parrainage interdit : "${comm.name}" ne peut pas toucher une commission sur sa propre facture (${sale.invoice_number}).`
+    });
+  }
+
+  const commByIdx = new Map();
+  if (Array.isArray(item_commissions)) {
+    item_commissions.forEach((entry, i) => {
+      const idx = entry && entry.item_index !== undefined ? Number(entry.item_index) : i;
+      commByIdx.set(idx, Math.max(0, Math.round(Number(entry.commission_unitaire_fcfa) || 0)));
+    });
+  }
+
+  const commissionsParArticle = (sale.items || []).map((it, idx) => {
+    const qty = Number(it.quantite) || 0;
+    const unitC = commByIdx.has(idx) ? commByIdx.get(idx) : Math.max(0, Math.round(Number(it.commission_unitaire_fcfa) || 0));
+    const lineC = Math.round(unitC * qty);
+    it.commission_unitaire_fcfa = unitC;
+    it.commission_ligne_fcfa = lineC;
+    return {
+      item_index: idx,
+      product_id: it.product_id || '',
+      name: it.name || 'Article',
+      quantite: qty,
+      unite_vente: it.unite_vente || '',
+      commission_unitaire_fcfa: unitC,
+      commission_ligne_fcfa: lineC
+    };
+  });
+
+  const totalCommission = commissionsParArticle.reduce((s, c) => s + (Number(c.commission_ligne_fcfa) || 0), 0);
+  const prevStatus = (sale.commercial && sale.commercial.commercial_id === comm.id && sale.commercial.statut_commission)
+    ? sale.commercial.statut_commission
+    : 'A_PAYER';
+
+  sale.commercial = {
+    commercial_id: comm.id,
+    commercial_code: comm.code_promo,
+    commercial_name: comm.name,
+    commercial_phone: comm.phone || '',
+    commercial_client_id: comm.client_id || null,
+    type_apporteur: comm.type_apporteur || 'ARTISAN_PRO',
+    mode_calcul: 'PAR_ARTICLE',
+    taux_commission: Number(comm.taux_commission) || 0,
+    commissions_par_article: commissionsParArticle,
+    montant_commission_fcfa: totalCommission,
+    statut_commission: prevStatus,
+    attribue_apres_vente: true,
+    updated_at: new Date().toISOString(),
+    updated_by: authUser ? authUser.name : 'Boutique'
+  };
+
+  sales[saleIdx] = sale;
+  DB.saveSales(sales);
+
+  DB.logAudit(
+    authUser,
+    "ATTRIBUTION_COMMISSION_VENTE",
+    `Attribution commercial ${comm.name} (${comm.code_promo}) sur ${sale.invoice_number} : commission totale ${totalCommission.toLocaleString()} FCFA (calcul par article).`,
+    "VENTE"
+  );
+
+  res.json({
+    success: true,
+    sale,
+    commercial: sale.commercial,
+    message: `Commission de ${totalCommission.toLocaleString()} FCFA attribuée à ${comm.name} (${comm.code_promo}) sur ${sale.invoice_number}.`
+  });
 });
 
 // ==========================================
@@ -6324,11 +6541,11 @@ app.get('/api/commerciaux', (req, res) => {
 
 app.get('/api/commerciaux/check-code/:code', (req, res) => {
   const code = (req.params.code || '').trim().toUpperCase();
-  const commerciaux = DB.getCommerciaux();
-  const comm = commerciaux.find(c => (c.code_promo || '').toUpperCase() === code && c.statut !== 'inactif');
-  if (!comm) {
+  const resolved = resolveCommercialOrClientByCode(code, false);
+  if (!resolved || !resolved.commercial) {
     return res.status(404).json({ success: false, message: "Code commercial / promo introuvable ou inactif" });
   }
+  const comm = resolved.commercial;
   res.json({
     success: true,
     commercial: {
@@ -6338,8 +6555,9 @@ app.get('/api/commerciaux/check-code/:code', (req, res) => {
       name: comm.name,
       phone: comm.phone || '',
       code_promo: comm.code_promo,
-      profession: comm.profession,
-      taux_commission: Number(comm.taux_commission) || 1.0
+      profession: comm.profession || 'Apporteur / Parrain',
+      taux_commission: Number(comm.taux_commission) || 0,
+      mode_commission: 'PAR_ARTICLE'
     }
   });
 });

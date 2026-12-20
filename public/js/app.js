@@ -5075,6 +5075,7 @@ function populateClientSelects() {
       el.value = el.options[0].value;
     }
   });
+  if (typeof populatePosReferralClients === 'function') populatePosReferralClients();
 }
 
 function renderClientsTable(list) {
@@ -6294,15 +6295,17 @@ async function verifyPosCommercialCode() {
 
       activePosCommercial = res.commercial;
       const isClientParrain = res.commercial.type_apporteur === 'CLIENT_PARRAIN';
-      feedback.innerHTML = `<span style="color:#059669;"><i class="fa-solid fa-check-circle"></i> ${isClientParrain ? 'Client Parrain' : 'Apporteur Reconnu'}</span>`;
+      feedback.innerHTML = `<span style="color:#059669;"><i class="fa-solid fa-check-circle"></i> ${isClientParrain ? 'Client Parrain' : 'Commercial Reconnu'}</span>`;
       if (details) {
         details.style.display = 'block';
-        details.innerHTML = `<strong>${res.commercial.name}</strong> (${res.commercial.profession || 'Artisan'}) • Commission : <strong>${res.commercial.taux_commission}%</strong>`;
+        details.innerHTML = `<strong>${escapeDialogHtml(res.commercial.name)}</strong> (${escapeDialogHtml(res.commercial.code_promo)}) — saisissez la commission <strong>FCFA / unité</strong> sur chaque article du panier ci-dessus.`;
       }
+      renderPosCart();
     } else {
       activePosCommercial = null;
       feedback.innerHTML = `<span style="color:#dc2626;"><i class="fa-solid fa-times-circle"></i> Inexistant</span>`;
       if (details) details.style.display = 'none';
+      renderPosCart();
     }
   } catch (err) {
     activePosCommercial = null;
@@ -6319,88 +6322,106 @@ function onPosClientChanged() {
   if (typeof syncActivePosCartToStore === 'function') syncActivePosCartToStore(false);
 }
 
+function buildPromoPickerOptionsHtml(excludeBuyerId = '') {
+  const seenCodes = new Set();
+  const commOpts = [];
+  (commerciauxList || []).forEach(cm => {
+    if (!cm || cm.statut === 'inactif' || !cm.code_promo) return;
+    if (excludeBuyerId && (cm.client_id === excludeBuyerId || ('COM:' + cm.id) === excludeBuyerId)) return;
+    const code = String(cm.code_promo).trim().toUpperCase();
+    seenCodes.add(code);
+    commOpts.push(`<option value="${escapeHtmlAttr(code)}">${escapeDialogHtml(cm.name)}${cm.phone ? ' — ' + escapeDialogHtml(cm.phone) : ''} [${escapeDialogHtml(code)}]</option>`);
+  });
+  const cliOpts = [];
+  (clientsList || []).forEach(c => {
+    if (!c || c.is_default || c.id === 'CLI-001' || c.id === excludeBuyerId || !c.code_promo) return;
+    const code = String(c.code_promo).trim().toUpperCase();
+    if (seenCodes.has(code)) return;
+    seenCodes.add(code);
+    cliOpts.push(`<option value="${escapeHtmlAttr(code)}">${escapeDialogHtml(c.name)}${c.phone ? ' — ' + escapeDialogHtml(c.phone) : ''} [${escapeDialogHtml(code)}]</option>`);
+  });
+
+  let html = '<option value="">-- Choisir un commercial ou un client parrain --</option>';
+  if (commOpts.length > 0) html += `<optgroup label="🤝 Commerciaux & Apporteurs">${commOpts.join('')}</optgroup>`;
+  if (cliOpts.length > 0) html += `<optgroup label="👥 Clients (Code Promo Parrainage)">${cliOpts.join('')}</optgroup>`;
+  return html;
+}
+
 function populatePosReferralClients() {
   const sel = document.getElementById('posReferralClientSelect');
   if (!sel) return;
   const buyerId = document.getElementById('posClientSelect')?.value || '';
   const prev = sel.value;
-  sel.innerHTML = '<option value="">-- Choisir le client parrain --</option>';
-  (clientsList || []).forEach(c => {
-    if (c.is_default || c.id === 'CLI-001' || c.id === buyerId) return;
-    const opt = document.createElement('option');
-    opt.value = c.id;
-    const badge = c.code_promo ? ` [Code: ${c.code_promo}]` : ' [Nouveau Parrain • 1%]';
-    opt.innerText = `${c.name}${c.phone ? ' (' + c.phone + ')' : ''}${badge}`;
-    sel.appendChild(opt);
-  });
+  sel.innerHTML = buildPromoPickerOptionsHtml(buyerId);
   if (prev && Array.from(sel.options).some(o => o.value === prev)) {
     sel.value = prev;
   }
 }
 
+function onPosQuickPromoSelect(codeVal) {
+  const code = String(codeVal || '').trim().toUpperCase();
+  const input = document.getElementById('posCommercialCodeInput');
+  if (input) input.value = code;
+  if (code) {
+    verifyPosCommercialCode();
+  } else {
+    clearPosCommercialCode();
+  }
+}
+
 function togglePosClientReferralBox() {
-  const box = document.getElementById('posClientReferralBox');
-  if (!box) return;
-  const willShow = box.style.display === 'none' || !box.style.display;
-  box.style.display = willShow ? 'block' : 'none';
-  if (willShow) populatePosReferralClients();
+  populatePosReferralClients();
 }
 
 async function applyClientReferralAtPos() {
   const sel = document.getElementById('posReferralClientSelect');
-  const refClientId = sel ? sel.value : '';
-  if (!refClientId) {
-    showAppToast("Sélection requise", "Veuillez choisir le client qui a recommandé l'acheteur.", "warning", 3000);
-    return;
-  }
-
-  const buyerId = document.getElementById('posClientSelect')?.value || '';
-  if (refClientId === buyerId) {
-    showAppToast("Auto-parrainage interdit", "Un client ne peut pas se recommander lui-même.", "error", 3500);
-    return;
-  }
-
-  const res = await api(`/api/clients/${refClientId}/promote-commercial`, 'POST', { taux_commission: 1 });
-  if (res.success && res.commercial) {
-    await Promise.all([loadClients(), loadCommerciaux(), loadUsers()]);
-    const codeInput = document.getElementById('posCommercialCodeInput');
-    if (codeInput) codeInput.value = res.commercial.code_promo;
-    const box = document.getElementById('posClientReferralBox');
-    if (box) box.style.display = 'none';
-    await verifyPosCommercialCode();
-
-    const pinInfo = (res.user && res.user.pin) ? ` (PIN Espace Commercial : ${res.user.pin})` : '';
-    showAppToast(
-      res.already_exists ? "Parrain Appliqué" : "Client Promu Commercial (1%)",
-      `Code promo ${res.commercial.code_promo} appliqué pour ${res.commercial.name}${pinInfo}.`,
-      "success",
-      5500
-    );
-  } else {
-    showAppToast("Erreur Parrainage", res.message || "Impossible d'activer ce parrain.", "error", 4000);
-  }
+  if (sel && sel.value) onPosQuickPromoSelect(sel.value);
 }
 
 function clearPosCommercialCode() {
   const input = document.getElementById('posCommercialCodeInput');
   const feedback = document.getElementById('posCommercialFeedback');
   const details = document.getElementById('posCommercialDetails');
-  const box = document.getElementById('posClientReferralBox');
+  const picker = document.getElementById('posReferralClientSelect');
   if (input) input.value = '';
   if (feedback) feedback.innerHTML = '';
   if (details) details.style.display = 'none';
-  if (box) box.style.display = 'none';
+  if (picker) {
+    picker.value = '';
+    picker.dispatchEvent(new Event('change', { bubbles: true }));
+  }
   activePosCommercial = null;
+  currentPosCart.forEach(it => { it.commission_unitaire_fcfa = 0; });
+  renderPosCart();
+}
+
+function updateCartItemCommission(productId, val, idx) {
+  const item = currentPosCart.find(it => it.product_id === productId);
+  if (!item) return;
+  item.commission_unitaire_fcfa = Math.max(0, Math.round(parseFloat(val) || 0));
+  const lineComm = Math.round(item.commission_unitaire_fcfa * (Number(item.quantite) || 0));
+  const el = document.getElementById(`posLineCommTotal_${idx}`);
+  if (el) el.innerText = `${lineComm.toLocaleString()} F`;
+  updatePosTotals();
+  syncActivePosCartToStore(false);
 }
 
 function renderPosCart(triggerBump = false) {
   const tbody = document.getElementById('tbodyPosCart');
   tbody.innerHTML = '';
 
+  const countPill = document.getElementById('posCartItemsCountPill');
+  if (countPill) {
+    const n = currentPosCart.length;
+    countPill.innerText = `${n} article${n > 1 ? 's' : ''}`;
+  }
+
   if (currentPosCart.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:20px; color:#94a3b8;">Le panier est vide. Sélectionnez un article dans « Article & Format ».</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:20px; color:#94a3b8;">Le panier est vide. Sélectionnez un article ci-dessus.</td></tr>';
     const banner = document.getElementById('cartStockSplitBanner');
     if (banner) banner.style.display = 'none';
+    const commBanner = document.getElementById('posCommissionSummaryBanner');
+    if (commBanner) commBanner.style.display = 'none';
     updatePosTotals();
     syncActivePosCartToStore(triggerBump);
     return;
@@ -6408,6 +6429,7 @@ function renderPosCart(triggerBump = false) {
 
   let totalDispoSum = 0;
   let totalOrderSum = 0;
+  const hasCommActive = Boolean(activePosCommercial);
 
   currentPosCart.forEach((it, idx) => {
     const prod = productsList.find(p => p.id === it.product_id);
@@ -6431,6 +6453,8 @@ function renderPosCart(triggerBump = false) {
     const isBelowCost = !it.is_prestation && purchaseRef > 0 && hasPrice && numPrice < purchaseRef;
     const isDetailSel = detailRef > 0 && Math.round(numPrice) === Math.round(detailRef);
     const isGrosSel = grosRef > 0 && Math.round(numPrice) === Math.round(grosRef);
+    const unitComm = Math.max(0, Math.round(Number(it.commission_unitaire_fcfa) || 0));
+    const lineComm = Math.round(unitComm * requested);
 
     const tr = document.createElement('tr');
     tr.innerHTML = `
@@ -6452,6 +6476,15 @@ function renderPosCart(triggerBump = false) {
             <i class="fa-solid fa-triangle-exclamation"></i> Sous prix d'achat (${purchaseRef.toLocaleString()} F)
           </div>
         ` : `<small style="color:#64748b;">Prestation de service</small>`}
+        ${hasCommActive ? `
+          <div class="pos-cart-comm-inline">
+            <span style="font-weight:700;"><i class="fa-solid fa-handshake"></i> Comm./unité (F) :</span>
+            <span style="display:inline-flex; align-items:center; gap:5px;">
+              <input type="number" class="form-control" min="0" step="1" value="${unitComm}" placeholder="0" oninput="updateCartItemCommission('${it.product_id}', this.value, ${idx})">
+              <strong id="posLineCommTotal_${idx}" style="min-width:56px; text-align:right;">${lineComm.toLocaleString()} F</strong>
+            </span>
+          </div>
+        ` : ''}
       </td>
       <td data-label="Quantité">
         <input type="number" class="form-control" style="width:58px; padding:4px 6px; text-align:center;" value="${it.quantite}" min="0.1" step="any" onchange="updateCartQty('${it.product_id}', this.value)">
@@ -6475,11 +6508,13 @@ function renderPosCart(triggerBump = false) {
           ` : ''}
         </div>
       </td>
-      <td data-label="Total" style="text-align:right; white-space:nowrap;">
-        <strong id="posLineTotal_${idx}">${hasPrice ? lineTotal.toLocaleString() + ' F' : '—'}</strong>
-      </td>
-      <td>
-        <button type="button" class="btn btn-sm btn-danger" onclick="removeCartItem('${it.product_id}')" title="Retirer du panier"><i class="fa-solid fa-trash"></i></button>
+      <td data-label="Total" class="pos-cart-total-td" style="text-align:right; white-space:nowrap;">
+        <div class="pos-cart-total-cell">
+          <strong id="posLineTotal_${idx}" style="color:#0f172a;">${hasPrice ? lineTotal.toLocaleString() + ' F' : '—'}</strong>
+          <button type="button" class="btn btn-sm btn-outline-danger pos-cart-del-btn" onclick="removeCartItem('${it.product_id}')" title="Retirer du panier">
+            <i class="fa-solid fa-trash"></i>
+          </button>
+        </div>
       </td>
     `;
     tbody.appendChild(tr);
@@ -6561,7 +6596,10 @@ function updatePosPotentialGainDisplay() {
 
   const discount = Math.max(0, Math.round(parseFloat(document.getElementById('posDiscountInput')?.value) || 0));
   const netTotal = Math.max(0, Math.round(subtotal - discount));
-  const gain = Math.round(netTotal - totalBuy);
+  const totalComm = activePosCommercial
+    ? currentPosCart.reduce((s, it) => s + Math.round((Number(it.commission_unitaire_fcfa) || 0) * (Number(it.quantite) || 0)), 0)
+    : 0;
+  const gain = Math.round(netTotal - totalBuy - totalComm);
 
   bar.style.display = 'flex';
   if (marginPrivacyHidden) {
@@ -6593,18 +6631,61 @@ function toggleMarginPrivacy() {
 
 function updatePosTotals() {
   let subtotal = 0;
+  let totalComm = 0;
   currentPosCart.forEach(it => {
     const unitPrice = Number(it.prix_unitaire_ttc) || 0;
     const qty = Number(it.quantite) || 0;
     subtotal += (unitPrice * qty);
+    if (activePosCommercial) {
+      totalComm += Math.round((Number(it.commission_unitaire_fcfa) || 0) * qty);
+    }
   });
 
   subtotal = Math.round(subtotal);
-  const discount = parseFloat(document.getElementById('posDiscountInput').value) || 0;
+  const discount = Math.max(0, Math.round(parseFloat(document.getElementById('posDiscountInput')?.value) || 0));
   const netTotal = Math.max(0, Math.round(subtotal - discount));
 
-  document.getElementById('posSubtotalDisplay').innerText = Number(subtotal).toLocaleString() + " FCFA";
-  document.getElementById('posTotalDisplay').innerText = Number(netTotal).toLocaleString() + " FCFA";
+  const subEl = document.getElementById('posSubtotalDisplay');
+  if (subEl) subEl.innerText = Number(subtotal).toLocaleString() + " FCFA";
+  const totEl = document.getElementById('posTotalDisplay');
+  if (totEl) totEl.innerText = Number(netTotal).toLocaleString() + " FCFA";
+
+  const discHint = document.getElementById('posDiscountSubHint');
+  if (discHint) {
+    if (discount > 0) {
+      discHint.style.display = 'block';
+      discHint.innerText = `Remise appliquée : -${discount.toLocaleString()} FCFA`;
+    } else {
+      discHint.style.display = 'none';
+    }
+  }
+
+  // Résumé Commission Commercial dans le panier
+  const commBanner = document.getElementById('posCommissionSummaryBanner');
+  if (commBanner) {
+    if (activePosCommercial && currentPosCart.length > 0) {
+      commBanner.style.display = 'block';
+      const nmEl = document.getElementById('posCommSummaryName');
+      const totCommEl = document.getElementById('posCommSummaryTotal');
+      if (nmEl) nmEl.innerText = `${activePosCommercial.name} (${activePosCommercial.code_promo})`;
+      if (totCommEl) totCommEl.innerText = `${totalComm.toLocaleString()} FCFA`;
+    } else {
+      commBanner.style.display = 'none';
+    }
+  }
+
+  // Badge "Actif" sur le tiroir Remise & Code commercial
+  const advBadge = document.getElementById('posAdvOptsBadge');
+  if (advBadge) {
+    const hasAdv = discount > 0 || Boolean(activePosCommercial);
+    advBadge.style.display = hasAdv ? 'inline-block' : 'none';
+    if (hasAdv) {
+      const parts = [];
+      if (activePosCommercial) parts.push(activePosCommercial.code_promo);
+      if (discount > 0) parts.push(`-${discount.toLocaleString()} F`);
+      advBadge.innerText = parts.join(' • ');
+    }
+  }
 
   document.getElementById('directCashReceived').value = netTotal;
   updatePosPotentialGainDisplay();
@@ -16984,11 +17065,17 @@ function renderSaleDetailPage(sale, linkedOrders = []) {
   if (metaLine) {
     const dateStr = sale.date ? new Date(sale.date).toLocaleString('fr-FR') : '-';
     const cliPhone = sale.client && sale.client.phone ? ` (${escapeDialogHtml(sale.client.phone)})` : '';
+    const commHtml = (sale.commercial && sale.commercial.commercial_name)
+      ? `<span style="background:#f0fdfa; border:1px solid #99f6e4; color:#0f766e; padding:2px 8px; border-radius:999px; font-weight:700;">
+           <i class="fa-solid fa-handshake"></i> ${escapeDialogHtml(sale.commercial.commercial_name)} (${escapeDialogHtml(sale.commercial.commercial_code || '')}) — Comm. : <strong>${Number(sale.commercial.montant_commission_fcfa || 0).toLocaleString()} F</strong>
+         </span>`
+      : '';
     metaLine.innerHTML = `
       <span><i class="fa-regular fa-clock"></i> ${escapeDialogHtml(dateStr)}</span>
       <span>Client : ${renderClientLink(sale.client, sale.client ? sale.client.name : 'Client Comptoir')}${cliPhone}</span>
       <span>Vendeur : ${renderUserLink(sale.vendeur_id, sale.vendeur_name || 'Boutique', sale.vendeur_code || computeClientUserAcronym(sale.vendeur_name || 'OP'))}</span>
       ${sale.bon_sortie_id ? `<span>BS : <strong>${escapeDialogHtml(sale.bon_sortie_id)}</strong></span>` : ''}
+      ${commHtml}
     `;
   }
 
@@ -18182,5 +18269,184 @@ async function deleteDailyExpense(expId) {
     await loadDailyCash();
   } else {
     showAppToast("Erreur", res.message || "Impossible de supprimer cette dépense.", "error");
+  }
+}
+
+/* ==========================================================================
+   MODALE POST-VENTE : ATTRIBUTION COMMERCIAL / PARRAIN & COMMISSIONS PAR ARTICLE
+   ========================================================================== */
+let saleCommCtx = null;
+let saleCommRows = [];
+
+async function openSaleCommercialCommissionModal(saleId) {
+  let sale = activeDetailSaleObj && activeDetailSaleObj.id === saleId ? activeDetailSaleObj : findSaleRecord(saleId);
+  if (!sale && saleId) {
+    const r = await api(`/api/sales/${encodeURIComponent(saleId)}`);
+    if (r && r.success && r.sale) sale = r.sale;
+  }
+  if (!sale) {
+    showAppToast("Vente introuvable", "Impossible de charger cette vente.", "error");
+    return;
+  }
+
+  saleCommCtx = sale;
+  const existingMap = new Map();
+  if (sale.commercial && Array.isArray(sale.commercial.commissions_par_article)) {
+    sale.commercial.commissions_par_article.forEach((c, i) => {
+      existingMap.set(c.item_index !== undefined ? Number(c.item_index) : i, Number(c.commission_unitaire_fcfa) || 0);
+    });
+  }
+
+  saleCommRows = (sale.items || []).map((it, idx) => ({
+    item_index: idx,
+    product_id: it.product_id || '',
+    name: it.name || 'Article',
+    format: it.format || '',
+    unite_vente: it.unite_vente || '',
+    quantite: Number(it.quantite) || 0,
+    prix_unitaire_ttc: Number(it.prix_unitaire_ttc) || 0,
+    commission_unitaire_fcfa: existingMap.has(idx) ? existingMap.get(idx) : Math.max(0, Math.round(Number(it.commission_unitaire_fcfa) || 0))
+  }));
+
+  const titleEl = document.getElementById('saleCommInvoiceTitle');
+  if (titleEl) titleEl.innerText = sale.invoice_number || sale.id;
+
+  const picker = document.getElementById('saleCommPickerSelect');
+  const buyerId = sale.client ? (sale.client.id || '') : '';
+  if (picker) {
+    picker.innerHTML = buildPromoPickerOptionsHtml(buyerId);
+    const curCode = sale.commercial && sale.commercial.commercial_code ? String(sale.commercial.commercial_code).toUpperCase() : '';
+    if (curCode && Array.from(picker.options).some(o => o.value === curCode)) {
+      picker.value = curCode;
+    }
+    picker.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  const codeInput = document.getElementById('saleCommCodeInput');
+  if (codeInput) codeInput.value = (sale.commercial && sale.commercial.commercial_code) || '';
+
+  const rmBtn = document.getElementById('btnRemoveSaleComm');
+  if (rmBtn) rmBtn.style.display = (sale.commercial && sale.commercial.commercial_code) ? 'inline-flex' : 'none';
+
+  const fb = document.getElementById('saleCommStatusFeedback');
+  if (fb) {
+    fb.innerHTML = (sale.commercial && sale.commercial.commercial_name)
+      ? `<span style="color:#059669; font-weight:700;"><i class="fa-solid fa-check-circle"></i> Actuellement attribué à : ${escapeDialogHtml(sale.commercial.commercial_name)} (${escapeDialogHtml(sale.commercial.commercial_code)})</span>`
+      : '';
+  }
+
+  renderSaleCommModalRows();
+  document.getElementById('modalSaleCommercialCommission').style.display = 'flex';
+}
+
+function closeSaleCommercialCommissionModal() {
+  const m = document.getElementById('modalSaleCommercialCommission');
+  if (m) m.style.display = 'none';
+  saleCommCtx = null;
+  saleCommRows = [];
+}
+
+function onSaleCommPickerChange(codeVal) {
+  const code = String(codeVal || '').trim().toUpperCase();
+  const input = document.getElementById('saleCommCodeInput');
+  if (input) input.value = code;
+  onSaleCommCodeManualInput();
+}
+
+async function onSaleCommCodeManualInput() {
+  const code = (document.getElementById('saleCommCodeInput')?.value || '').trim().toUpperCase();
+  const fb = document.getElementById('saleCommStatusFeedback');
+  if (!fb) return;
+  if (!code) { fb.innerHTML = ''; return; }
+  const res = await api(`/api/commerciaux/check-code/${encodeURIComponent(code)}`);
+  if (res.success && res.commercial) {
+    fb.innerHTML = `<span style="color:#059669; font-weight:700;"><i class="fa-solid fa-check-circle"></i> ${escapeDialogHtml(res.commercial.name)} (${escapeDialogHtml(res.commercial.code_promo)})</span>`;
+  } else {
+    fb.innerHTML = `<span style="color:#dc2626; font-weight:700;"><i class="fa-solid fa-times-circle"></i> Code introuvable</span>`;
+  }
+}
+
+function renderSaleCommModalRows() {
+  const tbody = document.getElementById('tbodySaleCommItems');
+  if (!tbody) return;
+  tbody.innerHTML = saleCommRows.map((r, idx) => {
+    const lineTot = Math.round((Number(r.commission_unitaire_fcfa) || 0) * (Number(r.quantite) || 0));
+    return `
+      <tr>
+        <td>
+          <strong>${escapeDialogHtml(r.name)}</strong>
+          ${r.format ? `<div style="font-size:10.5px; color:#64748b;">${escapeDialogHtml(r.format)}</div>` : ''}
+        </td>
+        <td style="text-align:center;"><strong>${r.quantite}</strong> ${escapeDialogHtml(r.unite_vente || '')}</td>
+        <td style="text-align:right;">${Number(r.prix_unitaire_ttc || 0).toLocaleString()} F</td>
+        <td style="text-align:right;">
+          <input type="number" class="form-control" style="width:112px; padding:4px 6px; text-align:right; font-weight:700;" min="0" step="1" value="${r.commission_unitaire_fcfa}" placeholder="0" oninput="onSaleCommUnitInput(${idx}, this.value)">
+        </td>
+        <td style="text-align:right; font-weight:800; color:#0f766e;" id="saleCommRowTotal_${idx}">${lineTot.toLocaleString()} F</td>
+      </tr>
+    `;
+  }).join('');
+  updateSaleCommGrandTotal();
+}
+
+function onSaleCommUnitInput(idx, val) {
+  if (!saleCommRows[idx]) return;
+  saleCommRows[idx].commission_unitaire_fcfa = Math.max(0, Math.round(parseFloat(val) || 0));
+  const tot = Math.round(saleCommRows[idx].commission_unitaire_fcfa * (Number(saleCommRows[idx].quantite) || 0));
+  const el = document.getElementById(`saleCommRowTotal_${idx}`);
+  if (el) el.innerText = `${tot.toLocaleString()} F`;
+  updateSaleCommGrandTotal();
+}
+
+function updateSaleCommGrandTotal() {
+  const sum = saleCommRows.reduce((s, r) => s + Math.round((Number(r.commission_unitaire_fcfa) || 0) * (Number(r.quantite) || 0)), 0);
+  const el = document.getElementById('saleCommGrandTotalDisplay');
+  if (el) el.innerText = `${sum.toLocaleString()} FCFA`;
+}
+
+async function submitSaleCommercialCommission() {
+  if (!saleCommCtx) return;
+  const code = (document.getElementById('saleCommCodeInput')?.value || '').trim().toUpperCase();
+  if (!code) {
+    showAppToast("Code promo requis", "Veuillez sélectionner un commercial/client parrain ou saisir un code promo.", "warning");
+    return;
+  }
+  const res = await api(`/api/sales/${encodeURIComponent(saleCommCtx.id)}/commission`, 'PUT', {
+    commercial_code: code,
+    item_commissions: saleCommRows.map(r => ({
+      item_index: r.item_index,
+      commission_unitaire_fcfa: Number(r.commission_unitaire_fcfa) || 0
+    }))
+  });
+  if (res.success) {
+    const sId = saleCommCtx.id;
+    closeSaleCommercialCommissionModal();
+    showAppToast("Commission enregistrée", res.message || "Commission commerciale attribuée.", "success", 4500);
+    await Promise.all([loadSalesHistory(), loadCommerciaux(), loadClients()]);
+    if (activeDetailSaleId === sId) await openSaleDetailPage(sId, false);
+  } else {
+    showAppToast("Erreur", res.message || "Impossible d'attribuer cette commission.", "error", 4500);
+  }
+}
+
+async function clearSaleCommercialCommission() {
+  if (!saleCommCtx) return;
+  const ok = await openAppConfirmDialog({
+    title: 'Retirer la commission commercial',
+    message: `Retirer le commercial et les commissions de la vente ${saleCommCtx.invoice_number} ?`,
+    confirmText: 'Retirer',
+    variant: 'danger',
+    icon: 'fa-trash'
+  });
+  if (!ok) return;
+  const sId = saleCommCtx.id;
+  const res = await api(`/api/sales/${encodeURIComponent(sId)}/commission`, 'PUT', { clear_commercial: true });
+  if (res.success) {
+    closeSaleCommercialCommissionModal();
+    showAppToast("Commission retirée", res.message || "Commission retirée.", "success");
+    await Promise.all([loadSalesHistory(), loadCommerciaux()]);
+    if (activeDetailSaleId === sId) await openSaleDetailPage(sId, false);
+  } else {
+    showAppToast("Erreur", res.message || "Impossible de retirer cette commission.", "error");
   }
 }

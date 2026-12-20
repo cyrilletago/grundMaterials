@@ -3792,13 +3792,50 @@ body {
     max-width: 100% !important;
   }
 
-  /* Catalogue Vente en cartes 2x2 : scroll naturel de la page pour que la barre sticky « Article & Format » reste persistante */
+  /* Catalogue Vente sur mobile : fenêtre scrollable compacte (~4 articles visibles) pour atteindre le panier sans scroll infini */
   .pos-catalog-scroll {
-    max-height: none !important;
-    overflow-y: visible !important;
+    max-height: 360px !important;
+    overflow-y: auto !important;
     overflow-x: hidden !important;
-    border: none !important;
-    padding: 8px 10px 12px !important;
+    -webkit-overflow-scrolling: touch;
+    border-top: 1px solid #e2e8f0 !important;
+    border-bottom: 1px solid #e2e8f0 !important;
+    padding: 8px 10px 10px !important;
+    background: #f8fafc;
+  }
+
+  .pos-mobile-scroll-hint {
+    display: flex !important;
+  }
+
+  /* Panier sur mobile : PLEINE HAUTEUR (tous les articles ajoutés visibles sans mini-fenêtre coupée) */
+  .pos-cart-items-scroll {
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
+  .pos-cart-table tbody tr {
+    background: #ffffff !important;
+    border: 1px solid #cbd5e1 !important;
+    border-left: 3px solid #0f766e !important;
+    border-radius: 10px !important;
+    padding: 8px 10px !important;
+    margin-bottom: 8px !important;
+  }
+
+  .pos-cart-table tbody td.pos-cart-total-td {
+    grid-column: 1 / -1 !important;
+    border-top: 1px dashed #e2e8f0 !important;
+    padding-top: 6px !important;
+    margin-top: 4px !important;
+  }
+
+  .pos-cart-total-cell {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    width: 100% !important;
+    gap: 8px !important;
   }
 
   .pos-catalog-sticky-header {
@@ -6170,6 +6207,95 @@ body.auth-locked .mobile-bottom-nav {
   .app-main {
     padding-bottom: 72px !important;
   }
+}
+
+/* ==========================================================================
+   VENDRE : PANIER 2 ZONES DISTINCTES + COMMISSION PAR ARTICLE + MOBILE CLEAN
+   ========================================================================== */
+.pos-mobile-scroll-hint {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 10px;
+  font-size: 11px;
+  color: #475569;
+  background: #f1f5f9;
+  border-radius: 0 0 10px 10px;
+}
+
+.pos-cart-items-zone {
+  background: #ffffff;
+  padding: 14px 16px 12px;
+}
+
+.pos-cart-items-scroll {
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.pos-cart-checkout-zone {
+  background: #f8fafc;
+  border-top: 2px solid #e2e8f0;
+  padding: 14px 16px 16px;
+}
+
+.pos-checkout-section-title {
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #64748b;
+  margin-bottom: 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pos-net-total-box {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-left: 4px solid #0f766e;
+  border-radius: 10px;
+  padding: 11px 13px;
+  margin: 10px 0 12px;
+}
+
+.pos-cart-total-cell {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.pos-cart-del-btn {
+  padding: 3px 7px !important;
+  font-size: 11px !important;
+  flex-shrink: 0;
+}
+
+.pos-cart-comm-inline {
+  margin-top: 6px;
+  padding: 5px 8px;
+  background: #f0fdfa;
+  border: 1px solid #99f6e4;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: #0f766e;
+}
+
+.pos-cart-comm-inline input {
+  width: 78px !important;
+  padding: 2px 6px !important;
+  font-size: 11.5px !important;
+  font-weight: 700;
+  text-align: right;
+  display: inline-block !important;
 }
 
 .caisse-summary-breakdown {
