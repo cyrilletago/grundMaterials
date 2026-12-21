@@ -238,9 +238,22 @@ export default {
       }
     }
 
-    // 3. Fichiers statiques (public/index.html, css, js) servis directement par Workers Assets
+    // 3. Fichiers statiques (public/index.html, css, js, PWA manifest & sw.js) servis par Workers Assets
     if (env.ASSETS) {
-      return env.ASSETS.fetch(request);
+      const assetRes = await env.ASSETS.fetch(request);
+      if (url.pathname === '/sw.js') {
+        const headers = new Headers(assetRes.headers);
+        headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+        headers.set('Service-Worker-Allowed', '/');
+        return new Response(assetRes.body, { status: assetRes.status, statusText: assetRes.statusText, headers });
+      }
+      if (url.pathname === '/manifest.webmanifest') {
+        const headers = new Headers(assetRes.headers);
+        headers.set('Content-Type', 'application/manifest+json; charset=utf-8');
+        headers.set('Cache-Control', 'no-cache');
+        return new Response(assetRes.body, { status: assetRes.status, statusText: assetRes.statusText, headers });
+      }
+      return assetRes;
     }
 
     return new Response('GRUND MATERIALS Worker actif — assets non configurés.', { status: 404 });

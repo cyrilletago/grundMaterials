@@ -4,7 +4,15 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>GRUND MATERIALS — Gestion Boutique & Matériaux</title>
+  <meta name="description" content="GRUND MATERIALS — Gestion boutique matériaux BTP, ventes, stocks, commandes fournisseurs, caisse et comptabilité.">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="GRUND">
+  <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" type="image/png" href="/img/logo-grund.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/img/apple-touch-icon.png">
   <link rel="stylesheet" href="css/style.css">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 </head>
@@ -143,6 +151,10 @@
     <div class="sidebar-footer">
       <div id="sidebarFooterCompany">GRUND MATERIALS • Douala</div>
       <div style="font-size:10px; opacity:0.8; margin-top:2px; margin-bottom:10px;">Carreaux & Tôles Bac Alu</div>
+      <button type="button" id="btnPwaInstallSidebar" class="sidebar-pwa-install-btn" onclick="triggerPwaInstall()" title="Installer GRUND MATERIALS sur votre téléphone ou ordinateur (application PWA)">
+        <i class="fa-solid fa-download"></i>
+        <span>Télécharger l'application</span>
+      </button>
       <button type="button" class="btn btn-danger btn-sm btn-block" onclick="logoutCurrentUser()" style="border-radius:10px; padding:8px 12px; justify-content:center;">
         <i class="fa-solid fa-right-from-bracket"></i> Déconnexion
       </button>
@@ -6384,6 +6396,30 @@
       <button type="button" class="btn btn-sm btn-outline-danger" style="padding:3px 8px; font-size:11px;" onclick="toggleInteractiveHotspotsPreference(false)">
         Masquer les astuces
       </button>
+    </div>
+  </div>
+
+  <!-- Modale Guide d'Installation PWA (iOS Safari / Fallback navigateur) -->
+  <div id="modalPwaInstallGuide" class="modal-backdrop" style="display:none; z-index:2700;" onclick="if(event.target===this) closePwaInstallGuideModal()">
+    <div class="modal-content" style="max-width:460px;">
+      <div class="modal-header">
+        <div class="modal-title" style="display:flex; align-items:center; gap:10px;">
+          <img src="/img/icon-192.png" alt="GRUND" style="width:28px; height:28px; border-radius:7px; border:1px solid #e2e8f0; object-fit:contain; background:#fff;">
+          <span>Installer GRUND MATERIALS</span>
+        </div>
+        <button type="button" class="btn btn-sm btn-secondary" onclick="closePwaInstallGuideModal()" aria-label="Fermer">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p id="pwaGuideIntroText" style="font-size:13px; color:#334155; margin-top:0; line-height:1.5;">
+          Installez l'application sur votre écran d'accueil ou votre bureau pour un accès plein écran plus rapide en un clic.
+        </p>
+        <div id="pwaGuideStepsList" class="pwa-guide-steps"></div>
+      </div>
+      <div class="modal-footer" style="display:flex; justify-content:flex-end; gap:8px;">
+        <button type="button" class="btn btn-primary" onclick="closePwaInstallGuideModal()">J'ai compris</button>
+      </div>
     </div>
   </div>
 

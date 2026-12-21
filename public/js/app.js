@@ -2665,7 +2665,7 @@ const stockTableCtrl = createTableController({
             ` : ''}
             ${isDirectorOrHigherUser() ? `
               <button class="btn btn-sm ${p.archived ? 'btn-success' : 'btn-outline-warning'}" onclick="toggleArchiveProduct('${p.id}', ${p.archived ? 'false' : 'true'}, '${String(p.name || '').replace(/'/g, "\\'")}')" title="${p.archived ? 'Restaurer cet article (réafficher en stock et en vente)' : 'Archiver cet article (masquer en vente et stock actif, conserver en historique)'}">
-                <i class="fa-solid ${p.archived ? 'fa-box-open' : 'fa-box-archive'}"></i>
+                <i class="fa-solid ${p.archived ? 'fa-box-open' : 'fa-box-archive'}"></i>${p.archived ? ' Restaurer' : ''}
               </button>
             ` : ''}
             ${hasPermission('products.delete') ? `
@@ -18628,4 +18628,190 @@ async function clearSaleCommercialCommission() {
   } else {
     showAppToast("Erreur", res.message || "Impossible de retirer cette commission.", "error");
   }
+}
+
+/* ==========================================================================
+   PWA (PROGRESSIVE WEB APP) — SERVICE WORKER & BOUTON D'INSTALLATION SIDEBAR
+   ========================================================================== */
+const PWA_INSTALLED_STORAGE_KEY = 'gm_pwa_installed_v1';
+let deferredPwaInstallPrompt = null;
+let pwaRelatedAppInstalled = false;
+
+function isPwaStandaloneMode() {
+  try {
+    if (window.navigator && window.navigator.standalone === true) return true;
+    if (window.matchMedia && (
+      window.matchMedia('(display-mode: standalone)').matches ||
+      window.matchMedia('(display-mode: minimal-ui)').matches
+    )) {
+      return true;
+    }
+    if (document.referrer && document.referrer.startsWith('android-app://')) return true;
+  } catch (_) {}
+  return false;
+}
+
+function isPwaInstalledFlagSet() {
+  try {
+    return localStorage.getItem(PWA_INSTALLED_STORAGE_KEY) === '1';
+  } catch (_) {
+    return false;
+  }
+}
+
+function setPwaInstalledFlag(installed) {
+  try {
+    if (installed) {
+      localStorage.setItem(PWA_INSTALLED_STORAGE_KEY, '1');
+    } else {
+      localStorage.removeItem(PWA_INSTALLED_STORAGE_KEY);
+    }
+  } catch (_) {}
+}
+
+function updatePwaInstallButtonVisibility() {
+  const btn = document.getElementById('btnPwaInstallSidebar');
+  if (!btn) return;
+  const alreadyInstalled = isPwaStandaloneMode() || pwaRelatedAppInstalled || (isPwaInstalledFlagSet() && !deferredPwaInstallPrompt);
+  btn.style.display = alreadyInstalled ? 'none' : 'flex';
+}
+
+function isIosDevice() {
+  const ua = (navigator.userAgent || '').toLowerCase();
+  const isTouchMac = navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+  return /iphone|ipad|ipod/.test(ua) || isTouchMac;
+}
+
+function openPwaInstallGuideModal() {
+  const modal = document.getElementById('modalPwaInstallGuide');
+  const stepsEl = document.getElementById('pwaGuideStepsList');
+  if (!modal || !stepsEl) return;
+
+  const isIos = isIosDevice();
+  const isMobile = /android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent || '');
+  let steps = [];
+
+  if (isIos) {
+    steps = [
+      `Dans <strong>Safari</strong>, touchez le bouton <strong>Partager</strong> <i class="fa-solid fa-arrow-up-from-bracket" style="color:#0284c7;"></i> en bas (ou en haut sur iPad) de votre écran.`,
+      `Faites défiler le menu puis appuyez sur <strong>« Sur l'écran d'accueil »</strong> <i class="fa-regular fa-square-plus" style="color:#0284c7;"></i>.`,
+      `Appuyez sur <strong>« Ajouter »</strong> en haut à droite : l'icône <strong>GRUND MATERIALS</strong> apparaît sur votre téléphone.`
+    ];
+  } else if (isMobile) {
+    steps = [
+      `Ouvrez le menu <strong>⋮</strong> (trois points en haut à droite) de votre navigateur Chrome / Edge.`,
+      `Appuyez sur <strong>« Installer l'application »</strong> ou <strong>« Ajouter à l'écran d'accueil »</strong>.`,
+      `Confirmez sur <strong>« Installer »</strong> : l'application s'ouvrira ensuite en plein écran depuis votre écran d'accueil.`
+    ];
+  } else {
+    steps = [
+      `Dans la barre d'adresse de <strong>Chrome</strong> ou <strong>Edge</strong> (en haut à droite), cliquez sur l'icône d'installation <i class="fa-solid fa-computer" style="color:#0284c7;"></i> / <i class="fa-solid fa-circle-plus" style="color:#0284c7;"></i>.`,
+      `Ou ouvrez le menu <strong>⋮</strong> du navigateur → <strong>« Caster, enregistrer et partager »</strong> → <strong>« Installer GRUND MATERIALS »</strong>.`,
+      `Confirmez pour créer un raccourci direct sur votre bureau et votre barre des tâches.`
+    ];
+  }
+
+  stepsEl.innerHTML = steps.map((txt, idx) => `
+    <div class="pwa-guide-step">
+      <span class="pwa-guide-step-num">${idx + 1}</span>
+      <div>${txt}</div>
+    </div>
+  `).join('');
+
+  modal.style.display = 'flex';
+}
+
+function closePwaInstallGuideModal() {
+  const modal = document.getElementById('modalPwaInstallGuide');
+  if (modal) modal.style.display = 'none';
+}
+
+async function triggerPwaInstall() {
+  if (typeof closeMobileSidebar === 'function') closeMobileSidebar();
+
+  if (deferredPwaInstallPrompt) {
+    try {
+      deferredPwaInstallPrompt.prompt();
+      const choice = await deferredPwaInstallPrompt.userChoice;
+      if (choice && choice.outcome === 'accepted') {
+        setPwaInstalledFlag(true);
+        deferredPwaInstallPrompt = null;
+        updatePwaInstallButtonVisibility();
+        showAppToast(
+          "Installation lancée",
+          "GRUND MATERIALS est en cours d'ajout sur votre appareil !",
+          "success",
+          4500
+        );
+      } else {
+        deferredPwaInstallPrompt = null;
+      }
+      return;
+    } catch (_) {
+      // Fallback sur le guide d'installation intégré
+    }
+  }
+
+  openPwaInstallGuideModal();
+}
+
+function initPwaSupport() {
+  // 1. Enregistrement du Service Worker
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
+    });
+  }
+
+  // 2. Capture de l'événement natif Chrome / Edge / Android
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredPwaInstallPrompt = e;
+    // Si le navigateur propose l'installation, l'app n'est pas (ou plus) installée
+    pwaRelatedAppInstalled = false;
+    setPwaInstalledFlag(false);
+    updatePwaInstallButtonVisibility();
+  });
+
+  // 3. Masquage automatique dès que l'utilisateur a installé la PWA
+  window.addEventListener('appinstalled', () => {
+    deferredPwaInstallPrompt = null;
+    pwaRelatedAppInstalled = true;
+    setPwaInstalledFlag(true);
+    updatePwaInstallButtonVisibility();
+    closePwaInstallGuideModal();
+    showAppToast(
+      "Application installée",
+      "GRUND MATERIALS est désormais installé sur votre appareil.",
+      "success",
+      4500
+    );
+  });
+
+  // 4. Détection du passage en mode standalone
+  if (window.matchMedia) {
+    const mq = window.matchMedia('(display-mode: standalone)');
+    if (mq && typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', () => updatePwaInstallButtonVisibility());
+    }
+  }
+
+  // 5. Détection des apps liées déjà installées (Android / Chrome)
+  if (navigator && typeof navigator.getInstalledRelatedApps === 'function') {
+    navigator.getInstalledRelatedApps().then((apps) => {
+      if (Array.isArray(apps) && apps.length > 0) {
+        pwaRelatedAppInstalled = true;
+        setPwaInstalledFlag(true);
+        updatePwaInstallButtonVisibility();
+      }
+    }).catch(() => {});
+  }
+
+  updatePwaInstallButtonVisibility();
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initPwaSupport);
+} else {
+  initPwaSupport();
 }
