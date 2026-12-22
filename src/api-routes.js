@@ -1806,6 +1806,34 @@ function ensureClientsHavePromoCodes() {
   const clients = DB.getClients();
   const commerciaux = DB.getCommerciaux();
   let changed = false;
+
+  // Garantir l'existence du client générique par défaut (Client Comptoir / Anonyme) en première position
+  let defIdx = clients.findIndex(c => c && (c.is_default || c.id === 'CLI-001'));
+  if (defIdx === -1) {
+    clients.unshift({
+      id: 'CLI-001',
+      name: 'Client Comptoir (Anonyme)',
+      phone: '',
+      city: 'Douala',
+      address: 'Comptoir',
+      credit_limit: 0,
+      solde: 0,
+      is_default: true
+    });
+    changed = true;
+  } else {
+    const defClient = clients[defIdx];
+    if (!defClient.is_default) {
+      defClient.is_default = true;
+      changed = true;
+    }
+    if (defIdx > 0) {
+      clients.splice(defIdx, 1);
+      clients.unshift(defClient);
+      changed = true;
+    }
+  }
+
   clients.forEach(c => {
     if (!c || c.is_default || c.id === 'CLI-001') return;
     if (!c.code_promo || !String(c.code_promo).trim()) {
@@ -5934,8 +5962,8 @@ app.get('/api/cashflow/entrees', (req, res) => {
     }
 
     const clientId = s.client ? (s.client.id || '') : '';
-    const clientName = s.client ? (s.client.name || 'Client Comptoir') : 'Client Comptoir';
-    const itemsSummary = (s.items || []).slice(0, 2).map(i => `${i.quantite} ${i.name}`).join(', ') + ((s.items || []).length > 2 ? ` (+${s.items.length - 2})` : '');
+    const clientName = s.client ? (s.client.name || 'Client Comptoir (Anonyme)') : 'Client Comptoir (Anonyme)';
+    const itemsSummary = (s.items || []).slice(0, 2).map(i => `${i.quantite} ${i.name}${i.code ? ` [${i.code}]` : ''}`).join(', ') + ((s.items || []).length > 2 ? ` (+${s.items.length - 2})` : '');
 
     if (Array.isArray(s.paiements_client) && s.paiements_client.length > 0) {
       s.paiements_client.forEach((p, idx) => {

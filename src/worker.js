@@ -274,6 +274,17 @@ export default {
         headers.set('Content-Type', 'application/manifest+json; charset=utf-8');
         headers.set('Cache-Control', 'no-cache');
       }
+      const isTestEnv = String(env.APP_ENV || 'production').toLowerCase() === 'test';
+      const contentType = (headers.get('content-type') || '').toLowerCase();
+      if (isTestEnv && contentType.includes('text/html')) {
+        let html = await assetRes.text();
+        html = html
+          .replace(/<body(\b[^>]*)>/i, '<body$1 data-app-env="test">')
+          .replace(/<title>/i, '<title>[TEST] ');
+        headers.delete('content-length');
+        headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+        return new Response(html, { status: assetRes.status, statusText: assetRes.statusText, headers });
+      }
       return new Response(assetRes.body, { status: assetRes.status, statusText: assetRes.statusText, headers });
     }
 

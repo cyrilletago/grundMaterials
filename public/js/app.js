@@ -598,8 +598,52 @@ function initMobileResponsiveTables() {
   observer.observe(document.body, { childList: true, subtree: true });
 }
 
+function applyAppEnvironmentStamp(envName) {
+  const normalized = String(envName || '').toLowerCase();
+  const isTest = normalized ? (normalized === 'test') : Boolean(document.body && document.body.dataset && document.body.dataset.appEnv === 'test');
+  const existingOverlay = document.getElementById('envTestWatermarkOverlay');
+  const existingPill = document.getElementById('envTestCornerPill');
+
+  if (!isTest) {
+    if (document.body && document.body.dataset) delete document.body.dataset.appEnv;
+    if (existingOverlay) existingOverlay.remove();
+    if (existingPill) existingPill.remove();
+    return;
+  }
+
+  if (document.body && document.body.dataset) {
+    document.body.dataset.appEnv = 'test';
+  }
+  if (document.title && !document.title.startsWith('[TEST] ')) {
+    document.title = `[TEST] ${document.title}`;
+  }
+
+  if (!existingOverlay && document.body) {
+    const overlay = document.createElement('div');
+    overlay.id = 'envTestWatermarkOverlay';
+    overlay.setAttribute('aria-hidden', 'true');
+    overlay.innerHTML = `
+      <div class="env-test-big-stamp">
+        <span class="env-test-big-stamp-main">TEST</span>
+        <span class="env-test-big-stamp-sub">ENVIRONNEMENT D'ESSAI</span>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+  }
+
+  if (!existingPill && document.body) {
+    const pill = document.createElement('div');
+    pill.id = 'envTestCornerPill';
+    pill.className = 'env-test-corner-pill';
+    pill.setAttribute('aria-hidden', 'true');
+    pill.innerHTML = `<i class="fa-solid fa-flask"></i> MODE TEST`;
+    document.body.appendChild(pill);
+  }
+}
+
 async function bootstrapSession() {
   try {
+    applyAppEnvironmentStamp(document.body?.dataset?.appEnv || '');
     const res = await fetch('/api/auth/me', { credentials: 'same-origin' });
     const data = await res.json();
 
@@ -612,6 +656,7 @@ async function bootstrapSession() {
     }
 
     appEnvironment = (data && data.environment) ? data.environment : 'production';
+    applyAppEnvironmentStamp(appEnvironment);
     const envBadge = document.getElementById('loginEnvBadge');
     if (envBadge) {
       envBadge.style.display = appEnvironment === 'test' ? 'inline-flex' : 'none';
@@ -2209,12 +2254,31 @@ function findProductRecord(productIdOrObj, fallbackName = '') {
   return null;
 }
 
-function renderProductLink(productIdOrObj, fallbackName = '-') {
+function getProductRefCode(productIdOrObj, fallbackCode = '') {
+  if (productIdOrObj && typeof productIdOrObj === 'object') {
+    const direct = String(productIdOrObj.code || productIdOrObj.code_reference || productIdOrObj.reference || '').trim();
+    if (direct) return direct;
+  }
+  if (fallbackCode && String(fallbackCode).trim()) return String(fallbackCode).trim();
+  const found = findProductRecord(productIdOrObj, '');
+  return found && found.code ? String(found.code).trim() : '';
+}
+
+function renderProductRefBadge(code) {
+  const clean = String(code || '').trim();
+  if (!clean) return '';
+  return ` <span class="article-ref-tag" title="Référence article">${escapeDialogHtml(clean)}</span>`;
+}
+
+function renderProductLink(productIdOrObj, fallbackName = '-', opts = {}) {
   const displayName = (productIdOrObj && typeof productIdOrObj === 'object' ? productIdOrObj.name : '') || fallbackName || '-';
   const found = findProductRecord(productIdOrObj, displayName);
-  if (!found) return `<strong>${escapeDialogHtml(displayName)}</strong>`;
+  const showRef = !(opts && opts.showRef === false);
+  const refCode = showRef ? getProductRefCode(productIdOrObj, (found && found.code) || (opts && opts.code) || '') : '';
+  const refHtml = refCode ? renderProductRefBadge(refCode) : '';
+  if (!found) return `<strong>${escapeDialogHtml(displayName)}</strong>${refHtml}`;
   const archBadge = found.archived ? ' <span class="status-pill gray" style="font-size:9.5px; padding:1px 5px; margin-left:3px;">Archivé</span>' : '';
-  return `<a href="#article-detail?id=${encodeURIComponent(found.id)}" class="entity-inline-link" onclick="event.stopPropagation(); navigateTo('article-detail', { id: '${found.id}' }); return false;" title="Ouvrir la fiche article de ${escapeDialogHtml(found.name)}">${escapeDialogHtml(displayName)}</a>${archBadge}`;
+  return `<a href="#article-detail?id=${encodeURIComponent(found.id)}" class="entity-inline-link" onclick="event.stopPropagation(); navigateTo('article-detail', { id: '${found.id}' }); return false;" title="Ouvrir la fiche article de ${escapeDialogHtml(found.name)}">${escapeDialogHtml(displayName)}</a>${refHtml}${archBadge}`;
 }
 
 function findSaleRecord(saleIdOrObj, fallbackInvoice = '') {
@@ -2676,7 +2740,7 @@ const stockTableCtrl = createTableController({
           <div style="display:flex; align-items:center; gap:8px;">
             ${p.photo_url ? `<img src="${p.photo_url}" class="prod-thumb-sm" alt="" onclick="event.stopPropagation(); openProductPhotoLightbox('${p.photo_url}', '${String(p.name || '').replace(/'/g, "\\'")}')" title="Agrandir la photo" style="cursor:zoom-in;">` : ''}
             <div>
-              ${renderProductLink(p, p.name)}
+              ${renderProductLink(p, p.name, { showRef: false })}
               <span style="display:inline-block; margin-left:6px; font-size:9.5px; font-weight:600; padding:1px 6px; border-radius:999px; vertical-align:middle; ${isManual ? 'background:#ecfdf5; color:#047857; border:1px solid #a7f3d0;' : 'background:#f1f5f9; color:#64748b; border:1px solid #e2e8f0;'}" title="${isManual ? 'Article ajouté manuellement' : 'Article issu du catalogue initial'}">${isManual ? 'Manuel' : 'Initial'}</span>
               ${p.tile_origin ? `<span style="display:inline-block; margin-left:4px; font-size:9.5px; font-weight:700; padding:1px 6px; border-radius:999px; background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe;">${escapeDialogHtml(p.tile_origin)}</span>` : ''}
             </div>
@@ -5060,8 +5124,32 @@ async function loadClients() {
   }
 }
 
+function getDefaultDummyClient() {
+  const existing = (clientsList || []).find(c => c && (c.is_default || c.id === 'CLI-001'));
+  if (existing) return existing;
+  return {
+    id: 'CLI-001',
+    name: 'Client Comptoir (Anonyme)',
+    phone: '',
+    city: 'Douala',
+    address: 'Comptoir',
+    credit_limit: 0,
+    solde: 0,
+    is_default: true
+  };
+}
+
+function isDummyDefaultClientObj(c) {
+  if (!c) return true;
+  if (typeof c === 'string') return !c || c === 'CLI-001' || c === 'CLI-COMPTOIR';
+  return Boolean(c.is_default || c.id === 'CLI-001' || c.id === 'CLI-COMPTOIR');
+}
+
 function resolveSelectedBuyerObject(rawVal) {
   const val = String(rawVal || '').trim();
+  if (!val || val === 'CLI-001' || val === 'CLI-COMPTOIR') {
+    return getDefaultDummyClient();
+  }
   if (val.startsWith('SUP:')) {
     const supId = val.slice(4);
     const sup = (suppliersList || []).find(s => s.id === supId);
@@ -5092,7 +5180,7 @@ function resolveSelectedBuyerObject(rawVal) {
       };
     }
   }
-  return (clientsList || []).find(c => c.id === val) || null;
+  return (clientsList || []).find(c => c.id === val) || getDefaultDummyClient();
 }
 
 function populateClientSelects() {
@@ -5101,25 +5189,37 @@ function populateClientSelects() {
   const linkedSupplierIds = new Set((clientsList || []).map(c => c.linked_supplier_id).filter(Boolean));
   const linkedCommIds = new Set((clientsList || []).map(c => c.linked_commercial_id).filter(Boolean));
 
+  const dummyClient = getDefaultDummyClient();
+  const namedClients = (clientsList || []).filter(c => c && !c.is_default && c.id !== 'CLI-001');
+
   selects.forEach(id => {
     const el = document.getElementById(id);
     if (!el) return;
     const currentVal = el.value;
     el.innerHTML = '';
 
-    if (id === 'quoteClientSelect') {
-      const defaultOpt = document.createElement('option');
-      defaultOpt.value = '';
-      defaultOpt.innerText = '-- Choisir un client existant ou + Nouveau Client --';
-      el.appendChild(defaultOpt);
+    const isCreditOnlySelect = (id === 'advanceSaleClientSelect' || id === 'creditClientSelect' || id === 'orderClientSelect');
+
+    if (isCreditOnlySelect) {
+      const placeholderOpt = document.createElement('option');
+      placeholderOpt.value = '';
+      placeholderOpt.innerText = '-- Choisir un client nominatif ou + Nouveau Client --';
+      el.appendChild(placeholderOpt);
+    } else {
+      // Client par défaut (anonyme / de passage) toujours en première position sur Vendre & Devis
+      const dummyOpt = document.createElement('option');
+      dummyOpt.value = dummyClient.id || 'CLI-001';
+      dummyOpt.innerText = `👤 ${dummyClient.name || 'Client Comptoir (Anonyme)'} — par défaut`;
+      dummyOpt.dataset.search = `${dummyClient.name || ''} client comptoir anonyme passage par defaut dummy sans nom`;
+      el.appendChild(dummyOpt);
     }
 
     const includeAllContacts = (id === 'posClientSelect' || id === 'creditClientSelect' || id === 'advanceSaleClientSelect' || id === 'quoteClientSelect');
 
-    // Groupe 1 : Clients enregistrés
+    // Groupe 1 : Clients enregistrés (nominatifs)
     const grpClients = document.createElement('optgroup');
     grpClients.label = '👥 Clients enregistrés';
-    (clientsList || []).forEach(c => {
+    namedClients.forEach(c => {
       const opt = document.createElement('option');
       opt.value = c.id;
       const phonePart = c.phone ? ` — ${c.phone}` : '';
@@ -5175,6 +5275,7 @@ function populateClientSelects() {
     } else if (el.options.length > 0) {
       el.value = el.options[0].value;
     }
+    el.dispatchEvent(new Event('change', { bubbles: false }));
   });
   if (typeof populatePosReferralClients === 'function') populatePosReferralClients();
 }
@@ -5209,6 +5310,7 @@ function renderClientsTable(list) {
     tr.innerHTML = `
       <td>
         ${renderClientLink(c, c.name)}
+        ${(c.is_default || c.id === 'CLI-001') ? `<span class="badge" style="background:#e0f2fe; color:#0369a1; border:1px solid #bae6fd; font-size:10px; font-weight:700; margin-left:6px;">Par défaut (Anonyme)</span>` : ''}
         ${promoCode ? `<span class="badge" style="${linkedComm ? 'background:#fef3c7; color:#b45309; border:1px solid #f59e0b;' : 'background:#f1f5f9; color:#334155; border:1px solid #cbd5e1;'} font-size:10px; font-weight:700; margin-left:6px; font-family:monospace;">${linkedComm ? '⭐ ' : 'Code: '}${promoCode}</span>` : ''}
         <br>
         <small style="color:#64748b;">
@@ -5691,7 +5793,7 @@ function renderPosCatalog(products) {
             ${p.photo_url ? `<img src="${p.photo_url}" class="prod-thumb-sm" alt="" onclick="event.stopPropagation(); openProductPhotoLightbox('${p.photo_url}', '${String(p.name || '').replace(/'/g, "\\'")}')" style="cursor:zoom-in; width:34px; height:34px;">` : ''}
             <div style="min-width:0; flex:1;">
               <div style="display:block; line-height:1.2; font-size:12.8px;">${renderProductLink(p, p.name)}${inCartBadge}</div>
-              <small style="color:#64748b; font-size:10.5px; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeDialogHtml(p.code)}${specTxt ? ' • ' + escapeDialogHtml(specTxt) : ''}${isTile ? ' • ' + formatM2Value(m2Factor) + ' m²/ctn' : ''}${p.tile_origin ? ' • ' + escapeDialogHtml(p.tile_origin) : ''}</small>
+              ${(specTxt || isTile || p.tile_origin) ? `<small style="color:#64748b; font-size:10.5px; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${[specTxt, isTile ? `${formatM2Value(m2Factor)} m²/ctn` : '', p.tile_origin || ''].filter(Boolean).map(escapeDialogHtml).join(' • ')}</small>` : ''}
             </div>
           </div>
           <span class="pos-mobile-stock-inline">${stockBadge}</span>
@@ -5979,6 +6081,7 @@ function switchPosCartSession(sessionId) {
     } else {
       sel.selectedIndex = 0;
     }
+    sel.dispatchEvent(new Event('change', { bubbles: false }));
   }
 
   savePosCartSessionsToStorage();
@@ -6314,6 +6417,7 @@ function clearPosCart() {
     if (sel) {
       if (next.clientId && [...sel.options].some(o => o.value === next.clientId)) sel.value = next.clientId;
       else if ([...sel.options].some(o => o.value === 'CLI-001')) sel.value = 'CLI-001';
+      sel.dispatchEvent(new Event('change', { bubbles: false }));
     }
     savePosCartSessionsToStorage();
   } else {
@@ -6324,7 +6428,10 @@ function clearPosCart() {
     sess.discount = 0;
     sess.discountMotif = '';
     const sel = document.getElementById('posClientSelect');
-    if (sel && [...sel.options].some(o => o.value === 'CLI-001')) sel.value = 'CLI-001';
+    if (sel && [...sel.options].some(o => o.value === 'CLI-001')) {
+      sel.value = 'CLI-001';
+      sel.dispatchEvent(new Event('change', { bubbles: false }));
+    }
     savePosCartSessionsToStorage();
   }
 
@@ -6582,7 +6689,7 @@ function renderPosCart(triggerBump = false) {
     const tr = document.createElement('tr');
     tr.innerHTML = `
       <td>
-        <div style="display:block; line-height:1.25;">${renderProductLink(it.product_id, it.name)}</div>
+        <div style="display:block; line-height:1.25;">${renderProductLink(it, it.name)}</div>
         ${!it.is_prestation ? `
           <div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:4px; align-items:center;">
             ${manquant > 0 ? `
@@ -6933,8 +7040,10 @@ function openCreditConfirmModal(totalNet, received) {
   const posClientVal = document.getElementById('posClientSelect')?.value || '';
   const credClientSel = document.getElementById('advanceSaleClientSelect');
   if (credClientSel) {
-    if (posClientVal && Array.from(credClientSel.options).some(o => o.value === posClientVal)) {
+    if (posClientVal && !isDummyDefaultClientObj(posClientVal) && Array.from(credClientSel.options).some(o => o.value === posClientVal)) {
       credClientSel.value = posClientVal;
+    } else {
+      credClientSel.value = '';
     }
     credClientSel.dispatchEvent(new Event('change', { bubbles: true }));
   }
@@ -7526,19 +7635,20 @@ function populateProductSelects() {
   if (elEntry) elEntry.innerHTML = '';
 
   getActiveProducts().forEach(p => {
+    const codePart = p.code ? ` [${p.code}]` : '';
     const opt = document.createElement('option');
     opt.value = p.id;
-    opt.innerText = `${p.name} (${p.format || p.epaisseur || ''}) — ${Number(p.prix_vente_ttc).toLocaleString()} F`;
+    opt.innerText = `${p.name}${codePart} (${p.format || p.epaisseur || ''}) — ${Number(p.prix_vente_ttc).toLocaleString()} F`;
     if (el) el.appendChild(opt);
 
     const opt2 = document.createElement('option');
     opt2.value = p.id;
-    opt2.innerText = `${p.name} [Stock: ${p.stock_actuel} ${p.unite_stock}]`;
+    opt2.innerText = `${p.name}${codePart} [Stock: ${p.stock_actuel} ${p.unite_stock}]`;
     if (elLoss) elLoss.appendChild(opt2);
 
     const opt3 = document.createElement('option');
     opt3.value = p.id;
-    opt3.innerText = `${p.name} (${p.code}) — Actuel: ${p.stock_actuel} ${p.unite_stock}`;
+    opt3.innerText = `${p.name}${codePart} — Actuel: ${p.stock_actuel} ${p.unite_stock}`;
     if (elEntry) elEntry.appendChild(opt3);
   });
 }
@@ -7579,7 +7689,7 @@ function renderModalOrderItems() {
 
     const tr = document.createElement('tr');
     tr.innerHTML = `
-      <td><strong>${it.name}</strong></td>
+      <td><strong>${escapeDialogHtml(it.name)}</strong>${renderProductRefBadge(getProductRefCode(it))}</td>
       <td>${it.quantite} ${it.unite_vente}</td>
       <td>${Number(it.prix_unitaire_ttc).toLocaleString()} F</td>
       <td><strong>${Number(lineTotal).toLocaleString()} F</strong></td>
@@ -9505,7 +9615,7 @@ function closeNewQuoteModal() {
 function onQuoteClientChange() {
   const selId = document.getElementById('quoteClientSelect').value;
   if (!selId) return;
-  const c = clientsList.find(cl => cl.id === selId);
+  const c = resolveSelectedBuyerObject(selId);
   if (c) {
     document.getElementById('quoteClientName').value = c.name;
     document.getElementById('quoteClientPhone').value = c.phone || '';
@@ -9615,7 +9725,7 @@ function renderQuoteItemsTable() {
     const tr = document.createElement('tr');
     const lineTotal = Number(it.prix_unitaire_ht) * Number(it.quantite);
     tr.innerHTML = `
-      <td><strong>${it.name}</strong></td>
+      <td><strong>${escapeDialogHtml(it.name)}</strong>${renderProductRefBadge(getProductRefCode(it))}</td>
       <td>${it.format || '-'}</td>
       <td>${it.quantite} ${it.unite_vente || ''}</td>
       <td style="text-align:right;">${Number(it.prix_unitaire_ht).toLocaleString()} F</td>
@@ -11448,7 +11558,15 @@ let activePrintAutoStampKey = 'PAYE_LIVRE';
 function buildInvoiceStampHtml(stampKey, compName) {
   const companyLabel = escapeDialogHtml((compName || 'GRUND MATERIALS').toUpperCase());
   const resolvedKey = stampKey === 'auto' ? activePrintAutoStampKey : stampKey;
-  if (!resolvedKey || resolvedKey === 'NONE') return '';
+  const testStampHtml = (String(appEnvironment || '').toLowerCase() === 'test')
+    ? `
+      <div class="inv-stamp stamp-test-specimen">
+        <div class="inv-stamp-company">ENVIRONNEMENT TEST</div>
+        <div class="inv-stamp-label">SPÉCIMEN • TEST</div>
+      </div>
+    `
+    : '';
+  if (!resolvedKey || resolvedKey === 'NONE') return testStampHtml;
 
   const map = {
     NON_LIVRE: { label: 'NON LIVRÉ', cls: '' },
@@ -11462,6 +11580,7 @@ function buildInvoiceStampHtml(stampKey, compName) {
       <div class="inv-stamp-company">${companyLabel}</div>
       <div class="inv-stamp-label">${cfg.label}</div>
     </div>
+    ${testStampHtml}
   `;
 }
 
@@ -11561,14 +11680,15 @@ function viewPrintReceipt(type, dataOrId) {
                 const m2F = getStoredSaleItemM2Factor(it);
                 const surfTot = isTileM2 ? Math.round(qty * m2F * 100) / 100 : 0;
                 const lineTotal = Number(it.total_ttc) || Math.round(pu * qty * m2F);
-                const subInfo = [it.format, isTileM2 ? `${formatM2Value(m2F)} m²/ctn` : '', it.code].filter(Boolean).join(' • ');
+                const refCode = getProductRefCode(it);
+                const subInfo = [it.format, isTileM2 ? `${formatM2Value(m2F)} m²/ctn` : ''].filter(Boolean).join(' • ');
                 const backorderNote = (Number(it.quantite_a_commander) > 0)
                   ? `<div style="font-size:10.5px; color:#1d4ed8; font-weight:700; margin-top:2px;">À livrer / Commande : ${Number(it.quantite_a_commander)} ${escapeDialogHtml(it.unite_vente || '')}</div>`
                   : '';
                 return `
                   <tr>
                     <td>
-                      <strong>${escapeDialogHtml(it.name || '')}</strong>
+                      <strong>${escapeDialogHtml(it.name || '')}</strong>${refCode ? ` <span style="font-family:monospace; font-size:10.5px; color:#475569; background:#f1f5f9; border:1px solid #cbd5e1; border-radius:3px; padding:0 4px; margin-left:4px;">${escapeDialogHtml(refCode)}</span>` : ''}
                       ${subInfo ? `<div style="font-size:11px; color:#475569;">${escapeDialogHtml(subInfo)}</div>` : ''}
                       ${backorderNote}
                     </td>
@@ -11702,14 +11822,17 @@ function viewPrintReceipt(type, dataOrId) {
               </tr>
             </thead>
             <tbody>
-              ${(order.items || []).map(it => `
+              ${(order.items || []).map(it => {
+                const refCode = getProductRefCode(it);
+                return `
                 <tr>
-                  <td><strong>${escapeDialogHtml(it.name || '')}</strong> ${it.format ? `<span style="color:#475569;">(${escapeDialogHtml(it.format)})</span>` : ''}</td>
+                  <td><strong>${escapeDialogHtml(it.name || '')}</strong>${refCode ? ` <span style="font-family:monospace; font-size:10.5px; color:#475569; background:#f1f5f9; border:1px solid #cbd5e1; border-radius:3px; padding:0 4px; margin-left:4px;">${escapeDialogHtml(refCode)}</span>` : ''} ${it.format ? `<span style="color:#475569;">(${escapeDialogHtml(it.format)})</span>` : ''}</td>
                   <td style="text-align:center; font-weight:700;">${it.quantite} ${escapeDialogHtml(it.unite_vente || '')}</td>
                   <td style="text-align:right;">${Number(it.prix_unitaire_ttc).toLocaleString('fr-FR')}</td>
                   <td style="text-align:right;"><strong>${Number(it.prix_unitaire_ttc * it.quantite).toLocaleString('fr-FR')}</strong></td>
                 </tr>
-              `).join('')}
+              `;
+              }).join('')}
             </tbody>
           </table>
         </div>
@@ -11813,14 +11936,17 @@ function viewPrintReceipt(type, dataOrId) {
               </tr>
             </thead>
             <tbody>
-              ${(order.items || []).map(it => `
+              ${(order.items || []).map(it => {
+                const refCode = getProductRefCode(it);
+                return `
                 <tr>
-                  <td><strong>${escapeDialogHtml(it.name || '')}</strong></td>
+                  <td><strong>${escapeDialogHtml(it.name || '')}</strong>${refCode ? ` <span style="font-family:monospace; font-size:10.5px; color:#475569; background:#f1f5f9; border:1px solid #cbd5e1; border-radius:3px; padding:0 4px; margin-left:4px;">${escapeDialogHtml(refCode)}</span>` : ''}</td>
                   <td style="text-align:center; font-weight:700;">${it.quantite} ${escapeDialogHtml(it.unite_vente || '')}</td>
                   <td style="text-align:right;">${Number(it.prix_unitaire_ttc).toLocaleString('fr-FR')}</td>
                   <td style="text-align:right;"><strong>${Number(it.prix_unitaire_ttc * it.quantite).toLocaleString('fr-FR')}</strong></td>
                 </tr>
-              `).join('')}
+              `;
+              }).join('')}
             </tbody>
           </table>
         </div>
@@ -11910,11 +12036,12 @@ function viewPrintReceipt(type, dataOrId) {
               ${(quote.items || []).map(it => {
                 const pu = Number(it.prix_unitaire_ttc || Math.round((Number(it.prix_unitaire_ht) || 0) * 1.1925));
                 const qty = Number(it.quantite) || 0;
+                const refCode = getProductRefCode(it);
                 return `
                   <tr>
                     <td>
-                      <strong>${escapeDialogHtml(it.name || it.designation || '')}</strong>
-                      ${(it.format || it.code) ? `<div style="font-size:11px; color:#475569;">${escapeDialogHtml([it.format, it.code].filter(Boolean).join(' • '))}</div>` : ''}
+                      <strong>${escapeDialogHtml(it.name || it.designation || '')}</strong>${refCode ? ` <span style="font-family:monospace; font-size:10.5px; color:#475569; background:#f1f5f9; border:1px solid #cbd5e1; border-radius:3px; padding:0 4px; margin-left:4px;">${escapeDialogHtml(refCode)}</span>` : ''}
+                      ${it.format ? `<div style="font-size:11px; color:#475569;">${escapeDialogHtml(it.format)}</div>` : ''}
                     </td>
                     <td style="text-align:center; font-weight:700;">${qty} ${escapeDialogHtml(it.unite_vente || '')}</td>
                     <td style="text-align:right;">${pu.toLocaleString('fr-FR')}</td>
@@ -13330,7 +13457,7 @@ function renderSupOrderItemsTable() {
         <td>
           <select class="form-control" style="font-size:12px;" onchange="onSupOrderItemProdChange(${idx}, this.value)">
             ${selectableProds.map(p => `
-              <option value="${p.id}" ${p.id === item.product_id ? 'selected' : ''}>${p.name} (PUMP: ${p.pump || p.prix_achat_ht || 0} F)</option>
+              <option value="${p.id}" ${p.id === item.product_id ? 'selected' : ''}>${p.name}${p.code ? ` [${p.code}]` : ''} (PUMP: ${p.pump || p.prix_achat_ht || 0} F)</option>
             `).join('')}
           </select>
         </td>
@@ -14197,7 +14324,7 @@ function openSupplierDetailPage(supplierId, pushHash = true) {
       tbodyArticles.innerHTML = supplierProducts.map(p => `
         <tr class="clickable-detail-row" ondblclick="navigateTo('article-detail', { id: '${p.id}' })" title="Double-cliquer pour ouvrir la fiche de l'article">
           <td><strong style="color:#0284c7; font-family:monospace;">${p.code || p.id}</strong></td>
-          <td>${renderProductLink(p, p.name)}<br><small style="color:#64748b;">${p.matiere || p.type || 'Standard'} • ${p.epaisseur || ''}</small></td>
+          <td>${renderProductLink(p, p.name, { showRef: false })}<br><small style="color:#64748b;">${p.matiere || p.type || 'Standard'} • ${p.epaisseur || ''}</small></td>
           <td><span class="badge" style="background:#f1f5f9; color:#334155;">${(p.unite_vente || 'ML').toUpperCase()}</span></td>
           <td style="text-align:right; font-weight:700; color:#1e3a8a;">${Number(p.prix_achat_ht || p.dernier_prix_achat || 0).toLocaleString()} FCFA</td>
           <td style="text-align:right; color:#0284c7; font-weight:700;">${Number(p.prix_vente_gros_ttc || (p.prix_vente_ht ? p.prix_vente_ht * 1.1 : 0)).toLocaleString()} FCFA</td>
@@ -14227,7 +14354,7 @@ function openSupplierDetailPage(supplierId, pushHash = true) {
         <tr>
           <td><strong style="color:#1e3a8a;">${o.order_number || o.id}</strong></td>
           <td>${o.date ? new Date(o.date).toLocaleDateString('fr-FR') : '-'}</td>
-          <td><small>${(o.items || []).map(it => it.name).join(', ') || 'Articles de toiture'}</small></td>
+          <td><small>${(o.items || o.articles || []).map(it => renderProductLink(it, it.name)).join(', ') || 'Articles de toiture'}</small></td>
           <td style="text-align:right; font-weight:700;">${Number(o.total_ttc || o.total_ht || 0).toLocaleString()} FCFA</td>
           <td style="text-align:center;"><span class="status-pill ${o.status === 'RECUS' ? 'green' : 'amber'}">${o.status || 'EN ATTENTE'}</span></td>
           <td style="text-align:center;">
@@ -15486,7 +15613,8 @@ function buildWaCatalogText(selectedProducts, contactName = '') {
         const q = Number(p.stock_actuel) || 0;
         parts.push(q > 0 ? `Dispo (${q} ${p.unite_vente || ''})`.trim() : 'Sur commande');
       }
-      lines.push(`• *${p.name}*${originTxt}${fmtTxt}${parts.length ? ' | ' + parts.join(' • ') : ''}`);
+      const refPart = p.code ? ` [${p.code}]` : '';
+      lines.push(`• *${p.name}*${refPart}${originTxt}${fmtTxt}${parts.length ? ' | ' + parts.join(' • ') : ''}`);
     });
     lines.push('');
   });
@@ -17756,8 +17884,8 @@ function renderSaleDetailPage(sale, linkedOrders = []) {
             <input type="checkbox" class="sale-detail-item-cb" value="${idx}" ${isDelivered ? 'disabled' : ''}>
           </td>
           <td>
-            ${renderProductLink(it.product_id, it.name)}
-            ${(it.format || it.code || isTileM2) ? `<div style="font-size:11px; color:#64748b;">${escapeDialogHtml([it.format, isTileM2 ? `${formatM2Value(m2F)} m²/ctn` : '', it.code].filter(Boolean).join(' • '))}</div>` : ''}
+            ${renderProductLink(it, it.name)}
+            ${(it.format || isTileM2) ? `<div style="font-size:11px; color:#64748b;">${escapeDialogHtml([it.format, isTileM2 ? `${formatM2Value(m2F)} m²/ctn` : ''].filter(Boolean).join(' • '))}</div>` : ''}
           </td>
           <td style="text-align:center;">
             <strong>${qty}</strong> ${escapeDialogHtml(it.unite_vente || (isTileM2 ? 'carton' : ''))}
@@ -18062,7 +18190,10 @@ async function sendSaleWhatsAppReminder(kind = 'payment', overrideSaleId = null)
       `Vous pouvez passer solder le reliquat quand vous le souhaitez à notre boutique (${site}) ou par Mobile Money.\n` +
       `Merci pour votre confiance !`;
   } else {
-    const itemsList = (sale.items || []).map(it => `• ${it.name} (×${it.quantite} ${it.unite_vente || ''})`).join('\n');
+    const itemsList = (sale.items || []).map(it => {
+    const ref = getProductRefCode(it);
+    return `• ${it.name}${ref ? ` [${ref}]` : ''} (×${it.quantite} ${it.unite_vente || ''})`;
+  }).join('\n');
     msg = `Bonjour ${clientName},\n\n` +
       `Bonne nouvelle ! Votre commande (Facture *${sale.invoice_number}*) est *PRÊTE* et disponible pour récupération chez *${compName}*.\n\n` +
       `${itemsList}\n\n` +
@@ -18226,7 +18357,7 @@ function renderPostSaleDispatchRows() {
           <input type="checkbox" ${row.checked ? 'checked' : ''} ${row.alreadyOrdered ? 'disabled' : ''} onchange="onDispatchRowToggle(${idx}, this.checked)">
         </td>
         <td>
-          <strong>${escapeDialogHtml(row.name)}</strong>
+          <strong>${escapeDialogHtml(row.name)}</strong>${renderProductRefBadge(getProductRefCode(row))}
           ${(row.format || row.is_tile_m2) ? `<div style="font-size:11px; color:#64748b;">${escapeDialogHtml([row.format, row.is_tile_m2 ? `${formatM2Value(m2F)} m²/ctn` : ''].filter(Boolean).join(' • '))}</div>` : ''}
           ${row.alreadyOrdered ? '<span class="status-pill blue" style="font-size:10px;">Déjà commandé</span>' : ''}
         </td>
@@ -18548,7 +18679,7 @@ function renderEditSaleItems() {
     return `
       <tr>
         <td>
-          <strong>${escapeDialogHtml(r.name)}</strong>
+          <strong>${escapeDialogHtml(r.name)}</strong>${renderProductRefBadge(getProductRefCode(r))}
           ${(r.format || r.is_tile_m2) ? `<div style="font-size:10.5px; color:#64748b;">${escapeDialogHtml([r.format, r.is_tile_m2 ? `${formatM2Value(m2F)} m²/ctn` : ''].filter(Boolean).join(' • '))}</div>` : ''}
         </td>
         <td style="text-align:center;">
@@ -18735,7 +18866,7 @@ function renderEditSupOrderItems() {
     return `
       <tr>
         <td>
-          <strong>${escapeDialogHtml(a.name || 'Article')}</strong>
+          <strong>${escapeDialogHtml(a.name || 'Article')}</strong>${renderProductRefBadge(getProductRefCode(a))}
           ${a.is_tile_m2 ? `<div style="font-size:10px; color:#64748b;">${formatM2Value(m2F)} m²/ctn</div>` : ''}
         </td>
         <td style="text-align:center;">
@@ -19003,7 +19134,7 @@ function renderSaleCommModalRows() {
     return `
       <tr>
         <td>
-          <strong>${escapeDialogHtml(r.name)}</strong>
+          <strong>${escapeDialogHtml(r.name)}</strong>${renderProductRefBadge(getProductRefCode(r))}
           ${r.format ? `<div style="font-size:10.5px; color:#64748b;">${escapeDialogHtml(r.format)}</div>` : ''}
         </td>
         <td style="text-align:center;"><strong>${r.quantite}</strong> ${escapeDialogHtml(r.unite_vente || '')}</td>
