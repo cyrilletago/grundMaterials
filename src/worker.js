@@ -94,7 +94,31 @@ export default {
   async fetch(request, env, _ctx) {
     const url = new URL(request.url);
     const method = request.method.toUpperCase();
-    const corsHeaders = getCorsHeaders(request);
+    const isLocalHost = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+
+    // 0. Forcer HTTPS (redirection 301 permanente pour éviter tout accès HTTP non sécurisé sur iPhone/Safari)
+    if (!isLocalHost && url.protocol === 'http:') {
+      const httpsUrl = new URL(request.url);
+      httpsUrl.protocol = 'https:';
+      return new Response(null, {
+        status: 301,
+        headers: {
+          'Location': httpsUrl.toString(),
+          'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+          'Cache-Control': 'no-cache'
+        }
+      });
+    }
+
+    const securityHeaders = isLocalHost
+      ? { 'X-Content-Type-Options': 'nosniff' }
+      : {
+          'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+          'X-Content-Type-Options': 'nosniff',
+          'Referrer-Policy': 'strict-origin-when-cross-origin',
+          'Content-Security-Policy': 'upgrade-insecure-requests'
+        };
+    const corsHeaders = { ...getCorsHeaders(request), ...securityHeaders };
 
     // 1. Préflight CORS
     if (method === 'OPTIONS') {
@@ -241,19 +265,16 @@ export default {
     // 3. Fichiers statiques (public/index.html, css, js, PWA manifest & sw.js) servis par Workers Assets
     if (env.ASSETS) {
       const assetRes = await env.ASSETS.fetch(request);
+      const headers = new Headers(assetRes.headers);
+      Object.entries(securityHeaders).forEach(([k, v]) => headers.set(k, v));
       if (url.pathname === '/sw.js') {
-        const headers = new Headers(assetRes.headers);
         headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
         headers.set('Service-Worker-Allowed', '/');
-        return new Response(assetRes.body, { status: assetRes.status, statusText: assetRes.statusText, headers });
-      }
-      if (url.pathname === '/manifest.webmanifest') {
-        const headers = new Headers(assetRes.headers);
+      } else if (url.pathname === '/manifest.webmanifest') {
         headers.set('Content-Type', 'application/manifest+json; charset=utf-8');
         headers.set('Cache-Control', 'no-cache');
-        return new Response(assetRes.body, { status: assetRes.status, statusText: assetRes.statusText, headers });
       }
-      return assetRes;
+      return new Response(assetRes.body, { status: assetRes.status, statusText: assetRes.statusText, headers });
     }
 
     return new Response('GRUND MATERIALS Worker actif — assets non configurés.', { status: 404 });
