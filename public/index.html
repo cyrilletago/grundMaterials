@@ -410,7 +410,7 @@
                   <tr>
                     <th style="width:39%;">Article &amp; Format</th>
                     <th style="width:13%;">Stock</th>
-                    <th style="width:34%;">Qté &amp; Prix Négocié (FCFA)</th>
+                    <th style="width:34%;">Qté (carton/u) &amp; Prix (F/m² ou u)</th>
                     <th style="width:14%; text-align:center;">Action</th>
                   </tr>
                 </thead>
@@ -473,9 +473,9 @@
                   <thead>
                     <tr>
                       <th>Article</th>
-                      <th style="width:66px;">Qté</th>
-                      <th style="width:120px;">Prix Final (F)</th>
-                      <th style="width:118px; text-align:right;">Total</th>
+                      <th style="width:78px;">Qté (ctn/u)</th>
+                      <th style="width:128px;">Prix (F/m² ou u)</th>
+                      <th style="width:120px; text-align:right;">Total</th>
                     </tr>
                   </thead>
                   <tbody id="tbodyPosCart">
@@ -2670,12 +2670,12 @@
     <section id="tab-dashboard" class="tab-pane">
       <div class="screen-header">
         <div>
-          <h2>📊 Tableau de Bord Exécutif & Contrôle Financier</h2>
-          <p>Supervision en temps réel pour l'associé à l'étranger et les gérants.</p>
+          <h2>📊 Tableau de Bord Exécutif &amp; Pilotage Financier</h2>
+          <p>Vision holistique des ventes, marges réelles, dépenses, charges et résultat net (100% FCFA).</p>
         </div>
-        <div style="display:flex; gap:8px; align-items:center;">
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
           <button class="btn btn-sm btn-outline-primary" onclick="openFeatureGuideModal('dashboard')" title="Comprendre le tableau de bord">
-            <i class="fa-solid fa-circle-question"></i> Guide & Explication
+            <i class="fa-solid fa-circle-question"></i> Guide &amp; Explication
           </button>
           <button class="btn btn-sm btn-secondary" onclick="loadDashboard()">
             <i class="fa-solid fa-arrows-rotate"></i> Actualiser
@@ -2683,47 +2683,159 @@
         </div>
       </div>
 
-      <!-- KPIs Cards -->
-      <div class="kpi-grid">
-        <div class="kpi-card green">
-          <div class="kpi-title">Chiffre d'Affaires du Jour</div>
-          <div class="kpi-value" id="kpiCaJour">0 FCFA</div>
-          <div class="kpi-sub">Ventes encaissées aujourd'hui</div>
+      <!-- Barre de sélection de période (Aujourd'hui / 7j / Mois / Année / Cumul Global / Personnalisé) -->
+      <div class="card dash-period-bar" style="padding:12px 14px; margin-bottom:14px;">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+          <div class="dash-period-pills" id="dashPeriodPills">
+            <button type="button" class="dash-period-pill" data-period="today" onclick="setDashboardPeriod('today')">Aujourd'hui</button>
+            <button type="button" class="dash-period-pill" data-period="7d" onclick="setDashboardPeriod('7d')">7 jours</button>
+            <button type="button" class="dash-period-pill" data-period="month" onclick="setDashboardPeriod('month')">Ce mois</button>
+            <button type="button" class="dash-period-pill" data-period="year" onclick="setDashboardPeriod('year')">Cette année</button>
+            <button type="button" class="dash-period-pill active" data-period="all" onclick="setDashboardPeriod('all')">Tout (Cumul global)</button>
+          </div>
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+            <input type="date" id="dashCustomFrom" class="form-control" style="width:136px; padding:4px 8px; font-size:12px;" title="Date de début">
+            <span style="font-size:12px; color:#64748b;">au</span>
+            <input type="date" id="dashCustomTo" class="form-control" style="width:136px; padding:4px 8px; font-size:12px;" title="Date de fin">
+            <button type="button" class="btn btn-sm btn-primary" onclick="applyDashboardCustomDates()" style="padding:5px 10px; font-size:12px;">
+              <i class="fa-solid fa-filter"></i> Filtrer
+            </button>
+          </div>
         </div>
-        <div class="kpi-card blue">
-          <div class="kpi-title">Chiffre d'Affaires du Mois</div>
-          <div class="kpi-value" id="kpiCaMois">0 FCFA</div>
-          <div class="kpi-sub">Cumul mensuel (FCFA)</div>
-        </div>
-        <div class="kpi-card amber">
-          <div class="kpi-title">Acomptes / Avances en Cours</div>
-          <div class="kpi-value" id="kpiAcomptesEnCours">0 FCFA</div>
-          <div class="kpi-sub">Fonds clients en dépôt</div>
-        </div>
-        <div class="kpi-card purple">
-          <div class="kpi-title">Valeur Stock Immobilisé</div>
-          <div class="kpi-value" id="kpiValeurStock">0 FCFA</div>
-          <div class="kpi-sub">Valorisation au prix d'achat</div>
+        <!-- Accès directs aux pages détaillées -->
+        <div class="dash-quick-links">
+          <span style="font-size:11px; color:#64748b; font-weight:600;">Pages détaillées :</span>
+          <button type="button" class="btn btn-sm btn-outline-secondary" onclick="switchTab('tab-caisse')"><i class="fa-solid fa-wallet"></i> Caisse du Jour</button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" onclick="switchTab('tab-sales-history')"><i class="fa-solid fa-receipt"></i> Historique Ventes</button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" onclick="switchTab('tab-depenses')"><i class="fa-solid fa-money-bill-trend-up"></i> Dépenses &amp; Charges</button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" onclick="switchTab('tab-comptabilite')"><i class="fa-solid fa-book-bookmark"></i> Grand Livre</button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" onclick="switchTab('tab-actionnariat')"><i class="fa-solid fa-handshake"></i> Actionnariat</button>
         </div>
       </div>
 
-      <!-- Rapprochement Trésorerie par Canal -->
-      <div class="card">
-        <div class="card-header">
-          <div class="card-title"><i class="fa-solid fa-building-columns text-primary"></i> Rapprochement des Encaissements Réels par Canal</div>
-          <span class="status-pill green">Anti-Fraude</span>
+      <!-- 6 Cartes Holistiques : Vendu, Coût+Transport, Marge Brute, Dépenses, Résultat Net, Position Globale -->
+      <div class="dash-holistic-grid">
+        <div class="kpi-card green">
+          <div class="kpi-title">Total Vendu (CA Facturé)</div>
+          <div class="kpi-value" id="kpiDashVendu">0 FCFA</div>
+          <div class="kpi-sub" id="kpiDashVenduSub">0 vente • Encaissé : 0 F • Reste : 0 F</div>
         </div>
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Canal de Règlement</th>
-              <th>Montant Réalisé (FCFA)</th>
-              <th>Part %</th>
-            </tr>
-          </thead>
-          <tbody id="tbodyDashboardPayments"></tbody>
-        </table>
+        <div class="kpi-card amber">
+          <div class="kpi-title">Coût Marchandises &amp; Transport</div>
+          <div class="kpi-value" id="kpiDashCout">0 FCFA</div>
+          <div class="kpi-sub" id="kpiDashCoutSub">Stock : 0 F • Fourn. : 0 F • Transp. : 0 F</div>
+        </div>
+        <div class="kpi-card blue">
+          <div class="kpi-title">Marge Brute sur Ventes</div>
+          <div class="kpi-value" id="kpiDashMarge">0 FCFA</div>
+          <div class="kpi-sub" id="kpiDashMargeSub">Taux : 0% • Matérialisée (soldées) : 0 F</div>
+        </div>
+        <div class="kpi-card red">
+          <div class="kpi-title">Dépenses &amp; Charges</div>
+          <div class="kpi-value" id="kpiDashDepenses">0 FCFA</div>
+          <div class="kpi-sub" id="kpiDashDepensesSub">Exploitation : 0 F • Caisse : 0 F • Comm. : 0 F</div>
+        </div>
+        <div class="kpi-card purple" id="kpiDashResultatCard">
+          <div class="kpi-title">Résultat Net d'Exploitation</div>
+          <div class="kpi-value" id="kpiDashResultatNet">0 FCFA</div>
+          <div class="kpi-sub" id="kpiDashResultatNetSub">Marge brute − Charges − Commissions</div>
+        </div>
+        <div class="kpi-card" style="border-left:4px solid #334155;">
+          <div class="kpi-title">Valeur Stock &amp; Créances (Actuel)</div>
+          <div class="kpi-value" id="kpiValeurStock">0 FCFA</div>
+          <div class="kpi-sub" id="kpiDashPositionSub">Créances clients : 0 F • Dettes fourn. : 0 F</div>
+        </div>
       </div>
+
+      <!-- 4 Tableaux d'analyse détaillée (2x2 responsive) -->
+      <div class="dash-analytics-grid">
+        <!-- 1. Encaissements par Canal -->
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title"><i class="fa-solid fa-building-columns text-primary"></i> Encaissements &amp; Créances par Canal</div>
+            <span class="status-pill blue" id="dashPeriodBadge">Cumul Global</span>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Canal</th>
+                  <th style="text-align:right;">Montant (FCFA)</th>
+                  <th style="text-align:right;">Part %</th>
+                </tr>
+              </thead>
+              <tbody id="tbodyDashboardPayments"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- 2. Dépenses par Catégorie -->
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title"><i class="fa-solid fa-money-bill-trend-up text-danger"></i> Ventilation des Dépenses &amp; Charges</div>
+            <button type="button" class="btn btn-sm btn-outline-secondary" onclick="switchTab('tab-depenses')" style="font-size:11px; padding:3px 8px;">Voir tout</button>
+          </div>
+          <div class="table-responsive" style="max-height:260px; overflow-y:auto;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Catégorie de charge</th>
+                  <th style="text-align:center;">Opér.</th>
+                  <th style="text-align:right;">Montant (FCFA)</th>
+                </tr>
+              </thead>
+              <tbody id="tbodyDashboardExpenses"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- 3. Top Articles (CA & Marge) -->
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title"><i class="fa-solid fa-trophy text-warning"></i> Top Articles (CA &amp; Marge)</div>
+            <button type="button" class="btn btn-sm btn-outline-secondary" onclick="switchTab('tab-stock')" style="font-size:11px; padding:3px 8px;">Stock</button>
+          </div>
+          <div class="table-responsive" style="max-height:300px; overflow-y:auto;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Article</th>
+                  <th style="text-align:center;">Qté vendue</th>
+                  <th style="text-align:right;">Vendu</th>
+                  <th style="text-align:right;">Marge</th>
+                </tr>
+              </thead>
+              <tbody id="tbodyDashboardTopProducts"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- 4. Dernières Ventes & Marges de la période -->
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title"><i class="fa-solid fa-receipt text-success"></i> Détail des Ventes &amp; Marges</div>
+            <button type="button" class="btn btn-sm btn-outline-secondary" onclick="switchTab('tab-sales-history')" style="font-size:11px; padding:3px 8px;">Historique</button>
+          </div>
+          <div class="table-responsive" style="max-height:300px; overflow-y:auto;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Facture &amp; Client</th>
+                  <th style="text-align:right;">Vendu</th>
+                  <th style="text-align:right;">Coût</th>
+                  <th style="text-align:right;">Marge</th>
+                </tr>
+              </thead>
+              <tbody id="tbodyDashboardRecentSales"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Éléments cachés de rétro-compatibilité éventuelle -->
+      <span id="kpiCaJour" style="display:none;">0 FCFA</span>
+      <span id="kpiCaMois" style="display:none;">0 FCFA</span>
+      <span id="kpiAcomptesEnCours" style="display:none;">0 FCFA</span>
     </section>
 
     <!-- ====================================================================
@@ -3848,8 +3960,8 @@
             <select id="prodDepotSelect" class="form-control"></select>
           </div>
           <div id="fieldSurfaceCarton">
-            <label class="form-label">Surface par carton (m²) :</label>
-            <input type="number" id="prodSurfaceM2Input" class="form-control" step="0.01" value="1.44">
+            <label class="form-label">Surface par carton (m²/carton) <span class="text-danger">*</span> :</label>
+            <input type="number" id="prodSurfaceM2Input" class="form-control" step="0.01" min="0.01" value="1.44" oninput="calculateSellMargins()">
           </div>
           <div id="fieldPiecesCarton">
             <label class="form-label">Pièces par carton :</label>
@@ -3915,19 +4027,19 @@
         <!-- Tarification Double Grille (Détail & Gros) & PUMP -->
         <div style="background:#f8fafc; border:1px solid #e2e8f0; padding:12px; border-radius:6px; margin-top:10px;">
           <div style="font-weight:700; font-size:12px; color:#1e293b; margin-bottom:8px;">
-            <i class="fa-solid fa-tags text-primary"></i> Tarification (Détail & Gros) & Marge Commerciale <small style="font-weight:500; color:#64748b;">(Prix de vente − Prix d'achat)</small>
+            <i class="fa-solid fa-tags text-primary"></i> <span id="lblProdPricingHeading">Tarification (Détail & Gros) & Marge Commerciale</span> <small style="font-weight:500; color:#64748b;">(Prix de vente − Prix d'achat)</small>
           </div>
           <div class="form-row">
             <div>
-              <label class="form-label">Prix d'Achat unitaire (FCFA) :</label>
+              <label class="form-label" id="lblProdBuyPrice">Prix d'Achat unitaire (FCFA) :</label>
               <input type="number" id="prodBuyPriceInput" class="form-control" placeholder="Ex: 5000" oninput="calculateSellMargins()">
             </div>
             <div>
-              <label class="form-label">Prix Vente Détail Réf. (FCFA) <span class="text-danger">*</span> :</label>
+              <label class="form-label" id="lblProdSellDetail">Prix Vente Détail Réf. (FCFA) <span class="text-danger">*</span> :</label>
               <input type="number" id="prodSellDetailTtcInput" class="form-control" placeholder="Ex: 8500" required oninput="calculateSellMargins()">
             </div>
             <div>
-              <label class="form-label">Prix Vente Gros Réf. (FCFA) <span class="text-danger">*</span> :</label>
+              <label class="form-label" id="lblProdSellGros">Prix Vente Gros Réf. (FCFA) <span class="text-danger">*</span> :</label>
               <input type="number" id="prodSellGrosTtcInput" class="form-control" placeholder="Ex: 7200" required oninput="calculateSellMargins()">
             </div>
           </div>
@@ -3939,7 +4051,7 @@
 
         <div class="form-row" style="margin-top:10px;">
           <div>
-            <label class="form-label">Stock Initial en Boutique :</label>
+            <label class="form-label" id="lblProdInitialStock">Stock Initial en Boutique :</label>
             <input type="number" id="prodInitialStockInput" class="form-control" value="0">
           </div>
           <div>

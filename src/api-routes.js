@@ -158,6 +158,41 @@ function sanitizeCompany(company) {
   };
 }
 
+// Helpers Carrelage : les prix (achat & vente) des carreaux sont en FCFA/m², tandis que les quantités sont en cartons (surface_par_carton_m2)
+function isTileCategoryBackend(catId, categoriesListArg = null) {
+  const cid = String(catId || '').trim().toLowerCase();
+  if (!cid) return false;
+  if (cid.includes('accessoire') || cid.includes('colle') || cid.includes('tole')) return false;
+  if (cid.includes('carreau') || cid.includes('faience') || cid.includes('faïence')) return true;
+  const cats = Array.isArray(categoriesListArg) ? categoriesListArg : (DB.getCategories ? DB.getCategories() : []);
+  const found = cats.find(c => String(c.id || '').toLowerCase() === cid);
+  if (!found) return false;
+  const name = String(found.name || '').toLowerCase();
+  const type = String(found.type || '').toLowerCase();
+  if (name.includes('accessoire') || name.includes('colle')) return false;
+  return type === 'carreau' || name.includes('carreau') || name.includes('faïence') || name.includes('faience');
+}
+
+function isTileProductBackend(prod, categoriesListArg = null) {
+  if (!prod || prod.is_prestation) return false;
+  return isTileCategoryBackend(prod.category_id, categoriesListArg);
+}
+
+function getProductM2PerCartonBackend(prod, categoriesListArg = null) {
+  if (!isTileProductBackend(prod, categoriesListArg)) return 1;
+  const surf = Number(prod.surface_par_carton_m2);
+  return (surf > 0 && isFinite(surf)) ? surf : 1;
+}
+
+function getStoredItemM2FactorBackend(item) {
+  if (!item || item.is_prestation) return 1;
+  if (item.is_tile_m2 === true) {
+    const s = Number(item.surface_par_carton_m2);
+    return (s > 0 && isFinite(s)) ? s : 1;
+  }
+  return 1;
+}
+
 function getEffectiveRolePermissionsMatrix(companyOverride = null) {
   const comp = companyOverride || DB.getCompany() || {};
   const saved = (comp && comp.role_permissions && typeof comp.role_permissions === 'object') ? comp.role_permissions : {};
@@ -1539,6 +1574,9 @@ app.post('/api/products', (req, res) => {
   }
   const tileOrigin = (req.body.tile_origin || '').trim();
   const supplierIds = normalizeProductSupplierIds(req.body.supplier_ids, req.body.fournisseur_id);
+  const categoriesAll = DB.getCategories ? DB.getCategories() : [];
+  const matchedCat = categoriesAll.find(c => c.id === req.body.category_id);
+  const resolvedProductType = req.body.type || (matchedCat && matchedCat.type) || (isTileCategoryBackend(req.body.category_id, categoriesAll) ? "carreau" : "autre");
 
   const newProduct = {
     id: "ART-" + Date.now(),
@@ -1547,7 +1585,7 @@ app.post('/api/products', (req, res) => {
     barcode_locked: true,
     name: req.body.name,
     category_id: req.body.category_id,
-    type: req.body.type || "carreau",
+    type: resolvedProductType,
     format: req.body.format || "",
     pieces_par_carton: Number(req.body.pieces_par_carton) || 1,
     surface_par_carton_m2: Number(req.body.surface_par_carton_m2) || 1,
@@ -2696,9 +2734,20 @@ app.post('/api/sales/direct', (req, res) => {
       total_a_commander += manquant;
     }
 
-    gross_ttc += (unitTtc * requestedQty);
-
     const prodObj = isService ? null : products.find(p => p.id === it.product_id);
+    const categoriesForSale = DB.getCategories ? DB.getCategories() : [];
+    const isTileM2 = !isService && (
+      it.is_tile_m2 === true ||
+      (it.is_tile_m2 !== false && prodObj && isTileProductBackend(prodObj, categoriesForSale))
+    );
+    const m2PerCarton = isTileM2
+      ? (Number(it.surface_par_carton_m2) > 0 ? Number(it.surface_par_carton_m2) : getProductM2PerCartonBackend(prodObj, categoriesForSale))
+      : 1;
+    const surfaceTotaleM2 = isTileM2 ? Math.round(requestedQty * m2PerCarton * 100) / 100 : null;
+    const lineTotalTtc = Math.round(unitTtc * requestedQty * m2PerCarton);
+    const lineTotalHt = Math.round(unitHt * requestedQty * m2PerCarton);
+    gross_ttc += lineTotalTtc;
+
     const unitPurchase = isService ? 0 : (Number(it.prix_achat_unitaire) || Number(it.prix_achat_ht) || (prodObj ? (Number(prodObj.prix_achat_ht) || Number(prodObj.pump) || Number(prodObj.dernier_prix_achat) || 0) : 0));
     const defaultSupId = prodObj ? (prodObj.fournisseur_id || (Array.isArray(prodObj.supplier_ids) && prodObj.supplier_ids[0]) || '') : '';
     const itemDeliveryStatus = isService
@@ -2711,12 +2760,16 @@ app.post('/api/sales/direct', (req, res) => {
     splitItems.push({
       ...it,
       is_prestation: isService,
+      is_tile_m2: isTileM2,
+      pricing_unit: isTileM2 ? 'm2' : (it.unite_vente || (prodObj ? prodObj.unite_vente : 'unité')),
+      surface_par_carton_m2: isTileM2 ? m2PerCarton : 1,
+      surface_totale_m2: surfaceTotaleM2,
       prix_achat_unitaire: unitPurchase,
-      cout_achat_total: Math.round(unitPurchase * requestedQty),
+      cout_achat_total: Math.round(unitPurchase * requestedQty * m2PerCarton),
       prix_unitaire_ttc: unitTtc,
       prix_unitaire_ht: unitHt,
-      total_ttc: Math.round(unitTtc * requestedQty),
-      total_ht: Math.round(unitHt * requestedQty),
+      total_ttc: lineTotalTtc,
+      total_ht: lineTotalHt,
       commission_unitaire_fcfa: unitComm,
       commission_ligne_fcfa: lineComm,
       quantite_demandee: requestedQty,
@@ -3592,9 +3645,20 @@ app.post('/api/sales/:id/dispatch-supplier-orders', (req, res) => {
       const saleItem = (Array.isArray(sale.items) && !isNaN(idx) && sale.items[idx])
         ? sale.items[idx]
         : (sale.items || []).find(it => it.product_id === row.product_id);
+      const allProds = DB.getProducts();
+      const allCats = DB.getCategories ? DB.getCategories() : [];
+      const prodRec = allProds.find(p => p.id === (row.product_id || (saleItem ? saleItem.product_id : '')));
       const qty = Math.max(0.01, Number(row.quantite) || (saleItem ? (Number(saleItem.quantite_a_commander) || Number(saleItem.quantite) || 1) : 1));
       const unitBuy = Math.max(0, Number(row.prix_achat_unitaire) || (saleItem ? (Number(saleItem.prix_achat_unitaire) || Number(saleItem.prix_achat_ht) || 0) : 0));
-      const lineTotal = Math.round(qty * unitBuy);
+      const isTileM2 = Boolean(
+        row.is_tile_m2 === true ||
+        (saleItem && saleItem.is_tile_m2 === true) ||
+        (row.is_tile_m2 !== false && (!saleItem || saleItem.is_tile_m2 !== false) && prodRec && isTileProductBackend(prodRec, allCats))
+      );
+      const m2Factor = isTileM2
+        ? (Number(row.surface_par_carton_m2) || (saleItem && Number(saleItem.surface_par_carton_m2)) || getProductM2PerCartonBackend(prodRec, allCats) || 1)
+        : 1;
+      const lineTotal = Math.round(qty * m2Factor * unitBuy);
       totalAchat += lineTotal;
 
       articles.push({
@@ -3604,6 +3668,9 @@ app.post('/api/sales/:id/dispatch-supplier-orders', (req, res) => {
         code: saleItem ? (saleItem.code || '') : '',
         format: saleItem ? (saleItem.format || '') : '',
         unite: saleItem ? (saleItem.unite_vente || '') : '',
+        is_tile_m2: isTileM2,
+        surface_par_carton_m2: m2Factor,
+        surface_totale_m2: isTileM2 ? Math.round(qty * m2Factor * 100) / 100 : null,
         quantite: qty,
         prix_achat_unitaire: unitBuy,
         prix_vente_unitaire: saleItem ? (Number(saleItem.prix_unitaire_ttc) || 0) : 0,
@@ -3673,7 +3740,8 @@ app.post('/api/sales/:id/dispatch-supplier-orders', (req, res) => {
         targetItem.supplier_order_number = newOrder.order_number;
         if (art.prix_achat_unitaire > 0) {
           targetItem.prix_achat_unitaire = art.prix_achat_unitaire;
-          targetItem.cout_achat_total = Math.round(art.prix_achat_unitaire * (Number(targetItem.quantite) || art.quantite));
+          const m2F = art.is_tile_m2 ? (Number(art.surface_par_carton_m2) || 1) : getStoredItemM2FactorBackend(targetItem);
+          targetItem.cout_achat_total = Math.round(art.prix_achat_unitaire * (Number(targetItem.quantite) || art.quantite) * m2F);
         }
       }
       if (Array.isArray(sale.besoins_fournisseur)) {
@@ -3994,6 +4062,12 @@ app.put('/api/sales/:id', (req, res) => {
       ) || {};
       const prodObj = !orig.is_prestation && row.product_id ? products.find(p => p.id === row.product_id) : null;
       const isService = Boolean(row.is_prestation !== undefined ? row.is_prestation : orig.is_prestation);
+      const isTileM2 = !isService && Boolean(
+        row.is_tile_m2 !== undefined ? row.is_tile_m2 : orig.is_tile_m2
+      );
+      const m2Factor = isTileM2
+        ? (Number(row.surface_par_carton_m2) || Number(orig.surface_par_carton_m2) || getProductM2PerCartonBackend(prodObj) || 1)
+        : 1;
       const unitBuy = isService
         ? 0
         : Math.max(0, Number(row.prix_achat_unitaire !== undefined ? row.prix_achat_unitaire : (orig.prix_achat_unitaire || orig.prix_achat_ht || (prodObj ? (prodObj.prix_achat_ht || prodObj.pump || 0) : 0))) || 0);
@@ -4006,15 +4080,18 @@ app.put('/api/sales/:id', (req, res) => {
         format: orig.format || (prodObj ? prodObj.format : ''),
         unite_vente: orig.unite_vente || (prodObj ? prodObj.unite_vente : ''),
         is_prestation: isService,
+        is_tile_m2: isTileM2,
+        surface_par_carton_m2: isTileM2 ? m2Factor : 1,
+        surface_totale_m2: isTileM2 ? Math.round(qty * m2Factor * 100) / 100 : null,
         quantite: qty,
         quantite_demandee: qty,
         prix_unitaire_ttc: unitTtc,
         prix_unitaire_ht: unitHt,
         prix_achat_unitaire: unitBuy,
         prix_achat_ht: unitBuy,
-        cout_achat_total: Math.round(unitBuy * qty),
-        total_ttc: Math.round(unitTtc * qty),
-        total_ht: Math.round(unitHt * qty)
+        cout_achat_total: Math.round(unitBuy * qty * m2Factor),
+        total_ttc: Math.round(unitTtc * qty * m2Factor),
+        total_ht: Math.round(unitHt * qty * m2Factor)
       };
 
       const isFromStock = !isService && !mergedItem.supplier_order_id && Number(mergedItem.quantite_a_commander || 0) === 0;
@@ -4668,6 +4745,8 @@ app.post('/api/quotes', (req, res) => {
   let gross_ttc = 0;
   const normalizedItems = [];
 
+  const productsAll = DB.getProducts();
+  const categoriesAll = DB.getCategories ? DB.getCategories() : [];
   for (const it of items) {
     const qty = Number(it.quantite) || 0;
     if (qty <= 0) {
@@ -4679,15 +4758,28 @@ app.post('/api/quotes', (req, res) => {
     if (!rawUnitTtc || rawUnitTtc <= 0) {
       return res.status(400).json({ success: false, message: `Veuillez saisir un prix unitaire négocié (> 0 FCFA) pour « ${it.name || 'cet article'} ».` });
     }
+    const prodObj = it.is_prestation ? null : productsAll.find(p => p.id === it.product_id);
+    const isTileM2 = !it.is_prestation && (
+      it.is_tile_m2 === true ||
+      (it.is_tile_m2 !== false && prodObj && isTileProductBackend(prodObj, categoriesAll))
+    );
+    const m2Factor = isTileM2
+      ? (Number(it.surface_par_carton_m2) > 0 ? Number(it.surface_par_carton_m2) : getProductM2PerCartonBackend(prodObj, categoriesAll))
+      : 1;
     const unitTtc = Math.round(rawUnitTtc);
     const unitHt = company.tva_active ? Math.round(unitTtc / tvaFactor) : unitTtc;
-    gross_ttc += (unitTtc * qty);
+    const lineTtc = Math.round(unitTtc * qty * m2Factor);
+    const lineHt = Math.round(unitHt * qty * m2Factor);
+    gross_ttc += lineTtc;
     normalizedItems.push({
       ...it,
+      is_tile_m2: isTileM2,
+      surface_par_carton_m2: isTileM2 ? m2Factor : 1,
+      surface_totale_m2: isTileM2 ? Math.round(qty * m2Factor * 100) / 100 : null,
       prix_unitaire_ttc: unitTtc,
       prix_unitaire_ht: unitHt,
-      total_ttc: Math.round(unitTtc * qty),
-      total_ht: Math.round(unitHt * qty)
+      total_ttc: lineTtc,
+      total_ht: lineHt
     });
   }
 
@@ -5337,17 +5429,82 @@ app.post('/api/cash/close', (req, res) => {
 // 10. REMOTE PARTNER DASHBOARD & AUDIT (WAVESOFT)
 // ==========================================
 app.get('/api/dashboard/kpis', (req, res) => {
-  const sales = DB.getSales();
-  const products = DB.getProducts();
-  const exitOrders = DB.getExitOrders();
-  const company = DB.getCompany();
+  const sales = DB.getSales() || [];
+  const products = DB.getProducts() || [];
+  const categories = DB.getCategories ? (DB.getCategories() || []) : [];
+  const exitOrders = DB.getExitOrders() || [];
+  const supplierOrders = DB.getSupplierOrders() || [];
+  const accountingEntries = DB.getAccountingEntries ? (DB.getAccountingEntries() || []) : [];
+  const cashSessions = DB.getCashSessions ? (DB.getCashSessions() || []) : [];
+  const clientCredits = DB.getClientCredits ? (DB.getClientCredits() || []) : [];
+  const customerOrders = DB.getCustomerOrders ? (DB.getCustomerOrders() || []) : [];
+  const company = DB.getCompany() || {};
 
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  const todayStr = now.toISOString().slice(0, 10);
+  const currentMonthStr = todayStr.slice(0, 7);
+  const currentYearStr = todayStr.slice(0, 4);
+
+  const period = String((req.query && req.query.period) || 'all').toLowerCase();
+  const customFrom = String((req.query && req.query.from) || '').slice(0, 10);
+  const customTo = String((req.query && req.query.to) || '').slice(0, 10);
+
+  let fromDateStr = '';
+  let toDateStr = todayStr;
+  let periodLabel = 'Cumul Global (Depuis le début)';
+
+  if (period === 'today') {
+    fromDateStr = todayStr;
+    toDateStr = todayStr;
+    periodLabel = "Aujourd'hui";
+  } else if (period === '7d') {
+    const d7 = new Date(now.getTime() - 6 * 86400000);
+    fromDateStr = d7.toISOString().slice(0, 10);
+    toDateStr = todayStr;
+    periodLabel = '7 derniers jours';
+  } else if (period === 'month') {
+    fromDateStr = `${currentMonthStr}-01`;
+    toDateStr = todayStr;
+    periodLabel = 'Mois en cours';
+  } else if (period === 'year') {
+    fromDateStr = `${currentYearStr}-01-01`;
+    toDateStr = todayStr;
+    periodLabel = `Année ${currentYearStr}`;
+  } else if (period === 'custom' && (customFrom || customTo)) {
+    fromDateStr = customFrom || '2000-01-01';
+    toDateStr = customTo || todayStr;
+    periodLabel = `Du ${fromDateStr} au ${toDateStr}`;
+  } else {
+    fromDateStr = '';
+    toDateStr = '';
+    periodLabel = 'Cumul Global (Tout)';
+  }
+
+  const isInPeriod = (isoOrDate) => {
+    if (!fromDateStr && !toDateStr) return true;
+    const d = String(isoOrDate || '').slice(0, 10);
+    if (!d) return false;
+    if (fromDateStr && d < fromDateStr) return false;
+    if (toDateStr && d > toDateStr) return false;
+    return true;
+  };
 
   let ca_jour = 0;
   let ca_mois = 0;
-  let marge_brute_estimee = 0;
-  let encaissements_par_mode = {
+
+  // Métriques holistiques sur la période sélectionnée
+  let total_vendu_fcfa = 0;
+  let total_encaisse_ventes_fcfa = 0;
+  let total_reste_clients_periode_fcfa = 0;
+  let cout_achat_stock_fcfa = 0;
+  let cout_achat_commandes_fcfa = 0;
+  let frais_transport_fcfa = 0;
+  let marge_brute_fcfa = 0;
+  let marge_materialisee_fcfa = 0;
+  let commissions_ventes_fcfa = 0;
+  let ventes_periode_count = 0;
+
+  const encaissements_par_mode = {
     especes: 0,
     momo: 0,
     orange_money: 0,
@@ -5356,83 +5513,303 @@ app.get('/api/dashboard/kpis', (req, res) => {
     credit: 0
   };
 
+  const productPerfMap = new Map();
+  const recentSalesPeriod = [];
+
   sales.forEach(s => {
-    const saleDateStr = s.date.slice(0, 10);
-    const saleMonthStr = s.date.slice(0, 7);
-    const currentMonthStr = todayStr.slice(0, 7);
+    const saleDateStr = String(s.date || '').slice(0, 10);
+    const saleMonthStr = saleDateStr.slice(0, 7);
+    const totalVente = Number(s.total_ttc) || 0;
+    const reg = s.reglement || {};
+    const montantPaye = reg.montant_paye !== undefined ? Number(reg.montant_paye) : totalVente;
+    const resteClient = reg.montant_credit !== undefined ? Number(reg.montant_credit) : Math.max(0, totalVente - montantPaye);
 
-    if (saleDateStr === todayStr) {
-      ca_jour += s.total_ttc;
+    if (saleDateStr === todayStr) ca_jour += totalVente;
+    if (saleMonthStr === currentMonthStr) ca_mois += totalVente;
+
+    if (!isInPeriod(s.date)) return;
+    ventes_periode_count++;
+    total_vendu_fcfa += totalVente;
+    total_encaisse_ventes_fcfa += montantPaye;
+    total_reste_clients_periode_fcfa += resteClient;
+
+    const linkedOrders = supplierOrders.filter(o => o.sale_id === s.id || o.invoice_number === s.invoice_number);
+    let saleCostStock = 0;
+    let saleCostOrders = 0;
+    const saleTransport = linkedOrders.reduce((acc, o) => acc + (Number(o.frais_transport) || 0), 0);
+    const saleComm = (s.commercial && Number(s.commercial.montant_commission_fcfa)) || 0;
+    commissions_ventes_fcfa += saleComm;
+
+    (s.items || []).forEach(it => {
+      if (!it) return;
+      const qty = Number(it.quantite) || 0;
+      const m2F = getStoredItemM2FactorBackend(it);
+      const lineSell = Number(it.total_ttc) || Math.round((Number(it.prix_unitaire_ttc) || 0) * qty * m2F);
+      let lineCost = 0;
+      if (!it.is_prestation) {
+        if (it.cout_achat_total !== undefined && Number(it.cout_achat_total) > 0) {
+          lineCost = Math.round(Number(it.cout_achat_total));
+        } else {
+          const prod = products.find(p => p.id === it.product_id);
+          const unitBuy = Number(it.prix_achat_unitaire) || Number(it.prix_achat_ht) || (prod ? (Number(prod.prix_achat_ht) || Number(prod.pump) || 0) : 0);
+          lineCost = Math.round(unitBuy * qty * m2F);
+        }
+        const isSupItem = Boolean(
+          it.supplier_order_id ||
+          it.supplier_order_number ||
+          String(it.statut_livraison || '').toUpperCase() === 'A_COMMANDER' ||
+          String(it.statut_livraison || '').toUpperCase() === 'COMMANDE' ||
+          Number(it.quantite_a_commander || 0) > 0
+        );
+        if (isSupItem) saleCostOrders += lineCost;
+        else saleCostStock += lineCost;
+      }
+
+      const key = it.product_id || it.name || 'AUTRE';
+      if (!productPerfMap.has(key)) {
+        productPerfMap.set(key, {
+          product_id: it.product_id || '',
+          name: it.name || 'Article',
+          code: it.code || '',
+          format: it.format || '',
+          unite: it.unite_vente || 'unité',
+          is_tile_m2: Boolean(it.is_tile_m2),
+          quantite: 0,
+          surface_m2: 0,
+          ca_fcfa: 0,
+          cout_fcfa: 0,
+          marge_fcfa: 0
+        });
+      }
+      const perf = productPerfMap.get(key);
+      perf.quantite = Math.round((perf.quantite + qty) * 100) / 100;
+      if (it.is_tile_m2) {
+        perf.surface_m2 = Math.round((perf.surface_m2 + qty * m2F) * 100) / 100;
+      }
+      perf.ca_fcfa += lineSell;
+      perf.cout_fcfa += lineCost;
+      perf.marge_fcfa += (lineSell - lineCost);
+    });
+
+    const ordersPurchaseSum = linkedOrders.reduce((acc, o) => acc + (Number(o.total_ht) || 0), 0);
+    if ((saleCostStock + saleCostOrders) === 0 && ordersPurchaseSum > 0) {
+      saleCostOrders = ordersPurchaseSum;
     }
-    if (saleMonthStr === currentMonthStr) {
-      ca_mois += s.total_ttc;
+
+    const saleTotalCost = saleCostStock + saleCostOrders + saleTransport;
+    const saleGrossMargin = totalVente - saleTotalCost;
+    cout_achat_stock_fcfa += saleCostStock;
+    cout_achat_commandes_fcfa += saleCostOrders;
+    frais_transport_fcfa += saleTransport;
+    marge_brute_fcfa += saleGrossMargin;
+    if (resteClient <= 0) marge_materialisee_fcfa += saleGrossMargin;
+
+    // Ventilation par canal de règlement sur les montants encaissés réels
+    const paymentsArr = Array.isArray(s.paiements_client) && s.paiements_client.length > 0
+      ? s.paiements_client
+      : (montantPaye > 0 ? [{ mode: reg.mode || 'especes', montant: montantPaye, date: s.date }] : []);
+    paymentsArr.forEach(p => {
+      const m = String(p.mode || reg.mode || 'especes').toLowerCase();
+      encaissements_par_mode[m] = (encaissements_par_mode[m] || 0) + (Number(p.montant) || 0);
+    });
+    if (resteClient > 0) {
+      encaissements_par_mode.credit = (encaissements_par_mode.credit || 0) + resteClient;
     }
 
-    // Reglement mode breakdown
-    const m = s.reglement ? s.reglement.mode : 'especes';
-    encaissements_par_mode[m] = (encaissements_par_mode[m] || 0) + s.total_ttc;
-
-    // Gross margin estimation (Prix Vente HT - Prix Achat HT des articles vendus)
-    s.items.forEach(it => {
-      const prod = products.find(p => p.id === it.product_id);
-      const cost = prod ? prod.prix_achat_ht : (it.prix_unitaire_ht * 0.7);
-      const lineMargin = (it.prix_unitaire_ht - cost) * it.quantite;
-      marge_brute_estimee += lineMargin;
+    recentSalesPeriod.push({
+      id: s.id,
+      invoice_number: s.invoice_number,
+      date: s.date,
+      client_id: s.client ? s.client.id : '',
+      client_name: s.client ? s.client.name : 'Client Comptoir',
+      total_ttc: totalVente,
+      montant_paye: montantPaye,
+      reste_a_payer: resteClient,
+      cout_total: saleTotalCost,
+      marge_fcfa: saleGrossMargin,
+      commission_fcfa: saleComm,
+      statut_paiement: s.statut_paiement || (resteClient <= 0 ? 'PAYE' : (montantPaye > 0 ? 'PARTIEL' : 'IMPAYE'))
     });
   });
 
-  // Inventory value (Valeur d'achat et Valeur de vente)
+  // Dépenses d'exploitation comptables (hors Actionnariat / CCA) sur la période
+  const CATEGORY_LABELS = {
+    ACHAT_STOCK: 'Achat Stock & Approvisionnement',
+    LOYER_BOUTIQUE: 'Loyer Boutique & Dépôt',
+    ENERGIE_EAU: 'Énergie & Eau (ENEO / Camwater)',
+    TRANSPORT_LOGISTIQUE: 'Transport, Fret & Dockers',
+    SALAIRES_AVANCES: 'Salaires & Avances',
+    COMMISSIONS_APPORTEURS: 'Commissions Commerciaux',
+    IMPOTS_TAXES: 'Impôts & Taxes',
+    COMMUNICATION_INTERNET: 'Communication & Internet',
+    FRAIS_DIVERS: 'Frais Divers Boutique',
+    PETITE_CAISSE: 'Petites Dépenses Caisse'
+  };
+  const expCatMap = new Map();
+  let depenses_exploitation_fcfa = 0;
+  let commissions_payees_periode_fcfa = 0;
+
+  accountingEntries.forEach(e => {
+    if (!e || e.statut === 'ANNULE' || e.type !== 'SORTIE') return;
+    const isPartner = Boolean(
+      e.partner_id ||
+      e.financement_mode === 'FONDS_PROPRES_ASSOCIE' ||
+      String(e.compte || '').startsWith('cca_') ||
+      ['APPORT_ASSOCIE', 'APPORT_CAPITAL', 'REMBOURSEMENT_ASSOCIE'].includes(e.categorie)
+    );
+    if (isPartner) return;
+    if (!isInPeriod(e.date)) return;
+    const amt = Number(e.montant) || 0;
+    depenses_exploitation_fcfa += amt;
+    if (e.categorie === 'COMMISSIONS_APPORTEURS') commissions_payees_periode_fcfa += amt;
+    const catKey = e.categorie || 'FRAIS_DIVERS';
+    if (!expCatMap.has(catKey)) {
+      expCatMap.set(catKey, { categorie: catKey, label: CATEGORY_LABELS[catKey] || catKey, montant: 0, count: 0 });
+    }
+    const row = expCatMap.get(catKey);
+    row.montant += amt;
+    row.count += 1;
+  });
+
+  // Petites dépenses de caisse (sessions) sur la période
+  let depenses_caisse_fcfa = 0;
+  cashSessions.forEach(sess => {
+    (sess.expenses || []).forEach(exp => {
+      if (!exp || !isInPeriod(exp.date || sess.date_ouverture)) return;
+      const amt = Number(exp.montant) || 0;
+      if (amt <= 0) return;
+      depenses_caisse_fcfa += amt;
+      const catKey = 'PETITE_CAISSE';
+      if (!expCatMap.has(catKey)) {
+        expCatMap.set(catKey, { categorie: catKey, label: CATEGORY_LABELS[catKey], montant: 0, count: 0 });
+      }
+      const row = expCatMap.get(catKey);
+      row.montant += amt;
+      row.count += 1;
+    });
+  });
+
+  // Éviter le double comptage des commissions : on compte les charges hors commissions + max(commissions ventes, commissions payées)
+  const depenses_hors_commissions_fcfa = Math.max(0, depenses_exploitation_fcfa - commissions_payees_periode_fcfa) + depenses_caisse_fcfa;
+  const total_depenses_fcfa = depenses_exploitation_fcfa + depenses_caisse_fcfa;
+  const commissions_charge_nette_fcfa = Math.max(commissions_ventes_fcfa, commissions_payees_periode_fcfa);
+  const resultat_net_fcfa = Math.round(marge_brute_fcfa - depenses_hors_commissions_fcfa - commissions_charge_nette_fcfa);
+
+  // Valeur actuelle du stock (en tenant compte de m²/carton pour les carreaux !)
   let valeur_stock_achat_fcfa = 0;
   let valeur_stock_vente_fcfa = 0;
-  let alertes_stock_bas = [];
+  const alertes_stock_bas = [];
 
   products.forEach(p => {
     if (p.archived) return;
-    valeur_stock_achat_fcfa += (p.stock_actuel * p.prix_achat_ht);
-    valeur_stock_vente_fcfa += (p.stock_actuel * p.prix_vente_ttc);
-    if (p.stock_actuel <= p.stock_mini) {
+    const qty = Math.max(0, Number(p.stock_actuel) || 0);
+    const m2F = getProductM2PerCartonBackend(p, categories);
+    const buyP = Number(p.prix_achat_ht) || 0;
+    const sellP = Number(p.prix_vente_detail_ttc || p.prix_vente_ttc) || 0;
+    valeur_stock_achat_fcfa += Math.round(qty * m2F * buyP);
+    valeur_stock_vente_fcfa += Math.round(qty * m2F * sellP);
+    if (Number(p.stock_mini) > 0 && qty <= Number(p.stock_mini)) {
       alertes_stock_bas.push({
         id: p.id,
         code: p.code,
         name: p.name,
-        stock_actuel: p.stock_actuel,
+        stock_actuel: qty,
         stock_mini: p.stock_mini,
         unite: p.unite_stock
       });
     }
   });
 
-  // Pending pickups (Bons de sortie non encore totalement enlevés)
-  const exits_en_attente = exitOrders.filter(e => ['AUTORISE', 'SORTIE_PARTIELLE'].includes(e.statut));
+  // Créances clients globales & dettes fournisseurs globales (instantané)
+  const saleIdsWithCredit = new Set();
+  let total_creances_clients_fcfa = 0;
+  clientCredits.forEach(c => {
+    if (c.statut !== 'SOLDE' && Number(c.solde_restant_du) > 0) {
+      total_creances_clients_fcfa += Number(c.solde_restant_du);
+      if (c.sale_id) saleIdsWithCredit.add(c.sale_id);
+    }
+  });
+  sales.forEach(s => {
+    if (saleIdsWithCredit.has(s.id)) return;
+    const reg = s.reglement || {};
+    const due = reg.montant_credit !== undefined
+      ? Number(reg.montant_credit)
+      : Math.max(0, (Number(s.total_ttc) || 0) - (reg.montant_paye !== undefined ? Number(reg.montant_paye) : (Number(s.total_ttc) || 0)));
+    if (due > 0) total_creances_clients_fcfa += due;
+  });
 
-  // Customer orders metrics
-  const customerOrders = DB.getCustomerOrders();
+  let total_dettes_fournisseurs_fcfa = 0;
+  supplierOrders.forEach(o => {
+    if (o.statut === 'ANNULE') return;
+    const totalCout = Number(o.total_ht) || 0;
+    const paye = Number(o.montant_avance_verse) || 0;
+    if (totalCout > paye) total_dettes_fournisseurs_fcfa += (totalCout - paye);
+  });
+
+  const exits_en_attente = exitOrders.filter(e => ['AUTORISE', 'SORTIE_PARTIELLE'].includes(e.statut));
   const orders_en_attente_fournisseur = customerOrders.filter(o => o.statut === 'EN_ATTENTE_FOURNISSEUR');
   const orders_pretes_livraison = customerOrders.filter(o => o.statut === 'RECU_EN_BOUTIQUE');
   let total_acomptes_en_cours = 0;
   customerOrders.filter(o => o.statut !== 'LIVRE_ET_SOLDE').forEach(o => {
-    total_acomptes_en_cours += (o.acompte_verse || 0);
+    total_acomptes_en_cours += (Number(o.acompte_verse) || 0);
   });
+
+  const cout_marchandises_fcfa = cout_achat_stock_fcfa + cout_achat_commandes_fcfa;
+  const cout_total_ventes_fcfa = cout_marchandises_fcfa + frais_transport_fcfa;
+  const marge_taux_pct = total_vendu_fcfa > 0 ? Math.round((marge_brute_fcfa / total_vendu_fcfa) * 1000) / 10 : 0;
+
+  const top_products = Array.from(productPerfMap.values())
+    .sort((a, b) => b.ca_fcfa - a.ca_fcfa)
+    .slice(0, 10);
+
+  const depenses_par_categorie = Array.from(expCatMap.values())
+    .sort((a, b) => b.montant - a.montant);
+
+  recentSalesPeriod.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
 
   res.json({
     success: true,
     kpis: {
+      period,
+      period_label: periodLabel,
+      from_date: fromDateStr,
+      to_date: toDateStr,
       ca_jour_fcfa: ca_jour,
-      ca_jour_eur: Math.round((ca_jour / company.eur_rate) * 100) / 100,
       ca_mois_fcfa: ca_mois,
-      ca_mois_eur: Math.round((ca_mois / company.eur_rate) * 100) / 100,
-      marge_brute_estimee_fcfa: Math.round(marge_brute_estimee),
-      valeur_stock_achat_fcfa: valeur_stock_achat_fcfa,
-      valeur_stock_achat_eur: Math.round((valeur_stock_achat_fcfa / company.eur_rate) * 100) / 100,
+      total_vendu_fcfa: Math.round(total_vendu_fcfa),
+      total_encaisse_ventes_fcfa: Math.round(total_encaisse_ventes_fcfa),
+      total_reste_clients_periode_fcfa: Math.round(total_reste_clients_periode_fcfa),
+      ventes_periode_count,
+      cout_achat_stock_fcfa: Math.round(cout_achat_stock_fcfa),
+      cout_achat_commandes_fcfa: Math.round(cout_achat_commandes_fcfa),
+      cout_marchandises_fcfa: Math.round(cout_marchandises_fcfa),
+      frais_transport_fcfa: Math.round(frais_transport_fcfa),
+      cout_total_ventes_fcfa: Math.round(cout_total_ventes_fcfa),
+      marge_brute_estimee_fcfa: Math.round(marge_brute_fcfa),
+      marge_brute_fcfa: Math.round(marge_brute_fcfa),
+      marge_materialisee_fcfa: Math.round(marge_materialisee_fcfa),
+      marge_taux_pct,
+      commissions_ventes_fcfa: Math.round(commissions_ventes_fcfa),
+      commissions_payees_periode_fcfa: Math.round(commissions_payees_periode_fcfa),
+      depenses_exploitation_fcfa: Math.round(depenses_exploitation_fcfa),
+      depenses_caisse_fcfa: Math.round(depenses_caisse_fcfa),
+      total_depenses_fcfa: Math.round(total_depenses_fcfa),
+      resultat_net_fcfa,
+      valeur_stock_achat_fcfa: Math.round(valeur_stock_achat_fcfa),
+      valeur_stock_vente_fcfa: Math.round(valeur_stock_vente_fcfa),
+      total_creances_clients_fcfa: Math.round(total_creances_clients_fcfa),
+      total_dettes_fournisseurs_fcfa: Math.round(total_dettes_fournisseurs_fcfa),
       total_ventes_count: sales.length,
       exits_en_attente_count: exits_en_attente.length,
       orders_en_attente_fournisseur_count: orders_en_attente_fournisseur.length,
       orders_pretes_livraison_count: orders_pretes_livraison.length,
-      total_acomptes_en_cours: total_acomptes_en_cours,
+      total_acomptes_en_cours: Math.round(total_acomptes_en_cours),
       alertes_stock_bas_count: alertes_stock_bas.length,
-      alertes_stock_bas: alertes_stock_bas,
-      encaissements_par_mode: encaissements_par_mode,
-      eur_rate: company.eur_rate
+      alertes_stock_bas,
+      encaissements_par_mode,
+      depenses_par_categorie,
+      top_products,
+      recent_sales: recentSalesPeriod.slice(0, 15)
     }
   });
 });
@@ -6885,9 +7262,29 @@ app.post('/api/supplier-orders', (req, res) => {
   const nowISO = new Date().toISOString();
   const numCmd = `CMD-FOURN-${year}${String(new Date().getMonth() + 1).padStart(2, '0')}-${String(supplierOrders.length + 1).padStart(3, '0')}`;
 
+  const productsAll = DB.getProducts();
+  const categoriesAll = DB.getCategories ? DB.getCategories() : [];
   let total_ht = 0;
-  articles.forEach(a => {
-    total_ht += (Number(a.quantite) || 0) * (Number(a.prix_achat_unitaire) || 0);
+  const normalizedArticles = articles.map(a => {
+    const prodRec = a.product_id ? productsAll.find(p => p.id === a.product_id) : null;
+    const isTileM2 = Boolean(
+      a.is_tile_m2 === true ||
+      (a.is_tile_m2 !== false && prodRec && isTileProductBackend(prodRec, categoriesAll))
+    );
+    const m2Factor = isTileM2
+      ? (Number(a.surface_par_carton_m2) > 0 ? Number(a.surface_par_carton_m2) : getProductM2PerCartonBackend(prodRec, categoriesAll))
+      : 1;
+    const qty = Number(a.quantite) || 0;
+    const unitBuy = Number(a.prix_achat_unitaire) || 0;
+    const lineTotal = Math.round(qty * m2Factor * unitBuy);
+    total_ht += lineTotal;
+    return {
+      ...a,
+      is_tile_m2: isTileM2,
+      surface_par_carton_m2: isTileM2 ? m2Factor : 1,
+      surface_totale_m2: isTileM2 ? Math.round(qty * m2Factor * 100) / 100 : null,
+      total_achat: lineTotal
+    };
   });
   const transportNum = Math.max(0, Math.round(Number(frais_transport) || 0));
 
@@ -6899,7 +7296,7 @@ app.post('/api/supplier-orders', (req, res) => {
     date_commande: nowISO,
     statut: "COMMANDE",
     motif: motif || "Réapprovisionnement stock & commandes clients",
-    articles: articles,
+    articles: normalizedArticles,
     total_ht: total_ht,
     frais_transport: transportNum,
     total_cout_avec_transport: total_ht + transportNum,
@@ -7157,16 +7554,24 @@ app.put('/api/supplier-orders/:id', (req, res) => {
     order.articles = articles.map(a => {
       const q = Math.max(0.01, Number(a.quantite) || 1);
       const u = Math.max(0, Number(a.prix_achat_unitaire) || 0);
+      const isTileM2 = a.is_tile_m2 === true;
+      const m2F = isTileM2 ? (Number(a.surface_par_carton_m2) > 0 ? Number(a.surface_par_carton_m2) : 1) : 1;
       return {
         ...a,
         quantite: q,
         prix_achat_unitaire: u,
-        total_achat: Math.round(q * u)
+        is_tile_m2: isTileM2,
+        surface_par_carton_m2: m2F,
+        surface_totale_m2: isTileM2 ? Math.round(q * m2F * 100) / 100 : null,
+        total_achat: Math.round(q * m2F * u)
       };
     });
   }
 
-  const totalHt = (order.articles || []).reduce((sum, a) => sum + Math.round((Number(a.quantite) || 0) * (Number(a.prix_achat_unitaire) || 0)), 0);
+  const totalHt = (order.articles || []).reduce((sum, a) => {
+    const m2F = a.is_tile_m2 === true ? (Number(a.surface_par_carton_m2) || 1) : 1;
+    return sum + (Number(a.total_achat) || Math.round((Number(a.quantite) || 0) * m2F * (Number(a.prix_achat_unitaire) || 0)));
+  }, 0);
   const nextTransport = frais_transport !== undefined ? Math.max(0, Math.round(Number(frais_transport) || 0)) : oldTransport;
   const nextAvance = montant_avance_verse !== undefined ? Math.max(0, Math.round(Number(montant_avance_verse) || 0)) : (Number(order.montant_avance_verse) || 0);
 
