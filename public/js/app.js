@@ -809,6 +809,7 @@ function setLandingLanguage(lang) {
       addrEl.textContent = cachedLandingCustomSite || dict.contact_addr_default;
     }
   }
+  if (typeof syncLandingAuthButtonLabel === 'function') syncLandingAuthButtonLabel();
 }
 
 let isRestoringFromPopState = false;
@@ -880,6 +881,29 @@ function hydratePublicLandingInfo(comp) {
   setLandingLanguage(getInitialLandingLanguage());
 }
 
+function syncLandingAuthButtonLabel() {
+  const dict = LANDING_I18N[activeLandingLang] || LANDING_I18N.fr;
+  const isLogged = Boolean(currentUser);
+  const topBtnSpan = document.querySelector('.gm-landing-login-btn [data-landing-i18n="nav_login"]');
+  if (topBtnSpan) {
+    topBtnSpan.textContent = isLogged ? (activeLandingLang === 'en' ? 'My Workspace' : 'Mon espace') : dict.nav_login;
+  }
+  const footSpan = document.querySelector('.gm-landing-footer-login [data-landing-i18n="footer_login"]');
+  if (footSpan) {
+    footSpan.textContent = isLogged ? (activeLandingLang === 'en' ? 'Back to Workspace' : 'Revenir à mon espace') : dict.footer_login;
+  }
+}
+
+function openPublicHomeKeepingSession(pushUrl = true) {
+  closeMobileSidebar();
+  setLandingLanguage(getInitialLandingLanguage());
+  syncLandingAuthButtonLabel();
+  document.body.classList.add('auth-locked', 'show-public-landing');
+  if (pushUrl) pushAppPath('/');
+  const screen = document.getElementById('publicLandingScreen');
+  if (screen) screen.scrollTo(0, 0);
+}
+
 function showPublicLandingScreen(pushUrl = true) {
   setLandingLanguage(getInitialLandingLanguage());
   currentUser = null;
@@ -889,6 +913,7 @@ function showPublicLandingScreen(pushUrl = true) {
   activePreviewRole = null;
   try { sessionStorage.removeItem('gm_admin_preview_role'); } catch (_) {}
   usersList = [];
+  syncLandingAuthButtonLabel();
   document.body.classList.add('auth-locked', 'show-public-landing');
   updateImpersonationBanner();
   if (typeof closeSpotlightTour === 'function') closeSpotlightTour(false);
@@ -910,6 +935,11 @@ function showPublicLandingScreen(pushUrl = true) {
 }
 
 function openLoginFromLanding() {
+  if (currentUser) {
+    document.body.classList.remove('auth-locked', 'show-public-landing');
+    handleAppRouting();
+    return;
+  }
   document.body.classList.remove('show-public-landing');
   pushAppPath('/login');
   showLoginScreen();
@@ -5093,13 +5123,19 @@ async function loadInitialData() {
 window.addEventListener('popstate', () => {
   isRestoringFromPopState = true;
   try {
+    const curPath = String(window.location.pathname || '/').toLowerCase().replace(/\/+$/, '') || '/';
     if (!currentUser) {
       if (shouldPreferDirectLoginScreen()) {
         showLoginScreen();
       } else {
         showPublicLandingScreen(false);
       }
+    } else if (curPath === '/' || curPath === '/collection' || curPath === '/contact') {
+      openPublicHomeKeepingSession(false);
+      if (curPath === '/collection') setTimeout(() => scrollToLandingSection('gm-landing-collection', false), 40);
+      else if (curPath === '/contact') setTimeout(() => scrollToLandingSection('gm-landing-contact', false), 40);
     } else {
+      document.body.classList.remove('auth-locked', 'show-public-landing');
       handleAppRouting();
     }
   } finally {
