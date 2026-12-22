@@ -14507,7 +14507,7 @@ function openCurrentUserBusinessCard() {
       name: currentUser.name,
       phone: currentUser.phone || '+237 671 22 33 44',
       profession: currentUser.roleLabel || 'Commercial Partenaire BTP',
-      code_promo: currentUser.code_promo || 'AFRIBAT-PROMO'
+      code_promo: currentUser.code_promo || 'GRUND-PROMO'
     };
   }
   openBusinessCardModal(comm);

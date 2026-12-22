@@ -1,6 +1,6 @@
 /* ==========================================================================
    MODULE CODES-BARRES FIXES (CODE 128B VECTORIEL), ÉTIQUETTES & SCAN CAMÉRA
-   100% autonome hors-ligne pour BATI-GESCOM Cameroun
+   100% autonome hors-ligne pour GRUND MATERIALS Cameroun
    ========================================================================== */
 
 // Table officielle ISO/IEC 15417 — 107 motifs Code 128 (widths: bar, space, bar, space, bar, space)
@@ -401,7 +401,7 @@ function renderBarcodePrintPreview() {
     return;
   }
 
-  const companyName = (companySettings && companySettings.name) ? companySettings.name : 'AFRIBAT MATÉRIAUX';
+  const companyName = (typeof companySettings !== 'undefined' && companySettings && companySettings.name) ? companySettings.name : 'GRUND MATERIALS';
 
   if (mode === 'CATALOG_SHEET') {
     // Fiche Comptoir Plastifiée (Spécial Tôles, Carreaux & Vrac)
@@ -409,16 +409,18 @@ function renderBarcodePrintPreview() {
       const bcValue = (p.barcode || p.code || p.id).toString().trim().toUpperCase();
       const detailTtc = Number(p.prix_vente_detail_ttc || p.prix_vente_ttc || 0).toLocaleString();
       const grosTtc = Number(p.prix_vente_gros_ttc || 0).toLocaleString();
+      const isTile = (typeof isTileProductClient === 'function') && isTileProductClient(p);
+      const priceSuffix = isTile ? '/m²' : '';
       return `
         <tr>
           <td style="padding:6px 8px; border:1px solid #cbd5e1; font-size:11px;">
             <strong style="color:#0f172a;">${p.name}</strong><br>
-            <span style="color:#64748b; font-family:monospace;">Réf: ${p.code} • Unité: ${p.unite_vente || 'unité'}</span>
+            <span style="color:#64748b; font-family:monospace;">Réf: ${p.code} • Unité: ${p.unite_vente || 'unité'}${isTile && p.surface_par_carton_m2 ? ' (' + p.surface_par_carton_m2 + ' m²/ctn)' : ''}</span>
           </td>
           ${showPrice ? `
             <td style="padding:6px 8px; border:1px solid #cbd5e1; text-align:right; font-size:11px; white-space:nowrap;">
-              <div><strong>${detailTtc} F</strong> <span style="color:#64748b; font-size:9px;">Détail</span></div>
-              <div style="color:#0f766e;"><strong>${grosTtc} F</strong> <span style="font-size:9px;">Gros</span></div>
+              <div><strong>${detailTtc} F${priceSuffix}</strong> <span style="color:#64748b; font-size:9px;">Détail</span></div>
+              <div style="color:#0f766e;"><strong>${grosTtc} F${priceSuffix}</strong> <span style="font-size:9px;">Gros</span></div>
             </td>
           ` : ''}
           <td style="padding:4px 8px; border:1px solid #cbd5e1; text-align:center; background:#ffffff;">
@@ -453,13 +455,15 @@ function renderBarcodePrintPreview() {
       const bcValue = (p.barcode || p.code || p.id).toString().trim().toUpperCase();
       const detailTtc = Number(p.prix_vente_detail_ttc || p.prix_vente_ttc || 0).toLocaleString();
       const svg = generateCode128SVG(bcValue, { height: 38, barWidth: 1.35, fontSize: 10 });
+      const isTile = (typeof isTileProductClient === 'function') && isTileProductClient(p);
+      const unitTxt = isTile ? 'm²' : (p.unite_vente || 'unité');
       for (let i = 0; i < copies; i++) {
         cards.push(`
           <div class="barcode-sticker-card" style="border:1px dashed #94a3b8; border-radius:6px; padding:8px; background:#ffffff; text-align:center; break-inside:avoid; page-break-inside:avoid;">
             <div style="font-size:9px; font-weight:800; color:#1e3a8a; text-transform:uppercase; letter-spacing:0.4px;">${companyName.slice(0, 26)}</div>
             <div style="font-size:11px; font-weight:700; color:#0f172a; margin:2px 0 4px; line-height:1.2; max-height:28px; overflow:hidden;">${p.name}</div>
             <div style="margin:2px 0;">${svg}</div>
-            ${showPrice ? `<div style="font-size:12px; font-weight:900; color:#059669; margin-top:2px;">${detailTtc} FCFA <span style="font-size:9px; color:#64748b; font-weight:600;">/ ${p.unite_vente || 'unité'}</span></div>` : ''}
+            ${showPrice ? `<div style="font-size:12px; font-weight:900; color:#059669; margin-top:2px;">${detailTtc} FCFA <span style="font-size:9px; color:#64748b; font-weight:600;">/ ${unitTxt}</span></div>` : ''}
           </div>
         `);
       }
@@ -476,6 +480,7 @@ function renderBarcodePrintPreview() {
 function executeBarcodePrint() {
   const preview = document.getElementById('barcodePrintPreviewArea');
   if (!preview || !preview.innerHTML.trim()) return;
+  const printCompanyName = (typeof companySettings !== 'undefined' && companySettings && companySettings.name) ? companySettings.name : 'GRUND MATERIALS';
   const win = window.open('', '_blank', 'width=960,height=720');
   if (!win) {
     showAppToast("Popup bloquée", "Autorisez l'ouverture de fenêtre d'impression dans votre navigateur.", "warning", 4000);
@@ -486,7 +491,7 @@ function executeBarcodePrint() {
     <html lang="fr">
     <head>
       <meta charset="UTF-8">
-      <title>Impression Codes-Barres — BATI-GESCOM</title>
+      <title>Impression Codes-Barres — ${printCompanyName}</title>
       <style>
         * { box-sizing: border-box; font-family: Arial, Helvetica, sans-serif; }
         body { margin: 12mm; background: #ffffff; color: #0f172a; }
