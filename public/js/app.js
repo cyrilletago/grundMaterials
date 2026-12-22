@@ -641,18 +641,72 @@ function applyAppEnvironmentStamp(envName) {
   }
 }
 
+function shouldPreferDirectLoginScreen() {
+  const host = String(window.location.hostname || '').toLowerCase();
+  const hash = String(window.location.hash || '').toLowerCase();
+  if (host.startsWith('app.')) return true;
+  if (hash === '#login' || hash === '#connexion') return true;
+  return false;
+}
+
+function hydratePublicLandingInfo(comp) {
+  const yr = document.getElementById('landingYear');
+  if (yr) yr.innerText = String(new Date().getFullYear());
+  if (!comp) return;
+  const nameEl = document.getElementById('landingCompanyName');
+  if (nameEl && comp.name) nameEl.innerText = comp.name;
+  const addrEl = document.getElementById('landingAddressText');
+  const site = (comp.physical_site || comp.address || '').trim();
+  if (addrEl && site && !site.toLowerCase().includes('bonaberi')) {
+    addrEl.innerText = site;
+  }
+  const emailRow = document.getElementById('landingEmailRow');
+  const emailEl = document.getElementById('landingEmailText');
+  if (emailRow && emailEl && comp.email && String(comp.email).trim()) {
+    emailEl.innerHTML = `<a href="mailto:${escapeHtmlAttr(comp.email.trim())}">${escapeDialogHtml(comp.email.trim())}</a>`;
+    emailRow.style.display = 'flex';
+  }
+}
+
+function showPublicLandingScreen() {
+  currentUser = null;
+  realUser = null;
+  isImpersonating = false;
+  canSwitchProfile = false;
+  activePreviewRole = null;
+  try { sessionStorage.removeItem('gm_admin_preview_role'); } catch (_) {}
+  usersList = [];
+  document.body.classList.add('auth-locked', 'show-public-landing');
+  updateImpersonationBanner();
+  if (typeof closeSpotlightTour === 'function') closeSpotlightTour(false);
+  if (typeof closeInteractiveHelpCenter === 'function') closeInteractiveHelpCenter();
+  const welcomeModal = document.getElementById('modalGuideWelcome');
+  if (welcomeModal) welcomeModal.style.display = 'none';
+  window.scrollTo(0, 0);
+}
+
+function openLoginFromLanding() {
+  document.body.classList.remove('show-public-landing');
+  showLoginScreen();
+}
+
 async function bootstrapSession() {
   try {
     applyAppEnvironmentStamp(document.body?.dataset?.appEnv || '');
+    // Éviter le flash de l'écran de connexion pour les visiteurs publics non connectés
+    if (!shouldPreferDirectLoginScreen() && localStorage.getItem('gm_has_session') !== '1') {
+      document.body.classList.add('show-public-landing');
+    }
     const res = await fetch('/api/auth/me', { credentials: 'same-origin' });
     const data = await res.json();
 
     if (data && data.company) {
+      hydratePublicLandingInfo(data.company);
       const loginTitle = document.getElementById('loginCompanyName');
       const loginSlogan = document.getElementById('loginCompanySlogan');
       if (loginTitle && data.company.name) loginTitle.innerText = data.company.name;
       if (loginSlogan && data.company.slogan) loginSlogan.innerText = data.company.slogan;
-      document.title = `${data.company.name || 'GRUND MATERIALS'} — Gestion Boutique & Matériaux`;
+      document.title = `${data.company.name || 'GRUND MATERIALS'} — Carreaux Twyford & Tôles`;
     }
 
     appEnvironment = (data && data.environment) ? data.environment : 'production';
@@ -663,12 +717,13 @@ async function bootstrapSession() {
     }
 
     if (data && data.authenticated && data.user) {
+      try { localStorage.setItem('gm_has_session', '1'); } catch (_) {}
       currentUser = data.user;
       realUser = data.realUser || data.user;
       isImpersonating = Boolean(data.isImpersonating);
       canSwitchProfile = Boolean(data.canSwitchProfile);
       restoreSavedRolePreview();
-      document.body.classList.remove('auth-locked');
+      document.body.classList.remove('auth-locked', 'show-public-landing');
       updateImpersonationBanner();
       await loadCompany();
       await loadUsers();
@@ -680,8 +735,13 @@ async function bootstrapSession() {
     console.error('Bootstrap session error:', err);
   }
 
-  // Non authentifié : afficher l'écran de connexion sécurisé
-  showLoginScreen();
+  // Non authentifié : afficher la vitrine publique (sauf sur app.grundmaterials.com ou #login)
+  try { localStorage.removeItem('gm_has_session'); } catch (_) {}
+  if (shouldPreferDirectLoginScreen()) {
+    showLoginScreen();
+  } else {
+    showPublicLandingScreen();
+  }
 }
 
 function showLoginScreen(errorMsg = '') {
@@ -693,6 +753,7 @@ function showLoginScreen(errorMsg = '') {
   try { sessionStorage.removeItem('gm_admin_preview_role'); } catch (_) {}
   usersList = [];
   document.body.classList.add('auth-locked');
+  document.body.classList.remove('show-public-landing');
   updateImpersonationBanner();
   if (typeof closeSpotlightTour === 'function') closeSpotlightTour(false);
   if (typeof closeInteractiveHelpCenter === 'function') closeInteractiveHelpCenter();
@@ -754,6 +815,7 @@ async function submitLoginForm(e) {
     const data = await res.json();
 
     if (res.ok && data.success && data.user) {
+      try { localStorage.setItem('gm_has_session', '1'); } catch (_) {}
       currentUser = data.user;
       realUser = data.realUser || data.user;
       isImpersonating = Boolean(data.isImpersonating);
@@ -766,7 +828,7 @@ async function submitLoginForm(e) {
         else window.location.hash = '';
       } catch (_) {}
       document.getElementById('loginPasswordInput').value = '';
-      document.body.classList.remove('auth-locked');
+      document.body.classList.remove('auth-locked', 'show-public-landing');
       updateImpersonationBanner();
       await loadCompany();
       await loadUsers();
@@ -799,7 +861,12 @@ async function logoutCurrentUser() {
   const popover = document.getElementById('profileDropdownPopover');
   if (popover) popover.style.display = 'none';
   localStorage.removeItem('bati_user_id');
-  showLoginScreen();
+  try { localStorage.removeItem('gm_has_session'); } catch (_) {}
+  if (shouldPreferDirectLoginScreen()) {
+    showLoginScreen();
+  } else {
+    showPublicLandingScreen();
+  }
 }
 
 const ROLE_PREVIEW_OPTIONS = [

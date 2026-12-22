@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>GRUND MATERIALS — Gestion Boutique & Matériaux</title>
-  <meta name="description" content="GRUND MATERIALS — Gestion boutique matériaux BTP, ventes, stocks, commandes fournisseurs, caisse et comptabilité.">
-  <meta name="theme-color" content="#0f172a">
+  <title>GRUND MATERIALS — Carreaux Twyford Cameroun &amp; Production de Tôles</title>
+  <meta name="description" content="GRUND MATERIALS — Vente de carreaux locaux (Twyford Cameroun) et importés (Italiens, Chinois), production et vente de tôles (bac, tuile, métro-bond, ondulée, plane). Commissariat Barrière avant la station Green Oil.">
+  <meta name="theme-color" content="#0f5c64">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -19,10 +19,182 @@
 <body class="auth-locked">
 
   <!-- ====================================================================
+       PAGE VITRINE PUBLIQUE ÉPURÉE (ACCUEIL GRUNDMATERIALS.COM)
+       ==================================================================== -->
+  <div id="publicLandingScreen" class="gm-landing-screen">
+    <header class="gm-landing-header">
+      <div class="gm-landing-container gm-landing-nav">
+        <a href="#" class="gm-landing-brand" onclick="window.scrollTo({top:0,behavior:'smooth'}); return false;">
+          <img src="/img/logo-grund.png" alt="GRUND MATERIALS" class="gm-landing-logo">
+          <div class="gm-landing-brand-text">
+            <span class="gm-landing-brand-name" id="landingCompanyName">GRUND MATERIALS</span>
+            <span class="gm-landing-brand-tag">Your satisfaction, Our priority</span>
+          </div>
+        </a>
+        <div class="gm-landing-nav-actions">
+          <a href="#gm-landing-contact" class="gm-landing-nav-link">Contact</a>
+          <button type="button" class="gm-landing-login-btn" onclick="openLoginFromLanding()">
+            <i class="fa-solid fa-right-to-bracket"></i>
+            <span>Se connecter</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="gm-landing-main">
+      <!-- HERO ÉPURÉ -->
+      <section class="gm-landing-hero">
+        <div class="gm-landing-container gm-landing-hero-grid">
+          <div class="gm-landing-hero-copy">
+            <div class="gm-landing-eyebrow">
+              <span class="gm-dot"></span>
+              <span>Carreaux Twyford Cameroun &amp; Production de Tôles • Détail &amp; Gros</span>
+            </div>
+            <h1>Des matériaux durables pour réussir tous vos chantiers.</h1>
+            <p class="gm-landing-lead">
+              <strong>GRUND MATERIALS</strong> vous propose une large sélection de <strong>carreaux camerounais (Twyford Cameroun)</strong> et importés (Italiens, Chinois), ainsi que la <strong>production et vente de tôles</strong> sur mesure.
+            </p>
+            <div class="gm-landing-cta-row">
+              <a id="landingWaPrimaryBtn" href="https://wa.me/237697696163?text=Bonjour%20GRUND%20MATERIALS%2C%20je%20souhaite%20des%20informations%20sur%20vos%20carreaux%20et%20t%C3%B4les." target="_blank" rel="noopener noreferrer" class="gm-btn-wa">
+                <i class="fa-brands fa-whatsapp"></i> Écrire sur WhatsApp
+              </a>
+              <a id="landingCallPrimaryBtn" href="tel:+237697696163" class="gm-btn-outline">
+                <i class="fa-solid fa-phone"></i> 697 69 61 63
+              </a>
+            </div>
+            <div class="gm-landing-trust-row">
+              <span><i class="fa-solid fa-circle-check"></i> Twyford Cameroun</span>
+              <span><i class="fa-solid fa-circle-check"></i> Devis &amp; calcul de surface rapide</span>
+              <span><i class="fa-solid fa-circle-check"></i> Commandes directes usine</span>
+            </div>
+          </div>
+
+          <div class="gm-landing-hero-visual">
+            <div class="gm-showroom-mosaic">
+              <figure class="gm-showroom-frame">
+                <img src="/img/showroom-carreaux-2.jpg" alt="Présentoir de carreaux grand format Twyford Cameroun chez GRUND MATERIALS" loading="eager">
+              </figure>
+              <figure class="gm-showroom-frame">
+                <img src="/img/showroom-carreaux-1.jpg" alt="Sélection de faïences et carreaux décoratifs chez GRUND MATERIALS" loading="lazy">
+              </figure>
+            </div>
+            <div class="gm-showroom-caption">
+              <i class="fa-solid fa-layer-group"></i>
+              <span>Aperçu de notre showroom — Carreaux sol, mur &amp; faïences</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- NOS 2 PÔLES MÉTIERS -->
+      <section class="gm-landing-offer">
+        <div class="gm-landing-container">
+          <div class="gm-section-head">
+            <h2>Nos produits phares</h2>
+            <p>Qualité contrôlée, prix détail &amp; gros, accompagnement personnalisé de votre devis jusqu’à la livraison.</p>
+          </div>
+          <div class="gm-offer-grid">
+            <article class="gm-offer-card is-featured">
+              <div class="gm-offer-icon teal">
+                <i class="fa-solid fa-border-all"></i>
+              </div>
+              <div class="gm-offer-badge">Spécialité</div>
+              <h3>Carreaux Locaux &amp; Importés</h3>
+              <p>Distributeur de <strong>carreaux camerounais Twyford Cameroun</strong>, ainsi qu’une sélection soignée de carreaux <strong>Italiens</strong> et <strong>Chinois</strong>.</p>
+              <ul class="gm-offer-list">
+                <li>Carreaux de sol grand format, salon, terrasse &amp; extérieur</li>
+                <li>Faïences murales cuisine &amp; salle de bain</li>
+                <li>Conseil surface (m² / cartons) &amp; tarification gros ou détail</li>
+              </ul>
+            </article>
+
+            <article class="gm-offer-card">
+              <div class="gm-offer-icon gold">
+                <i class="fa-solid fa-house-chimney"></i>
+              </div>
+              <h3>Production &amp; Vente de Tôles</h3>
+              <p>Fourniture et profilage de tôles résistantes pour habitations, bâtiments commerciaux et chantiers professionnels.</p>
+              <ul class="gm-offer-list">
+                <li><strong>Tôle bac</strong>, <strong>Tôle tuile</strong> &amp; <strong>Métro-bond</strong></li>
+                <li><strong>Tôle ondulée</strong> (corrugated) &amp; <strong>Tôle plane</strong> (flat sheets)</li>
+                <li>Accessoires de couverture &amp; commandes sur mesure usine</li>
+              </ul>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- CONTACT & LOCALISATION + QR WHATSAPP -->
+      <section class="gm-landing-contact" id="gm-landing-contact">
+        <div class="gm-landing-container">
+          <div class="gm-contact-card">
+            <div class="gm-contact-info">
+              <span class="gm-contact-kicker">Showroom &amp; Point de vente</span>
+              <h2>Passez nous voir ou demandez votre devis sur WhatsApp</h2>
+              <div class="gm-contact-items">
+                <div class="gm-contact-item">
+                  <div class="gm-contact-ico"><i class="fa-solid fa-location-dot"></i></div>
+                  <div>
+                    <div class="gm-contact-label">Adresse physique</div>
+                    <div class="gm-contact-val" id="landingAddressText">Commissariat Barrière (Avant la station Green Oil)</div>
+                  </div>
+                </div>
+                <div class="gm-contact-item">
+                  <div class="gm-contact-ico"><i class="fa-solid fa-phone"></i></div>
+                  <div>
+                    <div class="gm-contact-label">Téléphone &amp; WhatsApp</div>
+                    <div class="gm-contact-val" id="landingPhonesText">
+                      <a href="tel:+237697696163">+237 697 69 61 63</a> &nbsp;•&nbsp;
+                      <a href="tel:+237680303967">+237 680 30 39 67</a>
+                    </div>
+                  </div>
+                </div>
+                <div class="gm-contact-item" id="landingEmailRow" style="display:none;">
+                  <div class="gm-contact-ico"><i class="fa-solid fa-envelope"></i></div>
+                  <div>
+                    <div class="gm-contact-label">Email</div>
+                    <div class="gm-contact-val" id="landingEmailText"></div>
+                  </div>
+                </div>
+              </div>
+              <div style="margin-top:20px; display:flex; flex-wrap:wrap; gap:10px;">
+                <a id="landingWaFooterBtn" href="https://wa.me/237697696163" target="_blank" rel="noopener noreferrer" class="gm-btn-wa">
+                  <i class="fa-brands fa-whatsapp"></i> Ouvrir WhatsApp (wa.me/237697696163)
+                </a>
+              </div>
+            </div>
+
+            <div class="gm-contact-qr-box">
+              <a href="https://wa.me/237697696163" target="_blank" rel="noopener noreferrer" title="Scanner ou cliquer pour écrire sur WhatsApp">
+                <img src="/img/whatsapp-qr.jpg" alt="QR Code WhatsApp GRUND MATERIALS — wa.me/237697696163" loading="lazy">
+              </a>
+              <span>Scannez ou cliquez pour discuter sur WhatsApp</span>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="gm-landing-footer">
+      <div class="gm-landing-container gm-landing-footer-inner">
+        <span>© <span id="landingYear">2026</span> <strong>GRUND MATERIALS</strong> — <em>Your satisfaction, Our priority</em></span>
+        <button type="button" class="gm-landing-footer-login" onclick="openLoginFromLanding()">
+          <i class="fa-solid fa-lock"></i> Espace équipe (Se connecter)
+        </button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- ====================================================================
        ÉCRAN DE CONNEXION SÉCURISÉ (THÈME LANGUAGEFLOW)
        ==================================================================== -->
   <div id="authLoginScreen" class="auth-login-screen">
     <div class="auth-login-card">
+      <div style="margin-bottom:10px;">
+        <button type="button" id="btnBackToPublicLanding" class="gm-back-landing-btn" onclick="showPublicLandingScreen()">
+          <i class="fa-solid fa-arrow-left"></i> Retour à l'accueil
+        </button>
+      </div>
       <div class="auth-login-brand">
         <div class="auth-login-logo" style="background:#ffffff; border:1.5px solid #e2e8f0; padding:6px;">
           <img src="/img/logo-grund.png" alt="GRUND MATERIALS" style="width:100%; height:100%; object-fit:contain;">
