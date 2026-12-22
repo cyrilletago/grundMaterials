@@ -643,6 +643,7 @@ function applyAppEnvironmentStamp(envName) {
 
 const LANDING_I18N = {
   fr: {
+    nav_collection: 'Collection',
     nav_contact: 'Contact',
     nav_login: 'Se connecter',
     hero_eyebrow: 'Carreaux Twyford Cameroun & Production de Tôles • Détail & Gros',
@@ -654,6 +655,27 @@ const LANDING_I18N = {
     trust_2: 'Devis & calcul de surface rapide',
     trust_3: 'Commandes directes usine',
     showroom_caption: 'Aperçu de notre showroom — Carreaux sol, mur & faïences',
+    col_kicker: 'Collection Twyford Cameroun & Couverture',
+    col_title: 'Explorez nos gammes en stock',
+    col_sub: 'Des finitions modernes sélectionnées pour durer — disponibles au carton, au m² et sur commande usine.',
+    col1_tag: 'Twyford Cameroun • Sol Luxe',
+    col1_title: 'Porcelaine Polie Effet Marbre',
+    col1_desc: 'Brillance miroir et veinage élégant pour salons, halls et espaces modernes.',
+    col1_wa: 'Bonjour GRUND MATERIALS, je souhaite voir vos carreaux Twyford 60x60 / 60x120 effet marbre.',
+    col2_tag: 'Twyford Cameroun • Murs',
+    col2_title: 'Faïence Cuisine & Salle de Bain',
+    col2_desc: 'Formats rectangulaires lumineux, décors 3D et entretien ultra-facile.',
+    col2_wa: 'Bonjour GRUND MATERIALS, je souhaite voir vos faïences murales 30x60 et 25x40.',
+    col3_tag: 'Twyford Cameroun • Résistant',
+    col3_title: 'Sol Résidentiel & Extérieur',
+    col3_desc: 'Finitions pierre naturelle & antidérapantes pour chambres, balcons et terrasses.',
+    col3_wa: 'Bonjour GRUND MATERIALS, je souhaite voir vos carreaux sol 40x40 et extérieur 30x30.',
+    col4_pill: 'Sur mesure usine',
+    col4_tag: 'Production & Profilage',
+    col4_title: 'Tôles Bac, Tuile & Métro-bond',
+    col4_desc: 'Tôles résistantes découpées aux dimensions exactes de votre charpente.',
+    col4_wa: 'Bonjour GRUND MATERIALS, je souhaite un devis pour des tôles (bac, tuile, métro-bond).',
+    col_cta: 'Demander sur WhatsApp',
     offer_title: 'Nos produits phares',
     offer_sub: 'Qualité contrôlée, prix détail & gros, accompagnement personnalisé de votre devis jusqu’à la livraison.',
     card1_badge: 'Spécialité',
@@ -679,6 +701,7 @@ const LANDING_I18N = {
     back_home: "Retour à l'accueil"
   },
   en: {
+    nav_collection: 'Collection',
     nav_contact: 'Contact',
     nav_login: 'Sign in',
     hero_eyebrow: 'Twyford Cameroon Tiles & Roofing Sheets • Retail & Wholesale',
@@ -690,6 +713,27 @@ const LANDING_I18N = {
     trust_2: 'Fast quotes & area calculation',
     trust_3: 'Direct factory orders',
     showroom_caption: 'Inside our showroom — Floor, wall & decorative tiles',
+    col_kicker: 'Twyford Cameroon & Roofing Collection',
+    col_title: 'Explore our in-stock collections',
+    col_sub: 'Modern finishes built to last — available by carton, per m², and via custom factory orders.',
+    col1_tag: 'Twyford Cameroon • Luxury Floors',
+    col1_title: 'Polished Marble-Effect Porcelain',
+    col1_desc: 'Mirror-gloss sheen and refined veining for living rooms, lobbies, and modern spaces.',
+    col1_wa: 'Hello GRUND MATERIALS, I would like to see your Twyford 60x60 / 60x120 marble-effect floor tiles.',
+    col2_tag: 'Twyford Cameroon • Walls',
+    col2_title: 'Kitchen & Bathroom Wall Tiles',
+    col2_desc: 'Bright rectangular glazed tiles, 3D accent textures, and effortless daily cleaning.',
+    col2_wa: 'Hello GRUND MATERIALS, I would like to see your 30x60 and 25x40 kitchen & bathroom wall tiles.',
+    col3_tag: 'Twyford Cameroon • Heavy-Duty',
+    col3_title: 'Residential & Outdoor Flooring',
+    col3_desc: 'Natural stone & anti-slip finishes crafted for bedrooms, balconies, and verandas.',
+    col3_wa: 'Hello GRUND MATERIALS, I would like to see your 40x40 and 30x30 indoor/outdoor floor tiles.',
+    col4_pill: 'Custom factory cut',
+    col4_tag: 'Production & Profiling',
+    col4_title: 'Box-Rib, Tile & Metro-Bond Sheets',
+    col4_desc: 'Durable metal roofing panels cut to the exact dimensions of your roof structure.',
+    col4_wa: 'Hello GRUND MATERIALS, I would like a quote for roofing sheets (box-rib, tile-effect, Metro-bond).',
+    col_cta: 'Ask on WhatsApp',
     offer_title: 'Our Core Products',
     offer_sub: 'Verified quality, retail & wholesale pricing, and tailored support from your quote through delivery.',
     card1_badge: 'Specialty',
@@ -750,6 +794,12 @@ function setLandingLanguage(lang) {
   if (waBtn && dict.wa_prefill) {
     waBtn.href = `https://wa.me/237697696163?text=${encodeURIComponent(dict.wa_prefill)}`;
   }
+
+  document.querySelectorAll('.gm-col-link[data-wa-topic]').forEach(link => {
+    const topic = link.getAttribute('data-wa-topic');
+    const msg = dict[`${topic}_wa`];
+    if (msg) link.href = `https://wa.me/237697696163?text=${encodeURIComponent(msg)}`;
+  });
 
   const addrEl = document.getElementById('landingAddressText');
   if (addrEl) {
