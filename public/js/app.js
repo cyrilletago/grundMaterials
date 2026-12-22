@@ -641,6 +641,126 @@ function applyAppEnvironmentStamp(envName) {
   }
 }
 
+const LANDING_I18N = {
+  fr: {
+    nav_contact: 'Contact',
+    nav_login: 'Se connecter',
+    hero_eyebrow: 'Carreaux Twyford Cameroun & Production de Tôles • Détail & Gros',
+    hero_title: 'Des matériaux durables pour réussir tous vos chantiers.',
+    hero_lead: '<strong>GRUND MATERIALS</strong> vous propose une large sélection de <strong>carreaux camerounais (Twyford Cameroun)</strong> et importés (Italiens, Chinois), ainsi que la <strong>production et vente de tôles</strong> sur mesure.',
+    cta_wa: 'Écrire sur WhatsApp',
+    wa_prefill: 'Bonjour GRUND MATERIALS, je souhaite des informations sur vos carreaux et tôles.',
+    trust_1: 'Twyford Cameroun',
+    trust_2: 'Devis & calcul de surface rapide',
+    trust_3: 'Commandes directes usine',
+    showroom_caption: 'Aperçu de notre showroom — Carreaux sol, mur & faïences',
+    offer_title: 'Nos produits phares',
+    offer_sub: 'Qualité contrôlée, prix détail & gros, accompagnement personnalisé de votre devis jusqu’à la livraison.',
+    card1_badge: 'Spécialité',
+    card1_title: 'Carreaux Locaux & Importés',
+    card1_desc: 'Distributeur de <strong>carreaux camerounais Twyford Cameroun</strong>, ainsi qu’une sélection soignée de carreaux <strong>Italiens</strong> et <strong>Chinois</strong>.',
+    card1_li1: 'Carreaux de sol grand format, salon, terrasse &amp; extérieur',
+    card1_li2: 'Faïences murales cuisine &amp; salle de bain',
+    card1_li3: 'Conseil surface (m² / cartons) &amp; tarification gros ou détail',
+    card2_title: 'Production & Vente de Tôles',
+    card2_desc: 'Fourniture et profilage de tôles résistantes pour habitations, bâtiments commerciaux et chantiers professionnels.',
+    card2_li1: '<strong>Tôle bac</strong>, <strong>Tôle tuile</strong> &amp; <strong>Métro-bond</strong>',
+    card2_li2: '<strong>Tôle ondulée</strong> (corrugated) &amp; <strong>Tôle plane</strong> (flat sheets)',
+    card2_li3: 'Accessoires de couverture &amp; commandes sur mesure usine',
+    contact_kicker: 'Showroom & Point de vente',
+    contact_title: 'Passez nous voir ou demandez votre devis sur WhatsApp',
+    contact_addr_label: 'Adresse physique',
+    contact_addr_default: 'Commissariat Barrière (Avant la station Green Oil)',
+    contact_phone_label: 'Téléphone & WhatsApp',
+    contact_email_label: 'Email',
+    contact_wa_btn: 'Ouvrir WhatsApp (wa.me/237697696163)',
+    contact_qr_caption: 'Scannez ou cliquez pour discuter sur WhatsApp',
+    footer_login: 'Espace équipe (Se connecter)',
+    back_home: "Retour à l'accueil"
+  },
+  en: {
+    nav_contact: 'Contact',
+    nav_login: 'Sign in',
+    hero_eyebrow: 'Twyford Cameroon Tiles & Roofing Sheets • Retail & Wholesale',
+    hero_title: 'Durable building materials to make every project a success.',
+    hero_lead: '<strong>GRUND MATERIALS</strong> offers a wide selection of <strong>Cameroonian tiles (Twyford Cameroon)</strong> and imported tiles (Italian, Chinese), alongside custom <strong>roofing sheets production and sales</strong>.',
+    cta_wa: 'Chat on WhatsApp',
+    wa_prefill: 'Hello GRUND MATERIALS, I would like information about your tiles and roofing sheets.',
+    trust_1: 'Twyford Cameroon',
+    trust_2: 'Fast quotes & area calculation',
+    trust_3: 'Direct factory orders',
+    showroom_caption: 'Inside our showroom — Floor, wall & decorative tiles',
+    offer_title: 'Our Core Products',
+    offer_sub: 'Verified quality, retail & wholesale pricing, and tailored support from your quote through delivery.',
+    card1_badge: 'Specialty',
+    card1_title: 'Local & Imported Tiles',
+    card1_desc: 'Stockist of <strong>Cameroonian Twyford Cameroon tiles</strong>, alongside a curated range of <strong>Italian</strong> and <strong>Chinese</strong> tiles.',
+    card1_li1: 'Large-format floor tiles for living rooms, terraces &amp; outdoors',
+    card1_li2: 'Kitchen &amp; bathroom wall tiles',
+    card1_li3: 'Surface guidance (m² / cartons) &amp; wholesale or retail pricing',
+    card2_title: 'Roofing Sheets Production & Sales',
+    card2_desc: 'Supply and custom profiling of durable roofing sheets for homes, commercial buildings, and construction sites.',
+    card2_li1: '<strong>Box-rib (Tôle bac)</strong>, <strong>Tile-effect (Tôle tuile)</strong> &amp; <strong>Metro-bond</strong>',
+    card2_li2: '<strong>Corrugated sheets</strong> &amp; <strong>Flat sheets</strong>',
+    card2_li3: 'Roofing accessories &amp; custom factory orders',
+    contact_kicker: 'Showroom & Sales Point',
+    contact_title: 'Visit us or request your quote on WhatsApp',
+    contact_addr_label: 'Physical Address',
+    contact_addr_default: 'Commissariat Barrière (Before Green Oil station)',
+    contact_phone_label: 'Phone & WhatsApp',
+    contact_email_label: 'Email',
+    contact_wa_btn: 'Open WhatsApp (wa.me/237697696163)',
+    contact_qr_caption: 'Scan or click to chat on WhatsApp',
+    footer_login: 'Staff Portal (Sign in)',
+    back_home: 'Back to home'
+  }
+};
+
+let activeLandingLang = 'fr';
+let cachedLandingCustomSite = '';
+
+function getInitialLandingLanguage() {
+  try {
+    const saved = localStorage.getItem('gm_landing_lang');
+    if (saved === 'en' || saved === 'fr') return saved;
+  } catch (_) {}
+  const navLang = String(navigator.language || 'fr').toLowerCase();
+  return navLang.startsWith('en') ? 'en' : 'fr';
+}
+
+function setLandingLanguage(lang) {
+  const target = (lang === 'en') ? 'en' : 'fr';
+  activeLandingLang = target;
+  try { localStorage.setItem('gm_landing_lang', target); } catch (_) {}
+  const dict = LANDING_I18N[target] || LANDING_I18N.fr;
+
+  document.querySelectorAll('[data-landing-i18n]').forEach(el => {
+    const k = el.getAttribute('data-landing-i18n');
+    if (k && dict[k] !== undefined) el.textContent = dict[k];
+  });
+  document.querySelectorAll('[data-landing-i18n-html]').forEach(el => {
+    const k = el.getAttribute('data-landing-i18n-html');
+    if (k && dict[k] !== undefined) el.innerHTML = dict[k];
+  });
+  document.querySelectorAll('.gm-lang-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.getAttribute('data-lang') === target);
+  });
+
+  const waBtn = document.getElementById('landingWaPrimaryBtn');
+  if (waBtn && dict.wa_prefill) {
+    waBtn.href = `https://wa.me/237697696163?text=${encodeURIComponent(dict.wa_prefill)}`;
+  }
+
+  const addrEl = document.getElementById('landingAddressText');
+  if (addrEl) {
+    if (target === 'en' && (!cachedLandingCustomSite || cachedLandingCustomSite.toLowerCase().includes('commissariat'))) {
+      addrEl.textContent = dict.contact_addr_default;
+    } else {
+      addrEl.textContent = cachedLandingCustomSite || dict.contact_addr_default;
+    }
+  }
+}
+
 function shouldPreferDirectLoginScreen() {
   const host = String(window.location.hostname || '').toLowerCase();
   const hash = String(window.location.hash || '').toLowerCase();
@@ -652,13 +772,15 @@ function shouldPreferDirectLoginScreen() {
 function hydratePublicLandingInfo(comp) {
   const yr = document.getElementById('landingYear');
   if (yr) yr.innerText = String(new Date().getFullYear());
-  if (!comp) return;
+  if (!comp) {
+    setLandingLanguage(getInitialLandingLanguage());
+    return;
+  }
   const nameEl = document.getElementById('landingCompanyName');
   if (nameEl && comp.name) nameEl.innerText = comp.name;
-  const addrEl = document.getElementById('landingAddressText');
   const site = (comp.physical_site || comp.address || '').trim();
-  if (addrEl && site && !site.toLowerCase().includes('bonaberi')) {
-    addrEl.innerText = site;
+  if (site && !site.toLowerCase().includes('bonaberi')) {
+    cachedLandingCustomSite = site;
   }
   const emailRow = document.getElementById('landingEmailRow');
   const emailEl = document.getElementById('landingEmailText');
@@ -666,9 +788,11 @@ function hydratePublicLandingInfo(comp) {
     emailEl.innerHTML = `<a href="mailto:${escapeHtmlAttr(comp.email.trim())}">${escapeDialogHtml(comp.email.trim())}</a>`;
     emailRow.style.display = 'flex';
   }
+  setLandingLanguage(getInitialLandingLanguage());
 }
 
 function showPublicLandingScreen() {
+  setLandingLanguage(getInitialLandingLanguage());
   currentUser = null;
   realUser = null;
   isImpersonating = false;

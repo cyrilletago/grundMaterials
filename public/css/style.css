@@ -6804,8 +6804,37 @@ body.auth-locked.show-public-landing .gm-landing-screen {
 .gm-landing-nav-actions {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 12px;
   flex-shrink: 0;
+}
+
+.gm-lang-switch {
+  display: inline-flex;
+  align-items: center;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 9px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.gm-lang-btn {
+  border: none;
+  background: transparent;
+  color: #64748b;
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  padding: 5px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.gm-lang-btn.active {
+  background: #ffffff;
+  color: #0f5c64;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
 }
 
 .gm-landing-nav-link {

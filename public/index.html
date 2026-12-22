@@ -32,10 +32,14 @@
           </div>
         </a>
         <div class="gm-landing-nav-actions">
-          <a href="#gm-landing-contact" class="gm-landing-nav-link">Contact</a>
+          <a href="#gm-landing-contact" class="gm-landing-nav-link" data-landing-i18n="nav_contact">Contact</a>
+          <div class="gm-lang-switch" role="group" aria-label="Language switcher">
+            <button type="button" class="gm-lang-btn active" data-lang="fr" onclick="setLandingLanguage('fr')">FR</button>
+            <button type="button" class="gm-lang-btn" data-lang="en" onclick="setLandingLanguage('en')">EN</button>
+          </div>
           <button type="button" class="gm-landing-login-btn" onclick="openLoginFromLanding()">
             <i class="fa-solid fa-right-to-bracket"></i>
-            <span>Se connecter</span>
+            <span data-landing-i18n="nav_login">Se connecter</span>
           </button>
         </div>
       </div>
@@ -48,24 +52,24 @@
           <div class="gm-landing-hero-copy">
             <div class="gm-landing-eyebrow">
               <span class="gm-dot"></span>
-              <span>Carreaux Twyford Cameroun &amp; Production de Tôles • Détail &amp; Gros</span>
+              <span data-landing-i18n="hero_eyebrow">Carreaux Twyford Cameroun &amp; Production de Tôles • Détail &amp; Gros</span>
             </div>
-            <h1>Des matériaux durables pour réussir tous vos chantiers.</h1>
-            <p class="gm-landing-lead">
+            <h1 data-landing-i18n="hero_title">Des matériaux durables pour réussir tous vos chantiers.</h1>
+            <p class="gm-landing-lead" data-landing-i18n-html="hero_lead">
               <strong>GRUND MATERIALS</strong> vous propose une large sélection de <strong>carreaux camerounais (Twyford Cameroun)</strong> et importés (Italiens, Chinois), ainsi que la <strong>production et vente de tôles</strong> sur mesure.
             </p>
             <div class="gm-landing-cta-row">
               <a id="landingWaPrimaryBtn" href="https://wa.me/237697696163?text=Bonjour%20GRUND%20MATERIALS%2C%20je%20souhaite%20des%20informations%20sur%20vos%20carreaux%20et%20t%C3%B4les." target="_blank" rel="noopener noreferrer" class="gm-btn-wa">
-                <i class="fa-brands fa-whatsapp"></i> Écrire sur WhatsApp
+                <i class="fa-brands fa-whatsapp"></i> <span data-landing-i18n="cta_wa">Écrire sur WhatsApp</span>
               </a>
               <a id="landingCallPrimaryBtn" href="tel:+237697696163" class="gm-btn-outline">
                 <i class="fa-solid fa-phone"></i> 697 69 61 63
               </a>
             </div>
             <div class="gm-landing-trust-row">
-              <span><i class="fa-solid fa-circle-check"></i> Twyford Cameroun</span>
-              <span><i class="fa-solid fa-circle-check"></i> Devis &amp; calcul de surface rapide</span>
-              <span><i class="fa-solid fa-circle-check"></i> Commandes directes usine</span>
+              <span><i class="fa-solid fa-circle-check"></i> <span data-landing-i18n="trust_1">Twyford Cameroun</span></span>
+              <span><i class="fa-solid fa-circle-check"></i> <span data-landing-i18n="trust_2">Devis &amp; calcul de surface rapide</span></span>
+              <span><i class="fa-solid fa-circle-check"></i> <span data-landing-i18n="trust_3">Commandes directes usine</span></span>
             </div>
           </div>
 
@@ -80,7 +84,7 @@
             </div>
             <div class="gm-showroom-caption">
               <i class="fa-solid fa-layer-group"></i>
-              <span>Aperçu de notre showroom — Carreaux sol, mur &amp; faïences</span>
+              <span data-landing-i18n="showroom_caption">Aperçu de notre showroom — Carreaux sol, mur &amp; faïences</span>
             </div>
           </div>
         </div>
@@ -90,21 +94,21 @@
       <section class="gm-landing-offer">
         <div class="gm-landing-container">
           <div class="gm-section-head">
-            <h2>Nos produits phares</h2>
-            <p>Qualité contrôlée, prix détail &amp; gros, accompagnement personnalisé de votre devis jusqu’à la livraison.</p>
+            <h2 data-landing-i18n="offer_title">Nos produits phares</h2>
+            <p data-landing-i18n="offer_sub">Qualité contrôlée, prix détail &amp; gros, accompagnement personnalisé de votre devis jusqu’à la livraison.</p>
           </div>
           <div class="gm-offer-grid">
             <article class="gm-offer-card is-featured">
               <div class="gm-offer-icon teal">
                 <i class="fa-solid fa-border-all"></i>
               </div>
-              <div class="gm-offer-badge">Spécialité</div>
-              <h3>Carreaux Locaux &amp; Importés</h3>
-              <p>Distributeur de <strong>carreaux camerounais Twyford Cameroun</strong>, ainsi qu’une sélection soignée de carreaux <strong>Italiens</strong> et <strong>Chinois</strong>.</p>
+              <div class="gm-offer-badge" data-landing-i18n="card1_badge">Spécialité</div>
+              <h3 data-landing-i18n="card1_title">Carreaux Locaux &amp; Importés</h3>
+              <p data-landing-i18n-html="card1_desc">Distributeur de <strong>carreaux camerounais Twyford Cameroun</strong>, ainsi qu’une sélection soignée de carreaux <strong>Italiens</strong> et <strong>Chinois</strong>.</p>
               <ul class="gm-offer-list">
-                <li>Carreaux de sol grand format, salon, terrasse &amp; extérieur</li>
-                <li>Faïences murales cuisine &amp; salle de bain</li>
-                <li>Conseil surface (m² / cartons) &amp; tarification gros ou détail</li>
+                <li data-landing-i18n-html="card1_li1">Carreaux de sol grand format, salon, terrasse &amp; extérieur</li>
+                <li data-landing-i18n-html="card1_li2">Faïences murales cuisine &amp; salle de bain</li>
+                <li data-landing-i18n-html="card1_li3">Conseil surface (m² / cartons) &amp; tarification gros ou détail</li>
               </ul>
             </article>
 
@@ -112,12 +116,12 @@
               <div class="gm-offer-icon gold">
                 <i class="fa-solid fa-house-chimney"></i>
               </div>
-              <h3>Production &amp; Vente de Tôles</h3>
-              <p>Fourniture et profilage de tôles résistantes pour habitations, bâtiments commerciaux et chantiers professionnels.</p>
+              <h3 data-landing-i18n="card2_title">Production &amp; Vente de Tôles</h3>
+              <p data-landing-i18n-html="card2_desc">Fourniture et profilage de tôles résistantes pour habitations, bâtiments commerciaux et chantiers professionnels.</p>
               <ul class="gm-offer-list">
-                <li><strong>Tôle bac</strong>, <strong>Tôle tuile</strong> &amp; <strong>Métro-bond</strong></li>
-                <li><strong>Tôle ondulée</strong> (corrugated) &amp; <strong>Tôle plane</strong> (flat sheets)</li>
-                <li>Accessoires de couverture &amp; commandes sur mesure usine</li>
+                <li data-landing-i18n-html="card2_li1"><strong>Tôle bac</strong>, <strong>Tôle tuile</strong> &amp; <strong>Métro-bond</strong></li>
+                <li data-landing-i18n-html="card2_li2"><strong>Tôle ondulée</strong> (corrugated) &amp; <strong>Tôle plane</strong> (flat sheets)</li>
+                <li data-landing-i18n-html="card2_li3">Accessoires de couverture &amp; commandes sur mesure usine</li>
               </ul>
             </article>
           </div>
@@ -129,20 +133,20 @@
         <div class="gm-landing-container">
           <div class="gm-contact-card">
             <div class="gm-contact-info">
-              <span class="gm-contact-kicker">Showroom &amp; Point de vente</span>
-              <h2>Passez nous voir ou demandez votre devis sur WhatsApp</h2>
+              <span class="gm-contact-kicker" data-landing-i18n="contact_kicker">Showroom &amp; Point de vente</span>
+              <h2 data-landing-i18n="contact_title">Passez nous voir ou demandez votre devis sur WhatsApp</h2>
               <div class="gm-contact-items">
                 <div class="gm-contact-item">
                   <div class="gm-contact-ico"><i class="fa-solid fa-location-dot"></i></div>
                   <div>
-                    <div class="gm-contact-label">Adresse physique</div>
+                    <div class="gm-contact-label" data-landing-i18n="contact_addr_label">Adresse physique</div>
                     <div class="gm-contact-val" id="landingAddressText">Commissariat Barrière (Avant la station Green Oil)</div>
                   </div>
                 </div>
                 <div class="gm-contact-item">
                   <div class="gm-contact-ico"><i class="fa-solid fa-phone"></i></div>
                   <div>
-                    <div class="gm-contact-label">Téléphone &amp; WhatsApp</div>
+                    <div class="gm-contact-label" data-landing-i18n="contact_phone_label">Téléphone &amp; WhatsApp</div>
                     <div class="gm-contact-val" id="landingPhonesText">
                       <a href="tel:+237697696163">+237 697 69 61 63</a> &nbsp;•&nbsp;
                       <a href="tel:+237680303967">+237 680 30 39 67</a>
@@ -152,23 +156,23 @@
                 <div class="gm-contact-item" id="landingEmailRow" style="display:none;">
                   <div class="gm-contact-ico"><i class="fa-solid fa-envelope"></i></div>
                   <div>
-                    <div class="gm-contact-label">Email</div>
+                    <div class="gm-contact-label" data-landing-i18n="contact_email_label">Email</div>
                     <div class="gm-contact-val" id="landingEmailText"></div>
                   </div>
                 </div>
               </div>
               <div style="margin-top:20px; display:flex; flex-wrap:wrap; gap:10px;">
                 <a id="landingWaFooterBtn" href="https://wa.me/237697696163" target="_blank" rel="noopener noreferrer" class="gm-btn-wa">
-                  <i class="fa-brands fa-whatsapp"></i> Ouvrir WhatsApp (wa.me/237697696163)
+                  <i class="fa-brands fa-whatsapp"></i> <span data-landing-i18n="contact_wa_btn">Ouvrir WhatsApp (wa.me/237697696163)</span>
                 </a>
               </div>
             </div>
 
             <div class="gm-contact-qr-box">
-              <a href="https://wa.me/237697696163" target="_blank" rel="noopener noreferrer" title="Scanner ou cliquer pour écrire sur WhatsApp">
+              <a href="https://wa.me/237697696163" target="_blank" rel="noopener noreferrer" title="WhatsApp GRUND MATERIALS">
                 <img src="/img/whatsapp-qr.jpg" alt="QR Code WhatsApp GRUND MATERIALS — wa.me/237697696163" loading="lazy">
               </a>
-              <span>Scannez ou cliquez pour discuter sur WhatsApp</span>
+              <span data-landing-i18n="contact_qr_caption">Scannez ou cliquez pour discuter sur WhatsApp</span>
             </div>
           </div>
         </div>
@@ -179,7 +183,7 @@
       <div class="gm-landing-container gm-landing-footer-inner">
         <span>© <span id="landingYear">2026</span> <strong>GRUND MATERIALS</strong> — <em>Your satisfaction, Our priority</em></span>
         <button type="button" class="gm-landing-footer-login" onclick="openLoginFromLanding()">
-          <i class="fa-solid fa-lock"></i> Espace équipe (Se connecter)
+          <i class="fa-solid fa-lock"></i> <span data-landing-i18n="footer_login">Espace équipe (Se connecter)</span>
         </button>
       </div>
     </footer>
@@ -192,7 +196,7 @@
     <div class="auth-login-card">
       <div style="margin-bottom:10px;">
         <button type="button" id="btnBackToPublicLanding" class="gm-back-landing-btn" onclick="showPublicLandingScreen()">
-          <i class="fa-solid fa-arrow-left"></i> Retour à l'accueil
+          <i class="fa-solid fa-arrow-left"></i> <span data-landing-i18n="back_home">Retour à l'accueil</span>
         </button>
       </div>
       <div class="auth-login-brand">
