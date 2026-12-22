@@ -100,6 +100,20 @@
         </div>
       </button>
 
+      <button class="nav-item" data-tab="tab-entrees" onclick="switchTab('tab-entrees')">
+        <div class="nav-item-content">
+          <i class="fa-solid fa-arrow-trend-up" style="color:#4ade80;"></i>
+          <span>Entrées</span>
+        </div>
+      </button>
+
+      <button class="nav-item" data-tab="tab-depenses" onclick="switchTab('tab-depenses')">
+        <div class="nav-item-content">
+          <i class="fa-solid fa-arrow-trend-down" style="color:#f87171;"></i>
+          <span>Sorties</span>
+        </div>
+      </button>
+
       <button class="nav-item" data-tab="tab-orders" onclick="switchTab('tab-orders')">
         <div class="nav-item-content">
           <i class="fa-solid fa-truck-ramp-box"></i>
@@ -2705,9 +2719,10 @@
         <!-- Accès directs aux pages détaillées -->
         <div class="dash-quick-links">
           <span style="font-size:11px; color:#64748b; font-weight:600;">Pages détaillées :</span>
+          <button type="button" class="btn btn-sm btn-outline-success" onclick="switchTab('tab-entrees')"><i class="fa-solid fa-arrow-trend-up"></i> Entrées</button>
+          <button type="button" class="btn btn-sm btn-outline-danger" onclick="switchTab('tab-depenses')"><i class="fa-solid fa-arrow-trend-down"></i> Sorties</button>
           <button type="button" class="btn btn-sm btn-outline-secondary" onclick="switchTab('tab-caisse')"><i class="fa-solid fa-wallet"></i> Caisse du Jour</button>
           <button type="button" class="btn btn-sm btn-outline-secondary" onclick="switchTab('tab-sales-history')"><i class="fa-solid fa-receipt"></i> Historique Ventes</button>
-          <button type="button" class="btn btn-sm btn-outline-secondary" onclick="switchTab('tab-depenses')"><i class="fa-solid fa-money-bill-trend-up"></i> Dépenses &amp; Charges</button>
           <button type="button" class="btn btn-sm btn-outline-secondary" onclick="switchTab('tab-comptabilite')"><i class="fa-solid fa-book-bookmark"></i> Grand Livre</button>
           <button type="button" class="btn btn-sm btn-outline-secondary" onclick="switchTab('tab-actionnariat')"><i class="fa-solid fa-handshake"></i> Actionnariat</button>
         </div>
@@ -3045,93 +3060,229 @@
     </section>
 
     <!-- ====================================================================
-         ÉCRAN : DÉPENSES & CHARGES D'EXPLOITATION (SÉPARÉ DE L'ACTIONNARIAT)
+         ÉCRAN DÉDIÉ : ENTRÉES DE TRÉSORERIE (VENTES, AVANCES, CRÉDITS & RECETTES)
          ==================================================================== -->
-    <section id="tab-depenses" class="tab-pane">
+    <section id="tab-entrees" class="tab-pane">
       <div class="screen-header">
         <div>
-          <h2>💸 Dépenses & Charges d'Exploitation</h2>
-          <p>Suivi dédié des dépenses courantes de la boutique (loyers, énergie, transport, salaires, achats stock, commissions) hors contributions actionnaires.</p>
+          <h2>📥 Entrées de Trésorerie (Ventes &amp; Recettes)</h2>
+          <p>Suivi dédié de tout l'argent qui entre en boutique : encaissements de ventes, avances, soldes crédits, mensualités et autres recettes (hors actionnariat).</p>
         </div>
         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-          <button class="btn btn-danger" onclick="openNewAccountingEntryModal('SORTIE')">
-            <i class="fa-solid fa-minus-circle"></i> + Enregistrer une Dépense / Charge
+          <button type="button" class="btn btn-outline-secondary btn-sm" onclick="switchTab('tab-depenses')" title="Basculer vers la page Sorties">
+            <i class="fa-solid fa-arrow-trend-down text-danger"></i> Voir les Sorties
           </button>
-          <button class="btn btn-secondary" onclick="exportData('accounting')">
-            <i class="fa-solid fa-file-excel text-success"></i> Export Excel
+          <button type="button" id="btnNewOtherInflow" class="btn btn-success" onclick="openNewAccountingEntryModal('ENTREE')">
+            <i class="fa-solid fa-plus-circle"></i> + Autre Entrée (Recette)
+          </button>
+          <button type="button" class="btn btn-secondary" onclick="loadEntreesTab()">
+            <i class="fa-solid fa-arrows-rotate"></i> Actualiser
           </button>
         </div>
       </div>
 
-      <!-- KPIs Dépenses -->
-      <div class="kpi-grid">
-        <div class="kpi-card red">
-          <div class="kpi-title">Total Dépenses d'Exploitation</div>
-          <div class="kpi-value" id="kpiExpTotal">0 FCFA</div>
-          <div class="kpi-sub">Cumul toutes charges</div>
-        </div>
-        <div class="kpi-card amber">
-          <div class="kpi-title">Dépenses du Mois en Cours</div>
-          <div class="kpi-value" id="kpiExpMonth">0 FCFA</div>
-          <div class="kpi-sub">Période mensuelle active</div>
-        </div>
-        <div class="kpi-card blue">
-          <div class="kpi-title">Nombre de Dépenses</div>
-          <div class="kpi-value" id="kpiExpCount">0</div>
-          <div class="kpi-sub">Hors mouvements actionnaires</div>
-        </div>
-        <div class="kpi-card purple">
-          <div class="kpi-title">Principales Catégories de Charges</div>
-          <div style="font-size:11px; margin-top:4px; line-height:1.5;" id="kpiExpCategoriesBreakdown">
-            <!-- Rempli dynamiquement -->
+      <!-- Barre de période Entrées -->
+      <div class="card" style="padding:10px 14px; margin-bottom:14px;">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+          <div class="dash-period-pills" id="entreesPeriodPills">
+            <button type="button" class="dash-period-pill" data-period="today" onclick="setEntreesPeriod('today')">Aujourd'hui</button>
+            <button type="button" class="dash-period-pill" data-period="7d" onclick="setEntreesPeriod('7d')">7 jours</button>
+            <button type="button" class="dash-period-pill" data-period="month" onclick="setEntreesPeriod('month')">Ce mois</button>
+            <button type="button" class="dash-period-pill" data-period="year" onclick="setEntreesPeriod('year')">Cette année</button>
+            <button type="button" class="dash-period-pill active" data-period="all" onclick="setEntreesPeriod('all')">Tout</button>
+          </div>
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+            <input type="date" id="entreesCustomFrom" class="form-control" style="width:136px; padding:4px 8px; font-size:12px;">
+            <span style="font-size:12px; color:#64748b;">au</span>
+            <input type="date" id="entreesCustomTo" class="form-control" style="width:136px; padding:4px 8px; font-size:12px;">
+            <button type="button" class="btn btn-sm btn-primary" onclick="applyEntreesCustomDates()" style="padding:5px 10px; font-size:12px;">
+              <i class="fa-solid fa-filter"></i> Filtrer
+            </button>
           </div>
         </div>
       </div>
 
-      <!-- Table dédiée des Dépenses d'Exploitation -->
+      <!-- 4 KPIs Entrées -->
+      <div class="kpi-grid">
+        <div class="kpi-card green">
+          <div class="kpi-title">Total Entrées Encaissées</div>
+          <div class="kpi-value" id="kpiEntreesTotal" style="color:#15803d;">0 FCFA</div>
+          <div class="kpi-sub" id="kpiEntreesTotalSub">0 encaissement(s) sur la période</div>
+        </div>
+        <div class="kpi-card blue">
+          <div class="kpi-title">Ventes &amp; Avances Clients</div>
+          <div class="kpi-value" id="kpiEntreesVentes">0 FCFA</div>
+          <div class="kpi-sub" id="kpiEntreesVentesSub">0 encaissement(s) vente</div>
+        </div>
+        <div class="kpi-card purple">
+          <div class="kpi-title">Soldes Crédits &amp; Mensualités</div>
+          <div class="kpi-value" id="kpiEntreesCredits">0 FCFA</div>
+          <div class="kpi-sub">Compléments &amp; règlements échelonnés</div>
+        </div>
+        <div class="kpi-card amber">
+          <div class="kpi-title">Autres Recettes / Restes Période</div>
+          <div class="kpi-value" id="kpiEntreesAutres">0 FCFA</div>
+          <div class="kpi-sub" id="kpiEntreesResteSub">Reste à encaisser ventes : 0 F</div>
+        </div>
+      </div>
+
+      <!-- Tableau Entrées -->
       <div class="table-card">
         <div class="table-toolbar">
           <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; flex:1;">
             <div class="table-search-box" style="flex:1; min-width:220px;">
               <i class="fa-solid fa-search"></i>
-              <input type="text" id="searchExpensesInput" placeholder="Rechercher une dépense, fournisseur, justificatif..." oninput="loadExpensesTab()">
+              <input type="text" id="searchEntreesInput" placeholder="Rechercher facture, client, libellé..." oninput="loadEntreesTab()">
             </div>
-            <select id="filterExpCategory" class="form-control" style="max-width:220px; padding:6px 10px; font-size:12px;" onchange="loadExpensesTab()">
-              <option value="">Toutes catégories de charges</option>
-              <option value="ACHAT_STOCK">📦 Achat Stock & Approvisionnement</option>
-              <option value="LOYER_BOUTIQUE">🏢 Loyer Boutique & Dépôt</option>
-              <option value="ENERGIE_EAU">⚡ Énergie / Eau (ENEO / Camwater)</option>
-              <option value="TRANSPORT_LOGISTIQUE">🚚 Transport, Fret & Dockers</option>
-              <option value="SALAIRES_AVANCES">👥 Salaires & Avances</option>
-              <option value="COMMISSIONS_APPORTEURS">🤝 Commissions Apporteurs</option>
-              <option value="IMPOTS_TAXES">🏛️ Impôts & Taxes</option>
-              <option value="COMMUNICATION_INTERNET">📶 Communication & Internet</option>
-              <option value="FRAIS_DIVERS">📌 Frais Divers Boutique</option>
+            <select id="filterEntreesSource" class="form-control" style="max-width:210px; padding:6px 10px; font-size:12px;" onchange="loadEntreesTab()">
+              <option value="">Toutes les sources d'entrées</option>
+              <option value="VENTE">🛒 Ventes &amp; Avances</option>
+              <option value="SOLDE_CREDIT">💳 Soldes &amp; Crédits Clients</option>
+              <option value="MENSUALITE">📅 Mensualités</option>
+              <option value="AUTRE_RECETTE">➕ Autres Recettes</option>
             </select>
-            <select id="filterExpCompte" class="form-control" style="max-width:200px; padding:6px 10px; font-size:12px;" onchange="loadExpensesTab()">
-              <option value="">Tous les comptes</option>
-              <option value="caisse_especes">💵 Caisse Espèces</option>
+            <select id="filterEntreesMode" class="form-control" style="max-width:190px; padding:6px 10px; font-size:12px;" onchange="loadEntreesTab()">
+              <option value="">Tous modes</option>
+              <option value="especes">💵 Espèces (Caisse)</option>
               <option value="momo">📱 MTN MoMo</option>
               <option value="orange_money">🟠 Orange Money</option>
-              <option value="banque_afriland">🏦 Afriland First Bank</option>
-              <option value="banque_bicec">🏦 Banque BICEC</option>
+              <option value="virement">🏦 Banque / Virement</option>
+              <option value="cheque">🧾 Chèque</option>
             </select>
           </div>
-          <span class="status-pill blue" id="expensesCountBadge">0 dépense(s)</span>
+          <span class="status-pill green" id="entreesCountBadge">0 entrée(s)</span>
         </div>
 
-        <div class="table-responsive" style="max-height:460px; overflow-y:auto;">
+        <div class="table-responsive" style="max-height:500px; overflow-y:auto;">
           <table class="data-table">
             <thead>
               <tr>
                 <th>Date</th>
-                <th>N° Écriture</th>
-                <th>Catégorie</th>
-                <th>Libellé de la Dépense</th>
-                <th>Bénéficiaire / Tiers</th>
-                <th>Compte Débité</th>
-                <th style="text-align:right;">Montant (FCFA)</th>
-                <th>Réf. Pièce</th>
+                <th>Source</th>
+                <th>Référence</th>
+                <th>Client / Tiers</th>
+                <th>Détail / Libellé</th>
+                <th>Mode</th>
+                <th style="text-align:right;">Montant Entré (+)</th>
+                <th style="text-align:center;">Action</th>
+              </tr>
+            </thead>
+            <tbody id="tbodyEntreesList">
+              <!-- Rempli dynamiquement -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         ÉCRAN DÉDIÉ : SORTIES DE TRÉSORERIE (DÉPENSES, FOURNISSEURS, TRANSPORT, CAISSE)
+         ==================================================================== -->
+    <section id="tab-depenses" class="tab-pane">
+      <div class="screen-header">
+        <div>
+          <h2>📤 Sorties de Trésorerie (Dépenses, Fournisseurs &amp; Caisse)</h2>
+          <p>Suivi unifié de tout l'argent qui sort : paiements fournisseurs, frais de transport, charges d'exploitation, petites dépenses caisse et commissions (hors actionnariat).</p>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <button type="button" class="btn btn-outline-secondary btn-sm" onclick="switchTab('tab-entrees')" title="Basculer vers la page Entrées">
+            <i class="fa-solid fa-arrow-trend-up text-success"></i> Voir les Entrées
+          </button>
+          <button type="button" class="btn btn-warning btn-sm" onclick="openExpenseModal()" title="Enregistrer une petite dépense de caisse (dockers, carburant, transport...)">
+            <i class="fa-solid fa-coins"></i> + Dépense Caisse
+          </button>
+          <button type="button" id="btnNewAccountingOutflow" class="btn btn-danger" onclick="openNewAccountingEntryModal('SORTIE')">
+            <i class="fa-solid fa-minus-circle"></i> + Charge / Sortie
+          </button>
+          <button type="button" class="btn btn-secondary" onclick="loadExpensesTab()">
+            <i class="fa-solid fa-arrows-rotate"></i> Actualiser
+          </button>
+        </div>
+      </div>
+
+      <!-- Barre de période Sorties -->
+      <div class="card" style="padding:10px 14px; margin-bottom:14px;">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+          <div class="dash-period-pills" id="sortiesPeriodPills">
+            <button type="button" class="dash-period-pill" data-period="today" onclick="setSortiesPeriod('today')">Aujourd'hui</button>
+            <button type="button" class="dash-period-pill" data-period="7d" onclick="setSortiesPeriod('7d')">7 jours</button>
+            <button type="button" class="dash-period-pill" data-period="month" onclick="setSortiesPeriod('month')">Ce mois</button>
+            <button type="button" class="dash-period-pill" data-period="year" onclick="setSortiesPeriod('year')">Cette année</button>
+            <button type="button" class="dash-period-pill active" data-period="all" onclick="setSortiesPeriod('all')">Tout</button>
+          </div>
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+            <input type="date" id="sortiesCustomFrom" class="form-control" style="width:136px; padding:4px 8px; font-size:12px;">
+            <span style="font-size:12px; color:#64748b;">au</span>
+            <input type="date" id="sortiesCustomTo" class="form-control" style="width:136px; padding:4px 8px; font-size:12px;">
+            <button type="button" class="btn btn-sm btn-primary" onclick="applySortiesCustomDates()" style="padding:5px 10px; font-size:12px;">
+              <i class="fa-solid fa-filter"></i> Filtrer
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4 KPIs Sorties -->
+      <div class="kpi-grid">
+        <div class="kpi-card red">
+          <div class="kpi-title">Total Sorties de Trésorerie</div>
+          <div class="kpi-value" id="kpiExpTotal" style="color:#dc2626;">0 FCFA</div>
+          <div class="kpi-sub" id="kpiExpTotalSub">0 sortie(s) sur la période</div>
+        </div>
+        <div class="kpi-card amber">
+          <div class="kpi-title">Fournisseurs &amp; Transport</div>
+          <div class="kpi-value" id="kpiExpFournTransp">0 FCFA</div>
+          <div class="kpi-sub">Avances usines &amp; frais de transport</div>
+        </div>
+        <div class="kpi-card blue">
+          <div class="kpi-title">Charges &amp; Dépenses Caisse</div>
+          <div class="kpi-value" id="kpiExpChargesCaisse">0 FCFA</div>
+          <div class="kpi-sub" id="kpiExpChargesSub">Exploit. : 0 F • Caisse : 0 F</div>
+        </div>
+        <div class="kpi-card purple">
+          <div class="kpi-title">Commissions Versées</div>
+          <div class="kpi-value" id="kpiExpCommissions">0 FCFA</div>
+          <div class="kpi-sub" id="kpiExpCategoriesBreakdown">Règlements apporteurs &amp; parrains</div>
+        </div>
+      </div>
+
+      <!-- Table unifiée des Sorties -->
+      <div class="table-card">
+        <div class="table-toolbar">
+          <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; flex:1;">
+            <div class="table-search-box" style="flex:1; min-width:220px;">
+              <i class="fa-solid fa-search"></i>
+              <input type="text" id="searchExpensesInput" placeholder="Rechercher une sortie, fournisseur, motif..." oninput="loadExpensesTab()">
+            </div>
+            <select id="filterExpSource" class="form-control" style="max-width:220px; padding:6px 10px; font-size:12px;" onchange="loadExpensesTab()">
+              <option value="">Toutes les sources de sorties</option>
+              <option value="FOURNISSEUR_TRANSPORT">🏭 Fournisseurs &amp; Transport</option>
+              <option value="CHARGE_EXPLOITATION">🏢 Charges d'exploitation</option>
+              <option value="DEPENSE_CAISSE">💵 Petites dépenses caisse</option>
+              <option value="COMMISSION">🤝 Commissions versées</option>
+            </select>
+            <select id="filterExpCompte" class="form-control" style="max-width:190px; padding:6px 10px; font-size:12px;" onchange="loadExpensesTab()">
+              <option value="">Tous modes</option>
+              <option value="especes">💵 Espèces (Caisse)</option>
+              <option value="momo">📱 MTN MoMo</option>
+              <option value="orange_money">🟠 Orange Money</option>
+              <option value="virement">🏦 Banque / Virement</option>
+              <option value="cheque">🧾 Chèque</option>
+            </select>
+          </div>
+          <span class="status-pill red" id="expensesCountBadge">0 sortie(s)</span>
+        </div>
+
+        <div class="table-responsive" style="max-height:500px; overflow-y:auto;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Source / Catégorie</th>
+                <th>Référence</th>
+                <th>Bénéficiaire / Fournisseur</th>
+                <th>Libellé / Motif</th>
+                <th>Mode / Compte</th>
+                <th style="text-align:right;">Montant Sorti (−)</th>
                 <th style="text-align:center;">Action</th>
               </tr>
             </thead>

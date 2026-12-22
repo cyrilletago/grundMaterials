@@ -856,6 +856,7 @@ async function setRolePreview(targetRole) {
     switchTab(fallbackTab);
   } else {
     if (activeTabId === 'tab-actionnariat') loadActionnariatTab();
+    if (activeTabId === 'tab-entrees') loadEntreesTab();
     if (activeTabId === 'tab-depenses') loadExpensesTab();
     if (activeTabId === 'tab-comptabilite') loadAccounting();
     if (activeTabId === 'tab-settings') renderSettingsHub();
@@ -3184,7 +3185,8 @@ function canAccessTab(tabId) {
       'tab-sales-history': hasPermission('pos.sell'),
       'tab-stock-history': hasPermission('stock.history'),
       'tab-actionnariat': hasPermission('actionnariat.view'),
-      'tab-depenses': hasPermission('accounting.view'),
+      'tab-entrees': hasPermission('caisse.manage') || hasPermission('pos.sell') || hasPermission('accounting.view') || hasPermission('dashboard.view'),
+      'tab-depenses': hasPermission('caisse.manage') || hasPermission('pos.sell') || hasPermission('accounting.view') || hasPermission('dashboard.view'),
       'tab-comptabilite': hasPermission('accounting.view'),
       'tab-dashboard': hasPermission('dashboard.view'),
       'tab-audit': hasPermission('audit.view'),
@@ -3209,7 +3211,8 @@ function canAccessTab(tabId) {
     case 'tab-sales-history': return hasPermission('pos.sell') || hasPermission('caisse.manage') || hasPermission('dashboard.view');
     case 'tab-stock-history': return hasPermission('stock.history');
     case 'tab-actionnariat': return hasPermission('actionnariat.view');
-    case 'tab-depenses': return hasPermission('accounting.view');
+    case 'tab-entrees': return hasPermission('caisse.manage') || hasPermission('pos.sell') || hasPermission('accounting.view') || hasPermission('dashboard.view');
+    case 'tab-depenses': return hasPermission('caisse.manage') || hasPermission('pos.sell') || hasPermission('accounting.view') || hasPermission('dashboard.view');
     case 'tab-comptabilite': return hasPermission('accounting.view');
     case 'tab-dashboard': return hasPermission('dashboard.view');
     case 'tab-audit': return hasPermission('audit.view');
@@ -3277,7 +3280,6 @@ const NAV_GROUPS_CONFIG = {
     sidebarTab: 'tab-dashboard',
     tabs: [
       { id: 'tab-dashboard', label: 'KPIs & Pilotage', icon: 'fa-chart-line' },
-      { id: 'tab-depenses', label: 'Dépenses', icon: 'fa-money-bill-trend-up' },
       { id: 'tab-comptabilite', label: 'Comptabilité', icon: 'fa-book-bookmark' },
       { id: 'tab-actionnariat', label: 'Actionnariat', icon: 'fa-handshake' },
       { id: 'tab-audit', label: 'Audit', icon: 'fa-shield-halved' }
@@ -3387,7 +3389,8 @@ function switchTab(tabId, preserveSubView = false) {
     'tab-partners': '👥 Clients, Crédits & Mensualités',
     'tab-suppliers': '🏭 Fournisseurs & Usines Partenaires',
     'tab-actionnariat': '🤝 Actionnariat & Contributions des Partenaires',
-    'tab-depenses': '💸 Dépenses & Charges d\'Exploitation',
+    'tab-entrees': '📥 Entrées de Trésorerie (Ventes & Recettes)',
+    'tab-depenses': '📤 Sorties de Trésorerie (Dépenses, Fournisseurs & Caisse)',
     'tab-comptabilite': '📒 Comptabilité Générale & Trésorerie',
     'tab-dashboard': '📊 Tableau de Bord & Indicateurs',
     'tab-audit': '🛡️ Journal d\'Audit & Contrôle',
@@ -3443,6 +3446,7 @@ function switchTab(tabId, preserveSubView = false) {
     loadSuppliers();
   }
   if (tabId === 'tab-actionnariat') loadActionnariatTab();
+  if (tabId === 'tab-entrees') loadEntreesTab();
   if (tabId === 'tab-depenses') loadExpensesTab();
   if (tabId === 'tab-comptabilite') loadAccounting();
   if (tabId === 'tab-dashboard') loadDashboard();
@@ -3468,7 +3472,8 @@ function switchTab(tabId, preserveSubView = false) {
     'tab-partners': 'clients',
     'tab-suppliers': 'fournisseurs',
     'tab-actionnariat': 'actionnariat',
-    'tab-depenses': 'depenses',
+    'tab-entrees': 'entrees',
+    'tab-depenses': 'sorties',
     'tab-comptabilite': 'comptabilite',
     'tab-dashboard': 'dashboard',
     'tab-audit': 'audit',
@@ -3826,13 +3831,18 @@ async function switchActiveUser(userId) {
   } else if (currentUser.role === 'commercial') {
     switchTab('tab-commerciaux');
   } else if (currentUser.role === 'directeur') {
-    if (['tab-actionnariat', 'tab-depenses', 'tab-comptabilite', 'tab-audit', 'tab-settings-users'].includes(activeTabId)) {
+    if (['tab-actionnariat', 'tab-comptabilite', 'tab-audit', 'tab-settings-users'].includes(activeTabId)) {
       switchTab('tab-dashboard');
+    } else if (activeTabId === 'tab-entrees') {
+      loadEntreesTab();
+    } else if (activeTabId === 'tab-depenses') {
+      loadExpensesTab();
     } else if (activeTabId === 'tab-settings') {
       renderSettingsHub();
     }
   } else if (isPartnerOrHigherUser()) {
     if (activeTabId === 'tab-actionnariat') loadActionnariatTab();
+    if (activeTabId === 'tab-entrees') loadEntreesTab();
     if (activeTabId === 'tab-depenses') loadExpensesTab();
     if (activeTabId === 'tab-comptabilite') loadAccounting();
     if (activeTabId === 'tab-settings') renderSettingsHub();
@@ -4776,8 +4786,10 @@ function navigateTo(route, params = {}) {
     newHash = '#historique-stock';
   } else if (route === 'actionnariat' || route === 'tab-actionnariat') {
     newHash = '#actionnariat';
-  } else if (route === 'depenses' || route === 'tab-depenses') {
-    newHash = '#depenses';
+  } else if (route === 'entrees' || route === 'tab-entrees') {
+    newHash = '#entrees';
+  } else if (route === 'sorties' || route === 'depenses' || route === 'tab-depenses') {
+    newHash = '#sorties';
   } else if (route === 'comptabilite' || route === 'tab-comptabilite') {
     newHash = '#comptabilite';
   } else if (route === 'dashboard' || route === 'tab-dashboard') {
@@ -4957,6 +4969,12 @@ function handleAppRouting() {
       switchTab('tab-actionnariat');
       break;
 
+    case 'entrees':
+    case 'tab-entrees':
+      switchTab('tab-entrees');
+      break;
+
+    case 'sorties':
     case 'depenses':
     case 'tab-depenses':
       switchTab('tab-depenses');
@@ -9150,6 +9168,9 @@ async function submitExpenseRecord() {
       if (res.success) {
         closeExpenseModal();
         await loadDailyCash();
+        if (document.getElementById('tab-depenses')?.classList.contains('active')) {
+          await loadExpensesTab();
+        }
         showAppToast(
           "Dépense Enregistrée",
           `Décaissement de ${amount.toLocaleString()} FCFA validé (${motif}).`,
@@ -9743,12 +9764,14 @@ async function convertQuoteToOrder(quoteId) {
 let accountingEntriesList = [];
 
 async function refreshFinanceViews() {
-  if (!isPartnerOrHigherUser()) return;
-  await Promise.all([
-    loadActionnariatTab(),
-    loadExpensesTab(),
-    loadAccounting()
-  ]);
+  const tasks = [];
+  if (document.getElementById('tab-entrees')?.classList.contains('active')) tasks.push(loadEntreesTab());
+  if (document.getElementById('tab-depenses')?.classList.contains('active')) tasks.push(loadExpensesTab());
+  if (isPartnerOrHigherUser()) {
+    tasks.push(loadActionnariatTab(), loadAccounting());
+    if (!document.getElementById('tab-depenses')?.classList.contains('active')) tasks.push(loadExpensesTab());
+  }
+  if (tasks.length) await Promise.all(tasks);
 }
 
 async function loadAccounting() {
@@ -9899,106 +9922,222 @@ async function loadShareholdersLedger() {
   }).join('');
 }
 
+let activeEntreesPeriod = 'all';
+let activeEntreesFrom = '';
+let activeEntreesTo = '';
+
+function setEntreesPeriod(period) {
+  activeEntreesPeriod = period || 'all';
+  if (activeEntreesPeriod !== 'custom') {
+    activeEntreesFrom = '';
+    activeEntreesTo = '';
+  }
+  document.querySelectorAll('#entreesPeriodPills .dash-period-pill').forEach(btn => {
+    btn.classList.toggle('active', btn.getAttribute('data-period') === activeEntreesPeriod);
+  });
+  loadEntreesTab();
+}
+
+function applyEntreesCustomDates() {
+  const f = document.getElementById('entreesCustomFrom')?.value || '';
+  const t = document.getElementById('entreesCustomTo')?.value || '';
+  if (!f && !t) { setEntreesPeriod('all'); return; }
+  activeEntreesPeriod = 'custom';
+  activeEntreesFrom = f;
+  activeEntreesTo = t;
+  document.querySelectorAll('#entreesPeriodPills .dash-period-pill').forEach(btn => btn.classList.remove('active'));
+  loadEntreesTab();
+}
+
+async function loadEntreesTab() {
+  const btnOtherIn = document.getElementById('btnNewOtherInflow');
+  if (btnOtherIn) btnOtherIn.style.display = hasPermission('accounting.view') ? 'inline-flex' : 'none';
+
+  const search = document.getElementById('searchEntreesInput')?.value || '';
+  const source = document.getElementById('filterEntreesSource')?.value || '';
+  const mode = document.getElementById('filterEntreesMode')?.value || '';
+
+  const qs = new URLSearchParams();
+  qs.set('period', activeEntreesPeriod || 'all');
+  if (activeEntreesPeriod === 'custom') {
+    if (activeEntreesFrom) qs.set('from', activeEntreesFrom);
+    if (activeEntreesTo) qs.set('to', activeEntreesTo);
+  }
+  if (source) qs.set('source', source);
+  if (mode) qs.set('mode', mode);
+  if (search) qs.set('search', search);
+
+  const res = await api(`/api/cashflow/entrees?${qs.toString()}`);
+  if (!res || !res.success) return;
+
+  const s = res.summary || {};
+  const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.innerText = v; };
+  setTxt('kpiEntreesTotal', Number(s.total_entrees_fcfa || 0).toLocaleString() + ' FCFA');
+  setTxt('kpiEntreesTotalSub', `${s.count || 0} encaissement(s) • ${res.period_label || ''}`);
+  setTxt('kpiEntreesVentes', Number(s.ventes_fcfa || 0).toLocaleString() + ' FCFA');
+  setTxt('kpiEntreesVentesSub', `${s.ventes_count || 0} encaissement(s) vente/avance`);
+  setTxt('kpiEntreesCredits', Number(s.credits_mensualites_fcfa || 0).toLocaleString() + ' FCFA');
+  setTxt('kpiEntreesAutres', Number(s.autres_recettes_fcfa || 0).toLocaleString() + ' FCFA');
+  setTxt('kpiEntreesResteSub', `Reste à encaisser ventes : ${Number(s.reste_a_encaisser_periode_fcfa || 0).toLocaleString()} F`);
+
+  const items = res.items || [];
+  setTxt('entreesCountBadge', `${items.length} entrée(s) • ${Number(s.filtered_total_fcfa || 0).toLocaleString()} F`);
+
+  const tbody = document.getElementById('tbodyEntreesList');
+  if (!tbody) return;
+  if (items.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:22px; color:#64748b;">Aucune entrée enregistrée pour cette période / ce filtre.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = items.map(it => {
+    const dt = it.date ? new Date(it.date).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-';
+    const pillColor = it.source === 'VENTE' ? 'green' : (it.source === 'AUTRE_RECETTE' ? 'purple' : 'blue');
+    const refHtml = it.sale_id ? renderSaleLink(it.sale_id, it.reference) : `<strong>${escapeDialogHtml(it.reference || '-')}</strong>`;
+    const tiersHtml = it.client_id ? renderClientLink(it.client_id, it.tiers) : renderEntityTiersLink(it.tiers);
+    const rowClick = it.sale_id ? `class="clickable-detail-row" ondblclick="navigateTo('sale-detail', { id: '${escapeHtmlAttr(it.sale_id)}' })" title="Double-cliquer pour ouvrir la fiche vente"` : '';
+    return `
+      <tr ${rowClick}>
+        <td><small>${dt}</small></td>
+        <td><span class="status-pill ${pillColor}">${escapeDialogHtml(it.source_label || 'Entrée')}</span></td>
+        <td>${refHtml}</td>
+        <td>${tiersHtml}</td>
+        <td>
+          <span>${escapeDialogHtml(it.libelle || '-')}</span>
+          ${it.reste_facture > 0 ? `<div style="font-size:10.5px; color:#b45309;">Reste client : ${Number(it.reste_facture).toLocaleString()} F</div>` : ''}
+        </td>
+        <td><small><strong>${escapeDialogHtml(it.mode_label || 'Espèces')}</strong></small></td>
+        <td style="text-align:right; font-weight:800; color:#15803d; white-space:nowrap;">+ ${Number(it.montant || 0).toLocaleString()} F</td>
+        <td style="text-align:center; white-space:nowrap;" onclick="event.stopPropagation()">
+          ${it.sale_id ? `
+            <button type="button" class="btn btn-sm btn-outline-primary" style="padding:2px 6px; font-size:11px; margin-right:2px;" onclick="navigateTo('sale-detail', { id: '${escapeHtmlAttr(it.sale_id)}' })" title="Ouvrir la Fiche Vente">
+              <i class="fa-solid fa-eye"></i>
+            </button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" style="padding:2px 6px; font-size:11px;" onclick="printSaleById('${escapeHtmlAttr(it.sale_id)}')" title="Imprimer le reçu">
+              <i class="fa-solid fa-receipt"></i>
+            </button>
+          ` : (it.entry_id && isDirectorOrHigherUser() ? `
+            <button type="button" class="btn btn-sm btn-secondary" style="padding:2px 6px; font-size:11px;" onclick="deleteAccountingEntry('${escapeHtmlAttr(it.entry_id)}')" title="Annuler cette écriture">
+              <i class="fa-solid fa-ban text-danger"></i>
+            </button>
+          ` : '<span style="color:#94a3b8; font-size:11px;">—</span>')}
+        </td>
+      </tr>
+    `;
+  }).join('');
+}
+
+let activeSortiesPeriod = 'all';
+let activeSortiesFrom = '';
+let activeSortiesTo = '';
+
+function setSortiesPeriod(period) {
+  activeSortiesPeriod = period || 'all';
+  if (activeSortiesPeriod !== 'custom') {
+    activeSortiesFrom = '';
+    activeSortiesTo = '';
+  }
+  document.querySelectorAll('#sortiesPeriodPills .dash-period-pill').forEach(btn => {
+    btn.classList.toggle('active', btn.getAttribute('data-period') === activeSortiesPeriod);
+  });
+  loadExpensesTab();
+}
+
+function applySortiesCustomDates() {
+  const f = document.getElementById('sortiesCustomFrom')?.value || '';
+  const t = document.getElementById('sortiesCustomTo')?.value || '';
+  if (!f && !t) { setSortiesPeriod('all'); return; }
+  activeSortiesPeriod = 'custom';
+  activeSortiesFrom = f;
+  activeSortiesTo = t;
+  document.querySelectorAll('#sortiesPeriodPills .dash-period-pill').forEach(btn => btn.classList.remove('active'));
+  loadExpensesTab();
+}
+
 async function loadExpensesTab() {
+  const btnAccOut = document.getElementById('btnNewAccountingOutflow');
+  if (btnAccOut) btnAccOut.style.display = hasPermission('accounting.view') ? 'inline-flex' : 'none';
+
   const search = document.getElementById('searchExpensesInput')?.value || '';
-  const categorie = document.getElementById('filterExpCategory')?.value || '';
-  const compte = document.getElementById('filterExpCompte')?.value || '';
+  const source = document.getElementById('filterExpSource')?.value || '';
+  const mode = document.getElementById('filterExpCompte')?.value || '';
 
-  const query = ['scope=expenses'];
-  if (search) query.push(`search=${encodeURIComponent(search)}`);
-  if (categorie) query.push(`categorie=${encodeURIComponent(categorie)}`);
-  if (compte) query.push(`compte=${encodeURIComponent(compte)}`);
+  const qs = new URLSearchParams();
+  qs.set('period', activeSortiesPeriod || 'all');
+  if (activeSortiesPeriod === 'custom') {
+    if (activeSortiesFrom) qs.set('from', activeSortiesFrom);
+    if (activeSortiesTo) qs.set('to', activeSortiesTo);
+  }
+  if (source) qs.set('source', source);
+  if (mode) qs.set('mode', mode);
+  if (search) qs.set('search', search);
 
-  const [resEntries, resSummary] = await Promise.all([
-    api(`/api/accounting/entries?${query.join('&')}`),
-    api('/api/accounting/summary')
-  ]);
+  const res = await api(`/api/cashflow/sorties?${qs.toString()}`);
+  if (!res || !res.success) return;
 
-  if (resSummary.success) {
-    const elTot = document.getElementById('kpiExpTotal');
-    const elTotEur = document.getElementById('kpiExpTotalEur');
-    const elMon = document.getElementById('kpiExpMonth');
-    const elMonEur = document.getElementById('kpiExpMonthEur');
-    const elCnt = document.getElementById('kpiExpCount');
-    const elBreak = document.getElementById('kpiExpCategoriesBreakdown');
+  const s = res.summary || {};
+  const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.innerText = v; };
+  setTxt('kpiExpTotal', Number(s.total_sorties_fcfa || 0).toLocaleString() + ' FCFA');
+  setTxt('kpiExpTotalSub', `${s.count || 0} sortie(s) • ${res.period_label || ''}`);
+  setTxt('kpiExpFournTransp', Number(s.fournisseurs_transport_fcfa || 0).toLocaleString() + ' FCFA');
+  const chargesEtCaisse = (Number(s.charges_exploitation_fcfa) || 0) + (Number(s.depenses_caisse_fcfa) || 0);
+  setTxt('kpiExpChargesCaisse', chargesEtCaisse.toLocaleString() + ' FCFA');
+  setTxt('kpiExpChargesSub', `Exploit. : ${Number(s.charges_exploitation_fcfa || 0).toLocaleString()} F • Caisse : ${Number(s.depenses_caisse_fcfa || 0).toLocaleString()} F`);
+  setTxt('kpiExpCommissions', Number(s.commissions_fcfa || 0).toLocaleString() + ' FCFA');
 
-    if (elTot) elTot.innerText = Number(resSummary.expenses_total_fcfa || 0).toLocaleString() + ' FCFA';
-    if (elTotEur) elTotEur.innerText = Number(resSummary.expenses_total_eur || 0).toLocaleString() + ' €';
-    if (elMon) elMon.innerText = Number(resSummary.expenses_month_fcfa || 0).toLocaleString() + ' FCFA';
-    if (elMonEur) elMonEur.innerText = Number(resSummary.expenses_month_eur || 0).toLocaleString() + ' €';
-    if (elCnt) elCnt.innerText = Number(resSummary.expenses_count || 0).toLocaleString();
+  const items = res.items || [];
+  window._sortiesExpensesCache = items
+    .filter(it => it && it.cash_expense_id)
+    .map(it => ({
+      id: it.cash_expense_id,
+      montant: it.montant,
+      motif: it.libelle,
+      beneficiaire: it.tiers,
+      categorie: it.categorie
+    }));
+  setTxt('expensesCountBadge', `${items.length} sortie(s) • ${Number(s.filtered_total_fcfa || 0).toLocaleString()} F`);
 
-    if (elBreak) {
-      const catMap = resSummary.expenses_by_category || {};
-      const sorted = Object.entries(catMap).sort((a, b) => b[1] - a[1]).slice(0, 4);
-      if (sorted.length === 0) {
-        elBreak.innerHTML = '<div style="color:#64748b;">Aucune dépense d\'exploitation enregistrée.</div>';
-      } else {
-        const catLabels = {
-          ACHAT_STOCK: '📦 Achat Stock',
-          LOYER_BOUTIQUE: '🏢 Loyer Boutique',
-          ENERGIE_EAU: '⚡ Énergie / Eau',
-          TRANSPORT_LOGISTIQUE: '🚚 Transport & Dockers',
-          SALAIRES_AVANCES: '👥 Salaires & Avances',
-          COMMISSIONS_APPORTEURS: '🤝 Commissions',
-          IMPOTS_TAXES: '🏛️ Impôts & Taxes',
-          COMMUNICATION_INTERNET: '📶 Télécom & Internet',
-          FRAIS_DIVERS: '📌 Frais Divers'
-        };
-        elBreak.innerHTML = sorted.map(([k, v]) => `
-          <div style="display:flex; justify-content:space-between; gap:8px;">
-            <span>${catLabels[k] || k}</span>
-            <strong>${Number(v || 0).toLocaleString()} F</strong>
-          </div>
-        `).join('');
-      }
-    }
+  const tbody = document.getElementById('tbodyExpensesList');
+  if (!tbody) return;
+  if (items.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:22px; color:#64748b;">Aucune sortie enregistrée pour cette période / ce filtre.</td></tr>';
+    return;
   }
 
-  if (resEntries.success) {
-    const entries = resEntries.entries || [];
-    const badge = document.getElementById('expensesCountBadge');
-    if (badge) badge.innerText = `${entries.length} dépense(s)`;
-
-    const tbody = document.getElementById('tbodyExpensesList');
-    if (!tbody) return;
-
-    const eurRate = companySettings ? (Number(companySettings.eur_rate) || 655.957) : 655.957;
-
-    if (entries.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding:20px; color:#64748b;">Aucune dépense d\'exploitation trouvée pour ce filtre.</td></tr>';
-      return;
-    }
-
-    tbody.innerHTML = entries.map(e => {
-      const isAnnule = e.statut === 'ANNULE';
-      const montant = Number(e.montant || 0);
-      return `
-        <tr>
-          <td><small>${e.date ? new Date(e.date).toLocaleDateString('fr-FR') : '-'}</small></td>
-          <td><strong style="color:#0b2545;">${e.numero_ecriture || '-'}</strong></td>
-          <td><span class="status-pill amber">${e.categorie_label || e.categorie || 'Dépense'}</span></td>
-          <td>
-            <strong style="${isAnnule ? 'text-decoration:line-through; color:#94a3b8;' : ''}">${e.libelle || '-'}</strong>
-            ${e.notes ? `<br><small style="color:#64748b;">${e.notes}</small>` : ''}
-          </td>
-          <td>${renderEntityTiersLink(e.tiers)}</td>
-          <td><small><strong>${e.compte_label || e.compte || '-'}</strong></small></td>
-          <td style="text-align:right; font-weight:800; color:${isAnnule ? '#94a3b8' : '#dc2626'};">
-            - ${montant.toLocaleString()} F
-          </td>
-          <td><small>${e.reference_piece || '-'}</small></td>
-          <td style="text-align:center;">
-            ${!isAnnule ? `
-              <button class="btn btn-sm btn-secondary" onclick="deleteAccountingEntry('${e.id}')" title="Annuler cette dépense">
-                <i class="fa-solid fa-ban text-danger"></i>
-              </button>
-            ` : '<span class="status-pill red">Annulé</span>'}
-          </td>
-        </tr>
+  const isDirPlus = isDirectorOrHigherUser();
+  tbody.innerHTML = items.map(it => {
+    const dt = it.date ? new Date(it.date).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-';
+    const pillColor = (it.source === 'FOURNISSEUR' || it.source === 'TRANSPORT')
+      ? 'amber'
+      : (it.source === 'COMMISSION' ? 'purple' : (it.source === 'DEPENSE_CAISSE' ? 'blue' : 'red'));
+    const tiersHtml = it.supplier_id ? renderSupplierLink(it.supplier_id, it.tiers) : renderEntityTiersLink(it.tiers);
+    let actionHtml = '<span style="color:#94a3b8; font-size:11px;">—</span>';
+    if (it.entry_id && isDirPlus) {
+      actionHtml = `<button type="button" class="btn btn-sm btn-secondary" style="padding:2px 6px; font-size:11px;" onclick="deleteAccountingEntry('${escapeHtmlAttr(it.entry_id)}')" title="Annuler cette écriture"><i class="fa-solid fa-ban text-danger"></i></button>`;
+    } else if (it.cash_expense_id && isDirPlus) {
+      actionHtml = `
+        <button type="button" class="btn btn-sm btn-outline-primary" style="padding:2px 6px; font-size:11px; margin-right:2px;" onclick="editDailyExpense('${escapeHtmlAttr(it.cash_expense_id)}')" title="Modifier cette dépense caisse"><i class="fa-solid fa-pen"></i></button>
+        <button type="button" class="btn btn-sm btn-outline-danger" style="padding:2px 6px; font-size:11px;" onclick="deleteDailyExpense('${escapeHtmlAttr(it.cash_expense_id)}')" title="Supprimer cette dépense caisse"><i class="fa-solid fa-trash"></i></button>
       `;
-    }).join('');
-  }
+    } else if (it.sale_id) {
+      actionHtml = `<button type="button" class="btn btn-sm btn-outline-primary" style="padding:2px 6px; font-size:11px;" onclick="navigateTo('sale-detail', { id: '${escapeHtmlAttr(it.sale_id)}' })" title="Ouvrir la vente liée"><i class="fa-solid fa-eye"></i></button>`;
+    }
+    return `
+      <tr>
+        <td><small>${dt}</small></td>
+        <td><span class="status-pill ${pillColor}">${escapeDialogHtml(it.source_label || 'Sortie')}</span></td>
+        <td><strong>${escapeDialogHtml(it.reference || '-')}</strong></td>
+        <td>${tiersHtml}</td>
+        <td>
+          <span>${escapeDialogHtml(it.libelle || '-')}</span>
+          ${it.notes ? `<div style="font-size:10.5px; color:#64748b;">${escapeDialogHtml(it.notes)}</div>` : ''}
+        </td>
+        <td><small><strong>${escapeDialogHtml(it.mode_label || 'Espèces')}</strong></small></td>
+        <td style="text-align:right; font-weight:800; color:#dc2626; white-space:nowrap;">− ${Number(it.montant || 0).toLocaleString()} F</td>
+        <td style="text-align:center; white-space:nowrap;">${actionHtml}</td>
+      </tr>
+    `;
+  }).join('');
 }
 
 let partnersAccountingData = null;
@@ -18706,7 +18845,8 @@ async function deleteSupplierOrder(orderId, orderNum = '') {
 // --- MODIFICATION & SUPPRESSION DÉPENSE CAISSE DU JOUR (DIRECTEUR+) ---
 async function editDailyExpense(expId) {
   if (!isDirectorOrHigherUser()) return;
-  const exp = (window._dailyExpensesCache || []).find(e => e.id === expId);
+  const exp = (window._dailyExpensesCache || []).find(e => e.id === expId)
+    || (window._sortiesExpensesCache || []).find(e => e.id === expId);
   if (!exp) return;
   const form = await openAppFormDialog({
     title: 'Modifier la dépense de caisse',
@@ -18731,6 +18871,9 @@ async function editDailyExpense(expId) {
   if (res.success) {
     showAppToast("Dépense modifiée", res.message || "Dépense mise à jour.", "success");
     await loadDailyCash();
+    if (document.getElementById('tab-depenses')?.classList.contains('active')) {
+      await loadExpensesTab();
+    }
   } else {
     showAppToast("Erreur", res.message || "Impossible de modifier cette dépense.", "error");
   }
@@ -18750,6 +18893,9 @@ async function deleteDailyExpense(expId) {
   if (res.success) {
     showAppToast("Dépense supprimée", res.message || "Dépense supprimée.", "success");
     await loadDailyCash();
+    if (document.getElementById('tab-depenses')?.classList.contains('active')) {
+      await loadExpensesTab();
+    }
   } else {
     showAppToast("Erreur", res.message || "Impossible de supprimer cette dépense.", "error");
   }

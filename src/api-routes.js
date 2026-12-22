@@ -5671,22 +5671,29 @@ app.get('/api/dashboard/kpis', (req, res) => {
     row.count += 1;
   });
 
-  // Petites dépenses de caisse (sessions) sur la période
+  // Petites dépenses de caisse (collection cash_expenses + fallback sessions) sur la période
   let depenses_caisse_fcfa = 0;
+  const cashExpensesAll = DB.getCashExpenses ? (DB.getCashExpenses() || []) : [];
+  const seenKpiCashExpIds = new Set();
+  const pushKpiCashExp = (exp, fallbackDate) => {
+    if (!exp) return;
+    if (exp.id && seenKpiCashExpIds.has(exp.id)) return;
+    if (exp.id) seenKpiCashExpIds.add(exp.id);
+    if (!isInPeriod(exp.date || fallbackDate)) return;
+    const amt = Number(exp.montant) || 0;
+    if (amt <= 0) return;
+    depenses_caisse_fcfa += amt;
+    const catKey = 'PETITE_CAISSE';
+    if (!expCatMap.has(catKey)) {
+      expCatMap.set(catKey, { categorie: catKey, label: CATEGORY_LABELS[catKey], montant: 0, count: 0 });
+    }
+    const row = expCatMap.get(catKey);
+    row.montant += amt;
+    row.count += 1;
+  };
+  cashExpensesAll.forEach(exp => pushKpiCashExp(exp, ''));
   cashSessions.forEach(sess => {
-    (sess.expenses || []).forEach(exp => {
-      if (!exp || !isInPeriod(exp.date || sess.date_ouverture)) return;
-      const amt = Number(exp.montant) || 0;
-      if (amt <= 0) return;
-      depenses_caisse_fcfa += amt;
-      const catKey = 'PETITE_CAISSE';
-      if (!expCatMap.has(catKey)) {
-        expCatMap.set(catKey, { categorie: catKey, label: CATEGORY_LABELS[catKey], montant: 0, count: 0 });
-      }
-      const row = expCatMap.get(catKey);
-      row.montant += amt;
-      row.count += 1;
-    });
+    (sess.expenses || []).forEach(exp => pushKpiCashExp(exp, sess.date_ouverture));
   });
 
   // Éviter le double comptage des commissions : on compte les charges hors commissions + max(commissions ventes, commissions payées)
@@ -5811,6 +5818,494 @@ app.get('/api/dashboard/kpis', (req, res) => {
       top_products,
       recent_sales: recentSalesPeriod.slice(0, 15)
     }
+  });
+});
+
+// ==========================================
+// 10B. PAGES DÉDIÉES ENTRÉES (RECETTES) & SORTIES (DÉPENSES / FOURNISSEURS / CAISSE)
+// ==========================================
+function buildPeriodMatcher(query = {}) {
+  const now = new Date();
+  const todayStr = now.toISOString().slice(0, 10);
+  const period = String(query.period || 'all').toLowerCase();
+  const customFrom = String(query.from || '').slice(0, 10);
+  const customTo = String(query.to || '').slice(0, 10);
+
+  let fromDateStr = '';
+  let toDateStr = '';
+  let periodLabel = 'Cumul Global';
+
+  if (period === 'today') {
+    fromDateStr = todayStr;
+    toDateStr = todayStr;
+    periodLabel = "Aujourd'hui";
+  } else if (period === '7d') {
+    fromDateStr = new Date(now.getTime() - 6 * 86400000).toISOString().slice(0, 10);
+    toDateStr = todayStr;
+    periodLabel = '7 derniers jours';
+  } else if (period === 'month') {
+    fromDateStr = `${todayStr.slice(0, 7)}-01`;
+    toDateStr = todayStr;
+    periodLabel = 'Mois en cours';
+  } else if (period === 'year') {
+    fromDateStr = `${todayStr.slice(0, 4)}-01-01`;
+    toDateStr = todayStr;
+    periodLabel = `Année ${todayStr.slice(0, 4)}`;
+  } else if (period === 'custom' && (customFrom || customTo)) {
+    fromDateStr = customFrom || '2000-01-01';
+    toDateStr = customTo || todayStr;
+    periodLabel = `Du ${fromDateStr} au ${toDateStr}`;
+  }
+
+  return {
+    period,
+    periodLabel,
+    fromDateStr,
+    toDateStr,
+    matches: (isoOrDate) => {
+      if (!fromDateStr && !toDateStr) return true;
+      const d = String(isoOrDate || '').slice(0, 10);
+      if (!d) return false;
+      if (fromDateStr && d < fromDateStr) return false;
+      if (toDateStr && d > toDateStr) return false;
+      return true;
+    }
+  };
+}
+
+function normalizeCashflowMode(raw) {
+  const s = String(raw || '').toLowerCase().trim();
+  if (!s || s.includes('espece') || s.includes('caisse')) return 'especes';
+  if (s.includes('orange') || s === 'om') return 'orange_money';
+  if (s.includes('momo') || s.includes('mtn')) return 'momo';
+  if (s.includes('virement') || s.includes('banque') || s.includes('afriland') || s.includes('bicec') || s.includes('uba')) return 'virement';
+  if (s.includes('cheque') || s.includes('chèque')) return 'cheque';
+  return s;
+}
+
+function formatCashflowModeLabel(mode) {
+  const m = normalizeCashflowMode(mode);
+  if (m === 'especes') return 'Espèces (Caisse)';
+  if (m === 'momo') return 'MTN MoMo';
+  if (m === 'orange_money') return 'Orange Money';
+  if (m === 'virement') return 'Banque / Virement';
+  if (m === 'cheque') return 'Chèque';
+  return String(mode || 'Espèces');
+}
+
+function isPartnerAccountingEntry(e) {
+  if (!e) return false;
+  return Boolean(
+    e.partner_id ||
+    e.financement_mode === 'FONDS_PROPRES_ASSOCIE' ||
+    String(e.compte || '').startsWith('cca_') ||
+    ['APPORT_ASSOCIE', 'APPORT_CAPITAL', 'REMBOURSEMENT_ASSOCIE'].includes(e.categorie)
+  );
+}
+
+app.get('/api/cashflow/entrees', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!userHasPermission(authUser, 'caisse.manage') && !userHasPermission(authUser, 'pos.sell') && !userHasPermission(authUser, 'accounting.view') && !userHasPermission(authUser, 'dashboard.view')) {
+    return res.status(403).json({ success: false, message: "Accès non autorisé aux entrées de trésorerie." });
+  }
+
+  const sales = DB.getSales() || [];
+  const clientCredits = DB.getClientCredits ? (DB.getClientCredits() || []) : [];
+  const customerOrders = DB.getCustomerOrders ? (DB.getCustomerOrders() || []) : [];
+  const accountingEntries = DB.getAccountingEntries ? (DB.getAccountingEntries() || []) : [];
+
+  const pm = buildPeriodMatcher(req.query || {});
+  const sourceFilter = String((req.query && req.query.source) || '').toUpperCase().trim();
+  const modeFilter = String((req.query && req.query.mode) || '').toLowerCase().trim();
+  const search = String((req.query && req.query.search) || '').toLowerCase().trim();
+
+  const rawItems = [];
+  let resteAEncaisserPeriode = 0;
+  const recordedSalePaymentKeys = new Set();
+
+  // 1. Entrées issues des Ventes (paiements initiaux, avances et compléments de solde sur ventes)
+  sales.forEach(s => {
+    const totalVente = Number(s.total_ttc) || 0;
+    const reg = s.reglement || {};
+    const montantPaye = reg.montant_paye !== undefined ? Number(reg.montant_paye) : totalVente;
+    const resteClient = reg.montant_credit !== undefined ? Number(reg.montant_credit) : Math.max(0, totalVente - montantPaye);
+    if (pm.matches(s.date) && resteClient > 0) {
+      resteAEncaisserPeriode += resteClient;
+    }
+
+    const clientId = s.client ? (s.client.id || '') : '';
+    const clientName = s.client ? (s.client.name || 'Client Comptoir') : 'Client Comptoir';
+    const itemsSummary = (s.items || []).slice(0, 2).map(i => `${i.quantite} ${i.name}`).join(', ') + ((s.items || []).length > 2 ? ` (+${s.items.length - 2})` : '');
+
+    if (Array.isArray(s.paiements_client) && s.paiements_client.length > 0) {
+      s.paiements_client.forEach((p, idx) => {
+        const amt = Math.round(Number(p.montant) || 0);
+        if (amt <= 0) return;
+        const pDate = p.date || s.date;
+        const isInitial = idx === 0;
+        const src = isInitial ? 'VENTE' : 'SOLDE_CREDIT';
+        const modeNorm = normalizeCashflowMode(p.mode || reg.mode || 'especes');
+        recordedSalePaymentKeys.add(`${s.id}|${String(pDate).slice(0, 10)}|${amt}`);
+        rawItems.push({
+          id: `ENT-SALE-${s.id}-${idx + 1}`,
+          date: pDate,
+          source: src,
+          source_label: isInitial ? (resteClient > 0 ? 'Avance Vente' : 'Vente Boutique') : 'Solde / Complément',
+          reference: s.invoice_number || s.id,
+          sale_id: s.id,
+          client_id: clientId,
+          tiers: clientName,
+          libelle: p.motif || (isInitial ? (itemsSummary || `Encaissement ${s.invoice_number}`) : `Complément sur ${s.invoice_number}`),
+          mode: modeNorm,
+          mode_label: formatCashflowModeLabel(modeNorm),
+          montant: amt,
+          total_facture: totalVente,
+          reste_facture: resteClient,
+          user_name: p.user_name || s.vendeur_name || s.caissier_name || 'Boutique'
+        });
+      });
+    } else if (montantPaye > 0) {
+      const modeNorm = normalizeCashflowMode(reg.mode || 'especes');
+      recordedSalePaymentKeys.add(`${s.id}|${String(s.date || '').slice(0, 10)}|${Math.round(montantPaye)}`);
+      rawItems.push({
+        id: `ENT-SALE-${s.id}`,
+        date: s.date,
+        source: 'VENTE',
+        source_label: resteClient > 0 ? 'Avance Vente' : 'Vente Boutique',
+        reference: s.invoice_number || s.id,
+        sale_id: s.id,
+        client_id: clientId,
+        tiers: clientName,
+        libelle: itemsSummary || `Encaissement ${s.invoice_number}`,
+        mode: modeNorm,
+        mode_label: formatCashflowModeLabel(modeNorm),
+        montant: Math.round(montantPaye),
+        total_facture: totalVente,
+        reste_facture: resteClient,
+        user_name: s.vendeur_name || s.caissier_name || 'Boutique'
+      });
+    }
+  });
+
+  // 2. Règlements de crédits clients non déjà inclus dans sales.paiements_client
+  clientCredits.forEach(c => {
+    const hist = Array.isArray(c.historique_reglements) ? c.historique_reglements : (Array.isArray(c.versements) ? c.versements : []);
+    hist.forEach((v, idx) => {
+      const amt = Math.round(Number(v.montant) || 0);
+      if (amt <= 0) return;
+      const vDate = v.date || c.date_vente;
+      if (c.sale_id && recordedSalePaymentKeys.has(`${c.sale_id}|${String(vDate).slice(0, 10)}|${amt}`)) return;
+      const modeNorm = normalizeCashflowMode(v.mode_reglement || v.mode || 'especes');
+      rawItems.push({
+        id: `ENT-CRED-${c.id}-${idx + 1}`,
+        date: vDate,
+        source: 'SOLDE_CREDIT',
+        source_label: 'Règlement Crédit',
+        reference: c.invoice_number || c.id,
+        sale_id: c.sale_id || '',
+        client_id: c.client_id || '',
+        tiers: c.client_name || 'Client',
+        libelle: v.motif || `Règlement crédit ${c.invoice_number || ''}`,
+        mode: modeNorm,
+        mode_label: formatCashflowModeLabel(modeNorm),
+        montant: amt,
+        user_name: v.user_name || v.enregistre_par || 'Boutique'
+      });
+    });
+  });
+
+  // 3. Versements de Plans Mensualités / Commandes Clients
+  customerOrders.forEach(o => {
+    const vers = Array.isArray(o.versements) ? o.versements : (Array.isArray(o.acomptes) ? o.acomptes : []);
+    vers.forEach((v, idx) => {
+      const amt = Math.round(Number(v.montant) || 0);
+      if (amt <= 0) return;
+      const modeNorm = normalizeCashflowMode(v.mode_reglement || v.mode || 'especes');
+      rawItems.push({
+        id: `ENT-MENS-${o.id}-${idx + 1}`,
+        date: v.date || o.date_commande,
+        source: 'MENSUALITE',
+        source_label: 'Mensualité / Acompte',
+        reference: o.order_number || o.id,
+        sale_id: '',
+        client_id: o.client_id || (o.client && o.client.id) || '',
+        tiers: o.client_name || (o.client && o.client.name) || 'Client',
+        libelle: v.motif || `Versement ${o.order_number || 'Mensualité'}`,
+        mode: modeNorm,
+        mode_label: formatCashflowModeLabel(modeNorm),
+        montant: amt,
+        user_name: v.user_name || 'Boutique'
+      });
+    });
+  });
+
+  // 4. Autres Recettes d'Exploitation (Comptabilité type ENTREE hors Actionnariat)
+  accountingEntries.forEach(e => {
+    if (!e || e.statut === 'ANNULE' || e.type !== 'ENTREE' || isPartnerAccountingEntry(e)) return;
+    if (e.sale_id || String(e.categorie || '').toUpperCase() === 'VENTE_BOUTIQUE') return;
+    const amt = Math.round(Number(e.montant) || 0);
+    if (amt <= 0) return;
+    const modeNorm = normalizeCashflowMode(e.compte || e.mode_reglement || 'especes');
+    rawItems.push({
+      id: `ENT-ACC-${e.id}`,
+      entry_id: e.id,
+      date: e.date,
+      source: 'AUTRE_RECETTE',
+      source_label: e.categorie_label || 'Autre Recette',
+      reference: e.numero_ecriture || e.reference_piece || '-',
+      sale_id: '',
+      client_id: '',
+      tiers: e.tiers || '-',
+      libelle: e.libelle || 'Recette d\'exploitation',
+      mode: modeNorm,
+      mode_label: e.compte_label || formatCashflowModeLabel(modeNorm),
+      montant: amt,
+      user_name: e.enregistre_par || 'Direction'
+    });
+  });
+
+  // Filtrage période -> calcul des KPIs de la période avant filtres secondaires
+  const inPeriod = rawItems.filter(it => pm.matches(it.date));
+  let totalEntrees = 0;
+  let ventesTotal = 0;
+  let ventesCount = 0;
+  let creditsMensTotal = 0;
+  let autresRecettesTotal = 0;
+  const parMode = { especes: 0, momo: 0, orange_money: 0, virement: 0, cheque: 0 };
+
+  inPeriod.forEach(it => {
+    totalEntrees += it.montant;
+    if (it.source === 'VENTE') { ventesTotal += it.montant; ventesCount++; }
+    else if (it.source === 'SOLDE_CREDIT' || it.source === 'MENSUALITE') creditsMensTotal += it.montant;
+    else autresRecettesTotal += it.montant;
+    parMode[it.mode] = (parMode[it.mode] || 0) + it.montant;
+  });
+
+  // Filtres secondaires (source, mode, recherche)
+  const filtered = inPeriod.filter(it => {
+    if (sourceFilter && it.source !== sourceFilter) return false;
+    if (modeFilter && it.mode !== modeFilter) return false;
+    if (search) {
+      const hay = `${it.reference} ${it.tiers} ${it.libelle} ${it.source_label} ${it.mode_label} ${it.user_name}`.toLowerCase();
+      if (!hay.includes(search)) return false;
+    }
+    return true;
+  }).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+
+  res.json({
+    success: true,
+    period: pm.period,
+    period_label: pm.periodLabel,
+    summary: {
+      total_entrees_fcfa: Math.round(totalEntrees),
+      ventes_fcfa: Math.round(ventesTotal),
+      ventes_count: ventesCount,
+      credits_mensualites_fcfa: Math.round(creditsMensTotal),
+      autres_recettes_fcfa: Math.round(autresRecettesTotal),
+      reste_a_encaisser_periode_fcfa: Math.round(resteAEncaisserPeriode),
+      count: inPeriod.length,
+      filtered_total_fcfa: Math.round(filtered.reduce((s, it) => s + it.montant, 0)),
+      filtered_count: filtered.length,
+      par_mode: parMode
+    },
+    items: filtered
+  });
+});
+
+app.get('/api/cashflow/sorties', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!userHasPermission(authUser, 'caisse.manage') && !userHasPermission(authUser, 'pos.sell') && !userHasPermission(authUser, 'accounting.view') && !userHasPermission(authUser, 'dashboard.view')) {
+    return res.status(403).json({ success: false, message: "Accès non autorisé aux sorties de trésorerie." });
+  }
+
+  const accountingEntries = DB.getAccountingEntries ? (DB.getAccountingEntries() || []) : [];
+  const cashSessions = DB.getCashSessions ? (DB.getCashSessions() || []) : [];
+  const supplierOrders = DB.getSupplierOrders ? (DB.getSupplierOrders() || []) : [];
+
+  const pm = buildPeriodMatcher(req.query || {});
+  const sourceFilter = String((req.query && req.query.source) || '').toUpperCase().trim();
+  const modeFilter = String((req.query && req.query.mode) || '').toLowerCase().trim();
+  const search = String((req.query && req.query.search) || '').toLowerCase().trim();
+
+  const CAT_LABELS = {
+    ACHAT_STOCK: 'Achat Stock',
+    LOYER_BOUTIQUE: 'Loyer Boutique',
+    ENERGIE_EAU: 'Énergie / Eau',
+    TRANSPORT_LOGISTIQUE: 'Transport & Dockers',
+    SALAIRES_AVANCES: 'Salaires & Avances',
+    COMMISSIONS_APPORTEURS: 'Commission Commercial',
+    IMPOTS_TAXES: 'Impôts & Taxes',
+    COMMUNICATION_INTERNET: 'Télécom & Internet',
+    FRAIS_DIVERS: 'Frais Divers'
+  };
+
+  const rawItems = [];
+
+  // 1. Charges & Commissions depuis la Comptabilité (type SORTIE hors Actionnariat / CCA)
+  accountingEntries.forEach(e => {
+    if (!e || e.statut === 'ANNULE' || e.type !== 'SORTIE' || isPartnerAccountingEntry(e)) return;
+    const amt = Math.round(Number(e.montant) || 0);
+    if (amt <= 0) return;
+    const isComm = e.categorie === 'COMMISSIONS_APPORTEURS';
+    const modeNorm = normalizeCashflowMode(e.compte || e.mode_reglement || 'especes');
+    rawItems.push({
+      id: `SOR-ACC-${e.id}`,
+      entry_id: e.id,
+      date: e.date,
+      source: isComm ? 'COMMISSION' : 'CHARGE_EXPLOITATION',
+      source_label: CAT_LABELS[e.categorie] || e.categorie_label || (isComm ? 'Commission' : 'Charge Exploitation'),
+      categorie: e.categorie || 'FRAIS_DIVERS',
+      reference: e.numero_ecriture || e.reference_piece || '-',
+      tiers: e.tiers || '-',
+      libelle: e.libelle || 'Charge d\'exploitation',
+      notes: e.notes || '',
+      mode: modeNorm,
+      mode_label: e.compte_label || formatCashflowModeLabel(modeNorm),
+      montant: amt,
+      user_name: e.enregistre_par || 'Direction',
+      can_cancel_entry: true
+    });
+  });
+
+  // 2. Petites Dépenses de Caisse journalières (collection cash_expenses + fallback sessions)
+  const cashExpenses = DB.getCashExpenses ? (DB.getCashExpenses() || []) : [];
+  const seenCashExpIds = new Set();
+  const pushCashExpItem = (exp, fallbackDate, fallbackUser) => {
+    if (!exp) return;
+    if (exp.id && seenCashExpIds.has(exp.id)) return;
+    if (exp.id) seenCashExpIds.add(exp.id);
+    const amt = Math.round(Number(exp.montant) || 0);
+    if (amt <= 0) return;
+    rawItems.push({
+      id: `SOR-CAISSE-${exp.id || rawItems.length}`,
+      cash_expense_id: exp.id || '',
+      date: exp.date || fallbackDate,
+      source: 'DEPENSE_CAISSE',
+      source_label: 'Petite Dépense Caisse',
+      categorie: exp.categorie || 'Manutention / Dockers',
+      reference: exp.reference || exp.id || 'CAISSE',
+      tiers: exp.beneficiaire || 'Caisse Boutique',
+      libelle: exp.motif || exp.libelle || 'Sortie caisse',
+      notes: exp.notes || '',
+      mode: 'especes',
+      mode_label: 'Espèces (Caisse)',
+      montant: amt,
+      user_name: exp.user_name || fallbackUser || 'Boutique',
+      can_edit_cash_expense: true
+    });
+  };
+  cashExpenses.forEach(exp => pushCashExpItem(exp, '', 'Boutique'));
+  cashSessions.forEach(sess => {
+    (sess.expenses || []).forEach(exp => pushCashExpItem(exp, sess.date_ouverture, sess.caissier_name));
+  });
+
+  // 3. Paiements Fournisseurs & Frais de Transport (Commandes Fournisseurs)
+  supplierOrders.forEach(o => {
+    if (!o || o.statut === 'ANNULE') return;
+    const supName = o.supplier_name || 'Fournisseur Usine';
+    const orderRef = o.order_number || o.id;
+    const saleRefPart = o.invoice_number ? ` (Vente ${o.invoice_number})` : '';
+
+    const pays = Array.isArray(o.paiements_fournisseur) && o.paiements_fournisseur.length > 0
+      ? o.paiements_fournisseur
+      : (Number(o.montant_avance_verse) > 0 ? [{ date: o.date_commande, montant: Number(o.montant_avance_verse), mode: 'especes', motif: `Avance fournisseur ${orderRef}${saleRefPart}` }] : []);
+
+    pays.forEach((p, idx) => {
+      const amt = Math.round(Number(p.montant) || 0);
+      if (amt <= 0) return;
+      const modeNorm = normalizeCashflowMode(p.mode || 'especes');
+      rawItems.push({
+        id: `SOR-FOURN-${o.id}-${idx + 1}`,
+        supplier_order_id: o.id,
+        sale_id: o.sale_id || '',
+        supplier_id: o.supplier_id || '',
+        date: p.date || o.date_commande,
+        source: 'FOURNISSEUR',
+        source_label: 'Paiement Fournisseur',
+        categorie: 'ACHAT_FOURNISSEUR',
+        reference: orderRef,
+        tiers: supName,
+        libelle: p.motif || `Règlement fournisseur ${orderRef}${saleRefPart}`,
+        notes: o.client_name ? `Client : ${o.client_name}` : '',
+        mode: modeNorm,
+        mode_label: formatCashflowModeLabel(modeNorm),
+        montant: amt,
+        user_name: p.user_name || o.cree_par || 'Boutique'
+      });
+    });
+
+    const trAmt = Math.round(Number(o.frais_transport) || 0);
+    if (trAmt > 0) {
+      rawItems.push({
+        id: `SOR-TRANSP-${o.id}`,
+        supplier_order_id: o.id,
+        sale_id: o.sale_id || '',
+        supplier_id: o.supplier_id || '',
+        date: o.date_commande,
+        source: 'TRANSPORT',
+        source_label: 'Transport Commande',
+        categorie: 'TRANSPORT_LOGISTIQUE',
+        reference: orderRef,
+        tiers: supName,
+        libelle: `Frais de transport — ${orderRef}${saleRefPart}`,
+        notes: o.client_name ? `Client : ${o.client_name}` : '',
+        mode: 'especes',
+        mode_label: 'Transport / Logistique',
+        montant: trAmt,
+        user_name: o.cree_par || 'Boutique'
+      });
+    }
+  });
+
+  const inPeriod = rawItems.filter(it => pm.matches(it.date));
+  let totalSorties = 0;
+  let fournTransportTotal = 0;
+  let chargesExploitTotal = 0;
+  let depensesCaisseTotal = 0;
+  let commissionsTotal = 0;
+  const parCategorie = {};
+
+  inPeriod.forEach(it => {
+    totalSorties += it.montant;
+    if (it.source === 'FOURNISSEUR' || it.source === 'TRANSPORT') fournTransportTotal += it.montant;
+    else if (it.source === 'DEPENSE_CAISSE') depensesCaisseTotal += it.montant;
+    else if (it.source === 'COMMISSION') commissionsTotal += it.montant;
+    else chargesExploitTotal += it.montant;
+    parCategorie[it.source_label] = (parCategorie[it.source_label] || 0) + it.montant;
+  });
+
+  const filtered = inPeriod.filter(it => {
+    if (sourceFilter) {
+      if (sourceFilter === 'FOURNISSEUR_TRANSPORT') {
+        if (it.source !== 'FOURNISSEUR' && it.source !== 'TRANSPORT') return false;
+      } else if (it.source !== sourceFilter) {
+        return false;
+      }
+    }
+    if (modeFilter && it.mode !== modeFilter) return false;
+    if (search) {
+      const hay = `${it.reference} ${it.tiers} ${it.libelle} ${it.notes || ''} ${it.source_label} ${it.mode_label} ${it.user_name}`.toLowerCase();
+      if (!hay.includes(search)) return false;
+    }
+    return true;
+  }).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+
+  res.json({
+    success: true,
+    period: pm.period,
+    period_label: pm.periodLabel,
+    summary: {
+      total_sorties_fcfa: Math.round(totalSorties),
+      fournisseurs_transport_fcfa: Math.round(fournTransportTotal),
+      charges_exploitation_fcfa: Math.round(chargesExploitTotal),
+      depenses_caisse_fcfa: Math.round(depensesCaisseTotal),
+      commissions_fcfa: Math.round(commissionsTotal),
+      count: inPeriod.length,
+      filtered_total_fcfa: Math.round(filtered.reduce((s, it) => s + it.montant, 0)),
+      filtered_count: filtered.length,
+      par_categorie: parCategorie
+    },
+    items: filtered
   });
 });
 
