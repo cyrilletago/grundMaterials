@@ -13,7 +13,10 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" type="image/png" href="/img/logo-grund.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/img/apple-touch-icon.png">
-  <link rel="stylesheet" href="css/style.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/style.css">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 </head>
 <body class="auth-locked">
@@ -24,7 +27,7 @@
   <div id="publicLandingScreen" class="gm-landing-screen">
     <header class="gm-landing-header">
       <div class="gm-landing-container gm-landing-nav">
-        <a href="#" class="gm-landing-brand" onclick="window.scrollTo({top:0,behavior:'smooth'}); return false;">
+        <a href="/" class="gm-landing-brand" onclick="scrollToLandingSection(null); return false;">
           <img src="/img/logo-grund.png" alt="GRUND MATERIALS" class="gm-landing-logo">
           <div class="gm-landing-brand-text">
             <span class="gm-landing-brand-name" id="landingCompanyName">GRUND MATERIALS</span>
@@ -32,8 +35,8 @@
           </div>
         </a>
         <div class="gm-landing-nav-actions">
-          <a href="#gm-landing-collection" class="gm-landing-nav-link" data-landing-i18n="nav_collection">Collection</a>
-          <a href="#gm-landing-contact" class="gm-landing-nav-link" data-landing-i18n="nav_contact">Contact</a>
+          <a href="/collection" class="gm-landing-nav-link" data-landing-i18n="nav_collection" onclick="scrollToLandingSection('gm-landing-collection'); return false;">Collection</a>
+          <a href="/contact" class="gm-landing-nav-link" data-landing-i18n="nav_contact" onclick="scrollToLandingSection('gm-landing-contact'); return false;">Contact</a>
           <div class="gm-lang-switch" role="group" aria-label="Language switcher">
             <button type="button" class="gm-lang-btn active" data-lang="fr" onclick="setLandingLanguage('fr')">FR</button>
             <button type="button" class="gm-lang-btn" data-lang="en" onclick="setLandingLanguage('en')">EN</button>
@@ -3741,7 +3744,7 @@
 
       <div class="settings-hub-grid">
         <!-- Carte 1 -> Page dédiée Société & Fiscalité -->
-        <a href="#parametres-societe" class="settings-hub-card blue" onclick="event.preventDefault(); navigateTo('parametres-societe');">
+        <a href="/parametres-societe" class="settings-hub-card blue" onclick="event.preventDefault(); navigateTo('parametres-societe');">
           <div class="settings-hub-icon blue">
             <i class="fa-solid fa-building"></i>
           </div>
@@ -3756,7 +3759,7 @@
         </a>
 
         <!-- Carte 2 -> Page dédiée Listes, Dépôts & Référentiels -->
-        <a href="#parametres-listes" id="hubCardReferentielsLink" class="settings-hub-card teal" onclick="event.preventDefault(); navigateTo('parametres-listes');">
+        <a href="/parametres-listes" id="hubCardReferentielsLink" class="settings-hub-card teal" onclick="event.preventDefault(); navigateTo('parametres-listes');">
           <div class="settings-hub-icon teal">
             <i class="fa-solid fa-sliders"></i>
           </div>
@@ -3771,7 +3774,7 @@
         </a>
 
         <!-- Carte 3 -> Page dédiée Catégories de Matériaux -->
-        <a href="#parametres-categories" class="settings-hub-card purple" onclick="event.preventDefault(); navigateTo('parametres-categories');">
+        <a href="/parametres-categories" class="settings-hub-card purple" onclick="event.preventDefault(); navigateTo('parametres-categories');">
           <div class="settings-hub-icon purple">
             <i class="fa-solid fa-shapes"></i>
           </div>
@@ -3786,7 +3789,7 @@
         </a>
 
         <!-- Carte 3 -> Page dédiée Comptes Utilisateurs & Rôles (Admin Plateforme & Partenaires) -->
-        <a href="#parametres-utilisateurs" id="hubCardUsersLink" class="settings-hub-card green" onclick="event.preventDefault(); navigateTo('parametres-utilisateurs');">
+        <a href="/parametres-utilisateurs" id="hubCardUsersLink" class="settings-hub-card green" onclick="event.preventDefault(); navigateTo('parametres-utilisateurs');">
           <div class="settings-hub-icon green">
             <i class="fa-solid fa-users-gear"></i>
           </div>
@@ -3801,7 +3804,7 @@
         </a>
 
         <!-- Carte 4 -> Page dédiée Droits d'Accès par Rôle (Super Admin uniquement) -->
-        <a href="#parametres-droits" id="hubCardPermissionsLink" class="settings-hub-card purple" onclick="event.preventDefault(); navigateTo('parametres-droits');">
+        <a href="/parametres-droits" id="hubCardPermissionsLink" class="settings-hub-card purple" onclick="event.preventDefault(); navigateTo('parametres-droits');">
           <div class="settings-hub-icon purple">
             <i class="fa-solid fa-user-lock"></i>
           </div>
@@ -3816,7 +3819,7 @@
         </a>
 
         <!-- Carte 5 -> Raccourci Page Actionnariat (Partenaires & Super Admin) -->
-        <a href="#actionnariat" id="hubCardActionnariatLink" class="settings-hub-card amber" onclick="event.preventDefault(); navigateTo('actionnariat');">
+        <a href="/actionnariat" id="hubCardActionnariatLink" class="settings-hub-card amber" onclick="event.preventDefault(); navigateTo('actionnariat');">
           <div class="settings-hub-icon amber">
             <i class="fa-solid fa-handshake"></i>
           </div>
@@ -3831,7 +3834,7 @@
         </a>
 
         <!-- Carte 5 -> Raccourci Page Journal d'Audit (Partenaires & Super Admin) -->
-        <a href="#audit" id="hubCardAuditLink" class="settings-hub-card red" onclick="event.preventDefault(); navigateTo('audit');">
+        <a href="/audit" id="hubCardAuditLink" class="settings-hub-card red" onclick="event.preventDefault(); navigateTo('audit');">
           <div class="settings-hub-icon red">
             <i class="fa-solid fa-shield-halved"></i>
           </div>
@@ -3852,7 +3855,7 @@
          ==================================================================== -->
     <section id="tab-settings-company" class="tab-pane">
       <div class="settings-back-bar">
-        <a href="#parametres" class="btn btn-sm btn-outline-primary" onclick="event.preventDefault(); navigateTo('parametres');">
+        <a href="/parametres" class="btn btn-sm btn-outline-primary" onclick="event.preventDefault(); navigateTo('parametres');">
           <i class="fa-solid fa-arrow-left"></i> Retour aux Paramètres
         </a>
         <button class="btn btn-primary" onclick="saveCompanySettings()">
@@ -3918,7 +3921,7 @@
          ==================================================================== -->
     <section id="tab-settings-referentiels" class="tab-pane">
       <div class="settings-back-bar">
-        <a href="#parametres" class="btn btn-sm btn-outline-primary" onclick="event.preventDefault(); navigateTo('parametres');">
+        <a href="/parametres" class="btn btn-sm btn-outline-primary" onclick="event.preventDefault(); navigateTo('parametres');">
           <i class="fa-solid fa-arrow-left"></i> Retour aux Paramètres
         </a>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
@@ -3965,7 +3968,7 @@
          ==================================================================== -->
     <section id="tab-settings-categories" class="tab-pane">
       <div class="settings-back-bar">
-        <a href="#parametres" class="btn btn-sm btn-outline-primary" onclick="event.preventDefault(); navigateTo('parametres');">
+        <a href="/parametres" class="btn btn-sm btn-outline-primary" onclick="event.preventDefault(); navigateTo('parametres');">
           <i class="fa-solid fa-arrow-left"></i> Retour aux Paramètres
         </a>
         <button class="btn btn-primary" onclick="openCategoryEditModal()">
@@ -4009,7 +4012,7 @@
          ==================================================================== -->
     <section id="tab-settings-users" class="tab-pane">
       <div class="settings-back-bar">
-        <a href="#parametres" class="btn btn-sm btn-outline-primary" onclick="event.preventDefault(); navigateTo('parametres');">
+        <a href="/parametres" class="btn btn-sm btn-outline-primary" onclick="event.preventDefault(); navigateTo('parametres');">
           <i class="fa-solid fa-arrow-left"></i> Retour aux Paramètres
         </a>
         <span class="status-pill purple" id="usersActiveCountBadge">0 compte(s)</span>
@@ -4135,7 +4138,7 @@
          ==================================================================== -->
     <section id="tab-settings-permissions" class="tab-pane">
       <div class="settings-back-bar" style="flex-wrap:wrap; gap:10px;">
-        <a href="#parametres" class="btn btn-sm btn-outline-primary" onclick="event.preventDefault(); navigateTo('parametres');">
+        <a href="/parametres" class="btn btn-sm btn-outline-primary" onclick="event.preventDefault(); navigateTo('parametres');">
           <i class="fa-solid fa-arrow-left"></i> Retour aux Paramètres
         </a>
         <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
@@ -6960,7 +6963,7 @@
     </button>
   </nav>
 
-  <script src="js/barcode.js"></script>
-  <script src="js/app.js"></script>
+  <script src="/js/barcode.js"></script>
+  <script src="/js/app.js"></script>
 </body>
 </html>

@@ -811,10 +811,49 @@ function setLandingLanguage(lang) {
   }
 }
 
+let isRestoringFromPopState = false;
+
+function pushAppPath(path, replace = false) {
+  if (isRestoringFromPopState) return;
+  const cleanPath = String(path || '/').startsWith('/') ? String(path || '/') : '/' + String(path || '');
+  const current = window.location.pathname + window.location.search + window.location.hash;
+  if (current === cleanPath) return;
+  try {
+    if (replace && history.replaceState) {
+      history.replaceState({ path: cleanPath }, '', cleanPath);
+    } else if (history.pushState) {
+      history.pushState({ path: cleanPath }, '', cleanPath);
+    }
+  } catch (_) {}
+}
+
+function isDetailPath(pathname = window.location.pathname) {
+  return /^\/(client|fournisseur|commercial|article|vente)\/[^/]+/i.test(String(pathname || ''));
+}
+
+function scrollToLandingSection(sectionId, pushUrl = true) {
+  const screen = document.getElementById('publicLandingScreen');
+  if (!sectionId) {
+    if (screen) screen.scrollTo({ top: 0, behavior: 'smooth' });
+    if (pushUrl) pushAppPath('/');
+    return;
+  }
+  const el = document.getElementById(sectionId);
+  if (el) {
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  if (pushUrl) {
+    if (sectionId === 'gm-landing-collection') pushAppPath('/collection');
+    else if (sectionId === 'gm-landing-contact') pushAppPath('/contact');
+  }
+}
+
 function shouldPreferDirectLoginScreen() {
   const host = String(window.location.hostname || '').toLowerCase();
+  const path = String(window.location.pathname || '/').toLowerCase().replace(/\/+$/, '') || '/';
   const hash = String(window.location.hash || '').toLowerCase();
   if (host.startsWith('app.')) return true;
+  if (path === '/login' || path === '/connexion') return true;
   if (hash === '#login' || hash === '#connexion') return true;
   return false;
 }
@@ -841,7 +880,7 @@ function hydratePublicLandingInfo(comp) {
   setLandingLanguage(getInitialLandingLanguage());
 }
 
-function showPublicLandingScreen() {
+function showPublicLandingScreen(pushUrl = true) {
   setLandingLanguage(getInitialLandingLanguage());
   currentUser = null;
   realUser = null;
@@ -856,11 +895,23 @@ function showPublicLandingScreen() {
   if (typeof closeInteractiveHelpCenter === 'function') closeInteractiveHelpCenter();
   const welcomeModal = document.getElementById('modalGuideWelcome');
   if (welcomeModal) welcomeModal.style.display = 'none';
-  window.scrollTo(0, 0);
+  const curPath = String(window.location.pathname || '/').toLowerCase().replace(/\/+$/, '') || '/';
+  if (pushUrl && curPath !== '/' && curPath !== '/collection' && curPath !== '/contact') {
+    pushAppPath('/');
+  }
+  if (curPath === '/collection') {
+    setTimeout(() => scrollToLandingSection('gm-landing-collection', false), 60);
+  } else if (curPath === '/contact') {
+    setTimeout(() => scrollToLandingSection('gm-landing-contact', false), 60);
+  } else {
+    const screen = document.getElementById('publicLandingScreen');
+    if (screen) screen.scrollTo(0, 0);
+  }
 }
 
 function openLoginFromLanding() {
   document.body.classList.remove('show-public-landing');
+  pushAppPath('/login');
   showLoginScreen();
 }
 
@@ -996,11 +1047,11 @@ async function submitLoginForm(e) {
       canSwitchProfile = Boolean(data.canSwitchProfile);
       activePreviewRole = null;
       try { sessionStorage.removeItem('gm_admin_preview_role'); } catch (_) {}
-      // Réinitialiser le hash à la connexion afin d'ouvrir directement la page d'accueil du profil (Caisse du Jour)
-      try {
-        if (history.replaceState) history.replaceState(null, '', window.location.pathname + window.location.search);
-        else window.location.hash = '';
-      } catch (_) {}
+      // Réinitialiser sur une URL propre à la connexion afin d'ouvrir directement la page d'accueil du profil
+      const postLoginPath = (window.location.pathname === '/login' || window.location.pathname === '/connexion' || window.location.pathname === '/collection' || window.location.pathname === '/contact')
+        ? '/'
+        : (window.location.pathname || '/');
+      pushAppPath(postLoginPath, true);
       document.getElementById('loginPasswordInput').value = '';
       document.body.classList.remove('auth-locked', 'show-public-landing');
       updateImpersonationBanner();
@@ -2441,7 +2492,7 @@ function renderClientLink(clientIdOrObj, fallbackName = 'Client Comptoir') {
   const displayName = (clientIdOrObj && typeof clientIdOrObj === 'object' ? clientIdOrObj.name : '') || fallbackName || 'Client Comptoir';
   const found = findClientRecord(clientIdOrObj, displayName);
   if (!found) return `<strong>${escapeDialogHtml(displayName)}</strong>`;
-  return `<a href="#client-detail?id=${encodeURIComponent(found.id)}" class="entity-inline-link" onclick="event.stopPropagation(); navigateTo('client-detail', { id: '${found.id}' }); return false;" title="Ouvrir la fiche client de ${escapeDialogHtml(found.name)}">${escapeDialogHtml(displayName)}</a>`;
+  return `<a href="/client/${encodeURIComponent(found.id)}" class="entity-inline-link" onclick="event.stopPropagation(); navigateTo('client-detail', { id: '${found.id}' }); return false;" title="Ouvrir la fiche client de ${escapeDialogHtml(found.name)}">${escapeDialogHtml(displayName)}</a>`;
 }
 
 function findSupplierRecord(supplierIdOrObj, fallbackName = '') {
@@ -2470,7 +2521,7 @@ function renderSupplierLink(supplierIdOrObj, fallbackName = '-') {
   const displayName = (supplierIdOrObj && typeof supplierIdOrObj === 'object' ? supplierIdOrObj.name : '') || fallbackName || '-';
   const found = findSupplierRecord(supplierIdOrObj, displayName);
   if (!found) return `<strong>${escapeDialogHtml(displayName)}</strong>`;
-  return `<a href="#fournisseur-detail?id=${encodeURIComponent(found.id)}" class="entity-inline-link" onclick="event.stopPropagation(); navigateTo('fournisseur-detail', { id: '${found.id}' }); return false;" title="Ouvrir la fiche fournisseur de ${escapeDialogHtml(found.name)}">${escapeDialogHtml(displayName)}</a>`;
+  return `<a href="/fournisseur/${encodeURIComponent(found.id)}" class="entity-inline-link" onclick="event.stopPropagation(); navigateTo('fournisseur-detail', { id: '${found.id}' }); return false;" title="Ouvrir la fiche fournisseur de ${escapeDialogHtml(found.name)}">${escapeDialogHtml(displayName)}</a>`;
 }
 
 function findProductRecord(productIdOrObj, fallbackName = '') {
@@ -2519,7 +2570,7 @@ function renderProductLink(productIdOrObj, fallbackName = '-', opts = {}) {
   const refHtml = refCode ? renderProductRefBadge(refCode) : '';
   if (!found) return `<strong>${escapeDialogHtml(displayName)}</strong>${refHtml}`;
   const archBadge = found.archived ? ' <span class="status-pill gray" style="font-size:9.5px; padding:1px 5px; margin-left:3px;">Archivé</span>' : '';
-  return `<a href="#article-detail?id=${encodeURIComponent(found.id)}" class="entity-inline-link" onclick="event.stopPropagation(); navigateTo('article-detail', { id: '${found.id}' }); return false;" title="Ouvrir la fiche article de ${escapeDialogHtml(found.name)}">${escapeDialogHtml(displayName)}</a>${refHtml}${archBadge}`;
+  return `<a href="/article/${encodeURIComponent(found.id)}" class="entity-inline-link" onclick="event.stopPropagation(); navigateTo('article-detail', { id: '${found.id}' }); return false;" title="Ouvrir la fiche article de ${escapeDialogHtml(found.name)}">${escapeDialogHtml(displayName)}</a>${refHtml}${archBadge}`;
 }
 
 function findSaleRecord(saleIdOrObj, fallbackInvoice = '') {
@@ -2550,7 +2601,7 @@ function renderSaleLink(saleIdOrObj, fallbackInvoice = '-') {
   const found = findSaleRecord(saleIdOrObj, label);
   const targetId = (found && found.id) || rawId || (String(label).startsWith('FAC-') ? label : '');
   if (!targetId || targetId === '-') return `<strong>${escapeDialogHtml(label)}</strong>`;
-  return `<a href="#sale-detail?id=${encodeURIComponent(targetId)}" class="entity-inline-link" onclick="event.stopPropagation(); navigateTo('sale-detail', { id: '${escapeDialogHtml(targetId)}' }); return false;" title="Ouvrir la fiche complète de la vente ${escapeDialogHtml(label)}">${escapeDialogHtml(label)}</a>`;
+  return `<a href="/vente/${encodeURIComponent(targetId)}" class="entity-inline-link" onclick="event.stopPropagation(); navigateTo('sale-detail', { id: '${escapeDialogHtml(targetId)}' }); return false;" title="Ouvrir la fiche complète de la vente ${escapeDialogHtml(label)}">${escapeDialogHtml(label)}</a>`;
 }
 
 function findUserRecord(userIdOrObj, fallbackName = '') {
@@ -2584,7 +2635,7 @@ function renderUserLink(userIdOrObj, fallbackName = '-', optionalCode = '') {
     ? `<span class="status-pill blue" style="font-family:monospace; font-size:10px; padding:1px 5px; margin-right:4px;">${escapeDialogHtml(code)}</span>`
     : '';
   if (!found) return `${codeHtml}<span>${escapeDialogHtml(displayName)}</span>`;
-  return `${codeHtml}<a href="#parametres-utilisateurs" class="entity-inline-link" onclick="event.stopPropagation(); openUserDetailModal('${escapeDialogHtml(found.id)}'); return false;" title="Consulter le profil de ${escapeDialogHtml(found.name)}">${escapeDialogHtml(displayName)}</a>`;
+  return `${codeHtml}<a href="/parametres-utilisateurs" class="entity-inline-link" onclick="event.stopPropagation(); openUserDetailModal('${escapeDialogHtml(found.id)}'); return false;" title="Consulter le profil de ${escapeDialogHtml(found.name)}">${escapeDialogHtml(displayName)}</a>`;
 }
 
 function getItemUnitPurchaseCost(it, prodOverride = null) {
@@ -2730,7 +2781,7 @@ function renderCommercialLink(commIdOrObj, fallbackName = '-') {
   const displayName = (commIdOrObj && typeof commIdOrObj === 'object' ? commIdOrObj.name : '') || fallbackName || '-';
   const found = list.find(c => c.id === id) || list.find(c => normalizeEntityLookup(c.name) === normalizeEntityLookup(displayName));
   if (!found) return `<strong>${escapeDialogHtml(displayName)}</strong>`;
-  return `<a href="#commercial-detail?id=${encodeURIComponent(found.id)}" class="entity-inline-link" onclick="event.stopPropagation(); navigateTo('commercial-detail', { id: '${found.id}' }); return false;" title="Ouvrir la fiche du commercial ${escapeDialogHtml(found.name)}">${escapeDialogHtml(displayName)}</a>`;
+  return `<a href="/commercial/${encodeURIComponent(found.id)}" class="entity-inline-link" onclick="event.stopPropagation(); navigateTo('commercial-detail', { id: '${found.id}' }); return false;" title="Ouvrir la fiche du commercial ${escapeDialogHtml(found.name)}">${escapeDialogHtml(displayName)}</a>`;
 }
 
 function renderEntityTiersLink(tiersName) {
@@ -2922,11 +2973,7 @@ function openProductDetailPage(productId, pushHash = true) {
   }
 
   if (pushHash) {
-    const newHash = `#article-detail?id=${prod.id}`;
-    if (window.location.hash !== newHash) {
-      if (history.pushState) history.pushState(null, null, newHash);
-      else window.location.hash = newHash;
-    }
+    pushAppPath(`/article/${encodeURIComponent(prod.id)}`);
   }
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -3763,39 +3810,35 @@ function switchTab(tabId, preserveSubView = false) {
   if (tabId === 'tab-settings-users') { cancelEditUser(); renderUsersManagementSection(); }
   if (tabId === 'tab-settings-permissions') renderPermissionsMatrixPage();
 
-  // Support direct URL hash navigation and browser history
+  // Support vraies URLs individuelles (History API sans #) et bouton Retour natif du navigateur
   const routeAliases = {
-    'tab-caisse': 'caisse',
-    'tab-pos': 'ventes',
-    'tab-orders': 'commandes',
-    'tab-commerciaux': 'commerciaux',
-    'tab-quotes': 'devis',
-    'tab-whatsapp': 'whatsapp',
-    'tab-stock': 'stock',
-    'tab-sales-history': 'historique-ventes',
-    'tab-stock-history': 'historique-stock',
-    'tab-partners': 'clients',
-    'tab-suppliers': 'fournisseurs',
-    'tab-actionnariat': 'actionnariat',
-    'tab-entrees': 'entrees',
-    'tab-depenses': 'sorties',
-    'tab-comptabilite': 'comptabilite',
-    'tab-dashboard': 'dashboard',
-    'tab-audit': 'audit',
-    'tab-settings': 'parametres',
-    'tab-settings-company': 'parametres-societe',
-    'tab-settings-referentiels': 'parametres-listes',
-    'tab-settings-categories': 'parametres-categories',
-    'tab-settings-users': 'parametres-utilisateurs',
-    'tab-settings-permissions': 'parametres-droits'
+    'tab-caisse': '/caisse',
+    'tab-pos': '/vendre',
+    'tab-orders': '/commandes',
+    'tab-commerciaux': '/commerciaux',
+    'tab-quotes': '/devis',
+    'tab-whatsapp': '/whatsapp',
+    'tab-stock': '/stock',
+    'tab-sales-history': '/historique-ventes',
+    'tab-stock-history': '/historique-stock',
+    'tab-partners': '/clients',
+    'tab-suppliers': '/fournisseurs',
+    'tab-actionnariat': '/actionnariat',
+    'tab-entrees': '/entrees',
+    'tab-depenses': '/sorties',
+    'tab-comptabilite': '/comptabilite',
+    'tab-dashboard': '/pilotage',
+    'tab-audit': '/audit',
+    'tab-settings': '/parametres',
+    'tab-settings-company': '/parametres-societe',
+    'tab-settings-referentiels': '/parametres-listes',
+    'tab-settings-categories': '/parametres-categories',
+    'tab-settings-users': '/parametres-utilisateurs',
+    'tab-settings-permissions': '/parametres-droits'
   };
-  const targetHash = '#' + (routeAliases[tabId] || tabId);
-  if (window.location.hash !== targetHash && !window.location.hash.startsWith('#client-detail') && !window.location.hash.startsWith('#fournisseur-detail') && !window.location.hash.startsWith('#commercial-detail') && !window.location.hash.startsWith('#article-detail') && !window.location.hash.startsWith('#sale-detail')) {
-    if (history.pushState) {
-      history.pushState(null, null, targetHash);
-    } else {
-      window.location.hash = targetHash;
-    }
+  const targetPath = routeAliases[tabId] || ('/' + tabId);
+  if (!isRestoringFromPopState && !isDetailPath(window.location.pathname) && window.location.pathname !== targetPath) {
+    pushAppPath(targetPath);
   }
 }
 
@@ -5047,112 +5090,126 @@ async function loadInitialData() {
   handleAppRouting();
 }
 
+window.addEventListener('popstate', () => {
+  isRestoringFromPopState = true;
+  try {
+    if (!currentUser) {
+      if (shouldPreferDirectLoginScreen()) {
+        showLoginScreen();
+      } else {
+        showPublicLandingScreen(false);
+      }
+    } else {
+      handleAppRouting();
+    }
+  } finally {
+    isRestoringFromPopState = false;
+  }
+});
+
 window.addEventListener('hashchange', () => {
+  if (!currentUser) {
+    if (shouldPreferDirectLoginScreen()) showLoginScreen();
+    else showPublicLandingScreen(false);
+    return;
+  }
   handleAppRouting();
 });
 
+function buildCleanRoutePath(route, params = {}) {
+  const safeId = (val) => encodeURIComponent(String(val || '').trim());
+  if (route === 'caisse' || route === 'tab-caisse') return '/caisse';
+  if (route === 'ventes' || route === 'vendre' || route === 'pos' || route === 'tab-pos') return '/vendre';
+  if (route === 'commandes' || route === 'orders' || route === 'tab-orders') return '/commandes';
+  if (route === 'clients') return '/clients';
+  if (route === 'client-detail') return `/client/${safeId(params.id || activeDetailClientId || '')}`;
+  if (route === 'credits') return '/credits';
+  if (route === 'layaways' || route === 'mensualites') return '/mensualites';
+  if (route === 'fournisseurs' || route === 'suppliers') return '/fournisseurs';
+  if (route === 'fournisseur-detail') return `/fournisseur/${safeId(params.id || activeDetailSupplierId || '')}`;
+  if (route === 'commerciaux' || route === 'tab-commerciaux') return '/commerciaux';
+  if (route === 'commercial-detail') return `/commercial/${safeId(params.id || activeDetailCommercialId || '')}`;
+  if (route === 'stock' || route === 'tab-stock') return '/stock';
+  if (route === 'article-detail') return `/article/${safeId(params.id || activeDetailProductId || '')}`;
+  if (route === 'quotes' || route === 'devis' || route === 'tab-quotes') return '/devis';
+  if (route === 'whatsapp' || route === 'tab-whatsapp') return '/whatsapp';
+  if (route === 'sales-history' || route === 'historique-ventes' || route === 'tab-sales-history') return '/historique-ventes';
+  if (route === 'sale-detail') return `/vente/${safeId(params.id || activeDetailSaleId || '')}`;
+  if (route === 'stock-history' || route === 'historique-stock' || route === 'tab-stock-history') return '/historique-stock';
+  if (route === 'actionnariat' || route === 'tab-actionnariat') return '/actionnariat';
+  if (route === 'entrees' || route === 'tab-entrees') return '/entrees';
+  if (route === 'sorties' || route === 'depenses' || route === 'tab-depenses') return '/sorties';
+  if (route === 'comptabilite' || route === 'tab-comptabilite') return '/comptabilite';
+  if (route === 'dashboard' || route === 'pilotage' || route === 'tab-dashboard') return '/pilotage';
+  if (route === 'audit' || route === 'tab-audit') return '/audit';
+  if (route === 'settings' || route === 'parametres' || route === 'tab-settings') return '/parametres';
+  if (route === 'parametres-societe' || route === 'tab-settings-company') return '/parametres-societe';
+  if (route === 'parametres-listes' || route === 'tab-settings-referentiels') return '/parametres-listes';
+  if (route === 'parametres-categories' || route === 'tab-settings-categories') return '/parametres-categories';
+  if (route === 'parametres-utilisateurs' || route === 'tab-settings-users') return '/parametres-utilisateurs';
+  if (route === 'parametres-droits' || route === 'tab-settings-permissions') return '/parametres-droits';
+  return '/' + String(route || '').replace(/^\/+/, '');
+}
+
 function navigateTo(route, params = {}) {
-  let newHash = '';
-  if (route === 'caisse' || route === 'tab-caisse') {
-    newHash = '#caisse';
-  } else if (route === 'ventes' || route === 'pos' || route === 'tab-pos') {
-    newHash = '#ventes';
-  } else if (route === 'commandes' || route === 'orders' || route === 'tab-orders') {
-    newHash = '#commandes';
-  } else if (route === 'clients') {
-    newHash = '#clients';
-  } else if (route === 'client-detail') {
-    newHash = `#client-detail?id=${params.id || activeDetailClientId || ''}`;
-  } else if (route === 'credits') {
-    newHash = '#credits';
-  } else if (route === 'layaways' || route === 'mensualites') {
-    newHash = '#mensualites';
-  } else if (route === 'fournisseurs' || route === 'suppliers') {
-    newHash = '#fournisseurs';
-  } else if (route === 'fournisseur-detail') {
-    newHash = `#fournisseur-detail?id=${params.id || activeDetailSupplierId || ''}`;
-  } else if (route === 'commerciaux' || route === 'tab-commerciaux') {
-    newHash = '#commerciaux';
-  } else if (route === 'commercial-detail') {
-    newHash = `#commercial-detail?id=${params.id || activeDetailCommercialId || ''}`;
-  } else if (route === 'stock' || route === 'tab-stock') {
-    newHash = '#stock';
-  } else if (route === 'article-detail') {
-    newHash = `#article-detail?id=${params.id || activeDetailProductId || ''}`;
-  } else if (route === 'quotes' || route === 'devis' || route === 'tab-quotes') {
-    newHash = '#devis';
-  } else if (route === 'whatsapp' || route === 'tab-whatsapp') {
-    newHash = '#whatsapp';
-  } else if (route === 'sales-history' || route === 'tab-sales-history') {
-    newHash = '#historique-ventes';
-  } else if (route === 'sale-detail') {
-    newHash = `#sale-detail?id=${params.id || activeDetailSaleId || ''}`;
-  } else if (route === 'stock-history' || route === 'tab-stock-history') {
-    newHash = '#historique-stock';
-  } else if (route === 'actionnariat' || route === 'tab-actionnariat') {
-    newHash = '#actionnariat';
-  } else if (route === 'entrees' || route === 'tab-entrees') {
-    newHash = '#entrees';
-  } else if (route === 'sorties' || route === 'depenses' || route === 'tab-depenses') {
-    newHash = '#sorties';
-  } else if (route === 'comptabilite' || route === 'tab-comptabilite') {
-    newHash = '#comptabilite';
-  } else if (route === 'dashboard' || route === 'tab-dashboard') {
-    newHash = '#dashboard';
-  } else if (route === 'audit' || route === 'tab-audit') {
-    newHash = '#audit';
-  } else if (route === 'settings' || route === 'parametres' || route === 'tab-settings') {
-    newHash = '#parametres';
-  } else if (route === 'parametres-societe' || route === 'tab-settings-company') {
-    newHash = '#parametres-societe';
-  } else if (route === 'parametres-listes' || route === 'tab-settings-referentiels') {
-    newHash = '#parametres-listes';
-  } else if (route === 'parametres-categories' || route === 'tab-settings-categories') {
-    newHash = '#parametres-categories';
-  } else if (route === 'parametres-utilisateurs' || route === 'tab-settings-users') {
-    newHash = '#parametres-utilisateurs';
-  } else if (route === 'parametres-droits' || route === 'tab-settings-permissions') {
-    newHash = '#parametres-droits';
-  } else {
-    newHash = '#' + route;
+  const newPath = buildCleanRoutePath(route, params);
+  pushAppPath(newPath);
+  handleAppRouting();
+}
+
+function parseCurrentAppRoute() {
+  // 1. Compatibilité ascendante avec les anciens liens #route?id=... (convertis proprement en URL sans #)
+  const rawHash = (window.location.hash || '').replace(/^#/, '').trim();
+  if (rawHash && !rawHash.startsWith('gm-landing-')) {
+    const [hRoute, hQuery] = rawHash.split('?');
+    const hParams = {};
+    if (hQuery) {
+      hQuery.split('&').forEach(p => {
+        const [k, v] = p.split('=');
+        if (k) hParams[k] = decodeURIComponent(v || '');
+      });
+    }
+    const upgradedPath = buildCleanRoutePath(hRoute, hParams);
+    try {
+      if (history.replaceState) history.replaceState({ path: upgradedPath }, '', upgradedPath);
+    } catch (_) {}
+    return { routePart: hRoute, params: hParams };
   }
 
-  if (window.location.hash !== newHash) {
-    if (history.pushState) {
-      history.pushState(null, null, newHash);
-      handleAppRouting();
-    } else {
-      window.location.hash = newHash;
-    }
-  } else {
-    handleAppRouting();
+  // 2. Lecture des vraies URLs propres (/vendre, /entrees, /vente/SALE-123, /client/CLI-001...)
+  const cleanPath = String(window.location.pathname || '/').replace(/\/+$/, '') || '/';
+  const searchParams = new URLSearchParams(window.location.search || '');
+  const params = {};
+  for (const [k, v] of searchParams.entries()) params[k] = v;
+
+  if (cleanPath === '/' || cleanPath === '/index.html' || cleanPath === '/login' || cleanPath === '/connexion' || cleanPath === '/collection' || cleanPath === '/contact') {
+    return { routePart: '', params };
   }
+
+  const segments = cleanPath.replace(/^\/+/, '').split('/').filter(Boolean);
+  const head = (segments[0] || '').toLowerCase();
+  const tailId = segments[1] ? decodeURIComponent(segments.slice(1).join('/')) : (params.id || '');
+
+  if (head === 'client' && tailId) return { routePart: 'client-detail', params: { ...params, id: tailId } };
+  if (head === 'fournisseur' && tailId) return { routePart: 'fournisseur-detail', params: { ...params, id: tailId } };
+  if (head === 'commercial' && tailId) return { routePart: 'commercial-detail', params: { ...params, id: tailId } };
+  if (head === 'article' && tailId) return { routePart: 'article-detail', params: { ...params, id: tailId } };
+  if (head === 'vente' && tailId) return { routePart: 'sale-detail', params: { ...params, id: tailId } };
+
+  return { routePart: head, params };
 }
 
 function handleAppRouting() {
-  const fullHash = (window.location.hash || '').replace('#', '').trim();
-  if (!fullHash) {
+  const { routePart, params } = parseCurrentAppRoute();
+  if (!routePart) {
     // Page d'accueil à la connexion : Caisse du Jour (Admin / Directeur / Associé / Employé), ou Espace Commercial pour un commercial
-    if (currentUser && getEffectiveViewRole() === 'commercial') {
-      navigateTo('commerciaux');
-    } else if (canAccessTab('tab-caisse')) {
-      navigateTo('caisse');
-    } else if (canAccessTab('tab-pos')) {
-      navigateTo('ventes');
-    } else {
-      navigateTo('stock');
-    }
+    let defaultRoute = 'stock';
+    if (currentUser && getEffectiveViewRole() === 'commercial') defaultRoute = 'commerciaux';
+    else if (canAccessTab('tab-caisse')) defaultRoute = 'caisse';
+    else if (canAccessTab('tab-pos')) defaultRoute = 'vendre';
+    pushAppPath(buildCleanRoutePath(defaultRoute), true);
+    handleAppRouting();
     return;
-  }
-
-  const [routePart, queryPart] = fullHash.split('?');
-  const params = {};
-  if (queryPart) {
-    const pairs = queryPart.split('&');
-    pairs.forEach(p => {
-      const [k, v] = p.split('=');
-      if (k) params[k] = decodeURIComponent(v || '');
-    });
   }
 
   switch (routePart) {
@@ -5161,6 +5218,7 @@ function handleAppRouting() {
       switchTab('tab-caisse');
       break;
 
+    case 'vendre':
     case 'ventes':
     case 'pos':
     case 'tab-pos':
@@ -5290,6 +5348,7 @@ function handleAppRouting() {
       switchTab('tab-comptabilite');
       break;
 
+    case 'pilotage':
     case 'dashboard':
     case 'tab-dashboard':
       switchTab('tab-dashboard');
@@ -9462,7 +9521,7 @@ async function loadDailyCash() {
           tr.ondblclick = () => isMensReceipt ? navigateTo('mensualites') : navigateTo('sale-detail', { id: r.id || r.invoice_number });
           tr.innerHTML = `
             <td>${r.date ? new Date(r.date).toLocaleTimeString('fr-FR', {hour:'2-digit', minute:'2-digit'}) : '-'}</td>
-            <td>${isMensReceipt ? `<a href="#mensualites" class="entity-inline-link" onclick="event.stopPropagation(); navigateTo('mensualites'); return false;">${escapeDialogHtml(r.invoice_number)}</a>` : renderSaleLink(r.id || r.invoice_number, r.invoice_number)}</td>
+            <td>${isMensReceipt ? `<a href="/mensualites" class="entity-inline-link" onclick="event.stopPropagation(); navigateTo('mensualites'); return false;">${escapeDialogHtml(r.invoice_number)}</a>` : renderSaleLink(r.id || r.invoice_number, r.invoice_number)}</td>
             <td>${renderClientLink(r.client_id, r.client_name || 'Client Comptoir')}</td>
             <td>${modeBadge}</td>
             <td style="text-align:right;"><strong style="color:#059669;">+${Number(r.montant_paye).toLocaleString()} FCFA</strong></td>
@@ -13992,7 +14051,7 @@ function renderCommerciauxTable() {
         ${c.type_apporteur === 'CLIENT_PARRAIN'
           ? `<span class="badge" style="background:#fef3c7; color:#b45309; border:1px solid #f59e0b; font-size:9.5px; margin-left:4px;">⭐ Client Parrain</span>`
           : `<span class="badge" style="background:#e0f2fe; color:#0369a1; font-size:9.5px; margin-left:4px;">Pro / Artisan</span>`}
-        ${c.client_id ? `<div><a href="#client-detail?id=${c.client_id}" onclick="event.preventDefault(); navigateTo('client-detail', { id: '${c.client_id}' });" style="font-size:10.5px; color:#2563eb; text-decoration:underline;">Voir sa fiche client</a></div>` : ''}
+        ${c.client_id ? `<div><a href="/client/${encodeURIComponent(c.client_id)}" onclick="event.preventDefault(); navigateTo('client-detail', { id: '${c.client_id}' });" style="font-size:10.5px; color:#2563eb; text-decoration:underline;">Voir sa fiche client</a></div>` : ''}
         ${c.notes ? `<div style="font-size:11px; color:#64748b;">${c.notes}</div>` : ''}
       </td>
       <td>${c.profession || 'Artisan / Prescripteur'}</td>
@@ -14227,12 +14286,8 @@ function openCommercialDetailPage(commId, pushHash = true) {
     }
   }
 
-  if (pushHash && window.location.hash !== `#commercial-detail?id=${c.id}`) {
-    if (history.pushState) {
-      history.pushState(null, null, `#commercial-detail?id=${c.id}`);
-    } else {
-      window.location.hash = `#commercial-detail?id=${c.id}`;
-    }
+  if (pushHash) {
+    pushAppPath(`/commercial/${encodeURIComponent(c.id)}`);
   }
 }
 
@@ -14427,12 +14482,8 @@ function openClientDetailPage(clientId, pushHash = true) {
     }
   }
 
-  if (pushHash && window.location.hash !== `#client-detail?id=${client.id}`) {
-    if (history.pushState) {
-      history.pushState(null, null, `#client-detail?id=${client.id}`);
-    } else {
-      window.location.hash = `#client-detail?id=${client.id}`;
-    }
+  if (pushHash) {
+    pushAppPath(`/client/${encodeURIComponent(client.id)}`);
   }
 }
 
@@ -14608,12 +14659,8 @@ function openSupplierDetailPage(supplierId, pushHash = true) {
     }
   }
 
-  if (pushHash && window.location.hash !== `#fournisseur-detail?id=${supplier.id}`) {
-    if (history.pushState) {
-      history.pushState(null, null, `#fournisseur-detail?id=${supplier.id}`);
-    } else {
-      window.location.hash = `#fournisseur-detail?id=${supplier.id}`;
-    }
+  if (pushHash) {
+    pushAppPath(`/fournisseur/${encodeURIComponent(supplier.id)}`);
   }
 }
 
@@ -17030,7 +17077,7 @@ const HOWTO_INTERACTIVE_GUIDES = [
     steps: [
       {
         tab: 'tab-settings',
-        selector: '#tab-settings a[href="#parametres-societe"]',
+        selector: '#tab-settings a[href="/parametres-societe"]',
         title: 'Étape 1 : Identité, Logo, E-mail & Site Physique',
         body: 'Ouvrez « Identité Société & Fiscalité » pour renseigner le nom, le logo, le téléphone, l\'e-mail et le site physique principal (utilisé par défaut pour le stock et les reçus).'
       },
@@ -17963,11 +18010,7 @@ async function openSaleDetailPage(saleIdOrInv, pushHash = true) {
   renderSaleDetailPage(sale, activeDetailSaleLinkedOrders);
 
   if (pushHash) {
-    const targetHash = `#sale-detail?id=${encodeURIComponent(sale.id)}`;
-    if (window.location.hash !== targetHash) {
-      if (history.pushState) history.pushState(null, null, targetHash);
-      else window.location.hash = targetHash;
-    }
+    pushAppPath(`/vente/${encodeURIComponent(sale.id)}`);
   }
 }
 
