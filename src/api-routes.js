@@ -636,13 +636,16 @@ app.get('/api/auth/me', (req, res) => {
     });
   }
   const { realUser, activeUser, isImpersonating, canSwitchProfile } = req.authSession;
+  const usersEnsured = ensureUsersHavePromoCodes();
+  const freshActive = usersEnsured.find(u => u.id === activeUser.id) || activeUser;
+  const freshReal = usersEnsured.find(u => u.id === realUser.id) || realUser;
   res.json({
     success: true,
     authenticated: true,
     environment: APP_ENV,
     email_configured: EMAIL_CONFIGURED,
-    user: sanitizeUser(activeUser, true),
-    realUser: sanitizeUser(realUser, true),
+    user: sanitizeUser(freshActive, true),
+    realUser: sanitizeUser(freshReal, true),
     isImpersonating,
     canSwitchProfile,
     company: {
@@ -759,6 +762,9 @@ app.post('/api/auth/login', async (req, res) => {
   users[idx].locked_until = null;
   users[idx].last_login_at = new Date(nowMs).toISOString();
   if (!users[idx].session_version) users[idx].session_version = 1;
+  if (!users[idx].code_promo || !String(users[idx].code_promo).trim()) {
+    users[idx].code_promo = generateUniqueClientPromoCode(users[idx].name || users[idx].username, users);
+  }
   if (check.needsRehash) {
     users[idx].password = await hashPassword(String(password));
   }
@@ -1063,16 +1069,24 @@ app.post('/api/auth/impersonate', async (req, res) => {
 app.get('/api/users', (req, res) => {
   const realUser = getRealAuthUser(req);
   const activeUser = getAuthUser(req);
+  const allUsers = ensureUsersHavePromoCodes();
 
   // Le Super Admin (même en mode aperçu) et les Partenaires voient la liste des comptes
   if (isPlatformAdmin(realUser) || isPartnerOrHigher(activeUser)) {
     const includePin = isPlatformAdmin(realUser);
-    const users = DB.getUsers().map(u => sanitizeUser(u, includePin));
+    const users = allUsers.map(u => sanitizeUser(u, includePin));
     return res.json({ success: true, users });
   }
 
-  // Les autres rôles ne reçoivent que leur propre profil sécurisé
-  res.json({ success: true, users: activeUser ? [sanitizeUser(activeUser, true)] : [] });
+  // Le Directeur peut consulter les fiches profils de l'équipe (sans PIN)
+  if (isDirectorOrHigher(activeUser)) {
+    const users = allUsers.map(u => sanitizeUser(u, false));
+    return res.json({ success: true, users });
+  }
+
+  // Les autres rôles reçoivent leur propre profil complet + les infos publiques non-sensibles des collègues (nom, acronyme, code promo)
+  const selfUser = activeUser ? (allUsers.find(u => u.id === activeUser.id) || activeUser) : null;
+  res.json({ success: true, users: selfUser ? [sanitizeUser(selfUser, true)] : [] });
 });
 
 app.post('/api/users', async (req, res) => {
@@ -1136,12 +1150,14 @@ app.post('/api/users', async (req, res) => {
   }
 
   const hashedPassword = await hashPassword(cleanPassword);
+  const newUserPromoCode = generateUniqueClientPromoCode(name.trim());
   const newUser = {
     id: "usr_" + Date.now(),
     name: name.trim(),
     username: username.trim().toLowerCase(),
     email: emailCheck.value,
     acronym: cleanAcronym,
+    code_promo: newUserPromoCode,
     password: hashedPassword,
     role: primaryRole,
     roles: cleanRoles,
@@ -2337,19 +2353,34 @@ app.delete('/api/products/:id', (req, res) => {
 // ==========================================
 // 4. CLIENTS & SUPPLIERS & DEPOTS
 // ==========================================
-function generateUniqueClientPromoCode(clientName, clientsList = [], commerciauxList = []) {
-  const cleanWords = String(clientName || 'CLIENT')
+function collectAllUsedPromoCodes(extraLists = []) {
+  const used = new Set();
+  const addFrom = (arr) => {
+    (arr || []).forEach(x => {
+      const code = String((x && x.code_promo) || '').trim().toUpperCase();
+      if (code) used.add(code);
+    });
+  };
+  addFrom(DB.getClients());
+  addFrom(DB.getSuppliers());
+  addFrom(DB.getUsers());
+  addFrom(DB.getCommerciaux());
+  const comp = DB.getCompany();
+  if (comp && Array.isArray(comp.partners)) addFrom(comp.partners);
+  (extraLists || []).forEach(addFrom);
+  return used;
+}
+
+function generateUniqueClientPromoCode(entityName, clientsList = [], commerciauxList = []) {
+  const cleanWords = String(entityName || 'PARRAIN')
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toUpperCase()
     .replace(/[^A-Z0-9 ]/g, ' ')
     .split(/\s+/)
-    .filter(w => w.length >= 2 && !['SARL', 'ETS', 'STE', 'M', 'MR', 'MME', 'MLLE', 'INGENIEUR', 'CLIENT', 'CAMEROUN', 'CHANTIER', 'DE', 'DU', 'LA', 'LE', 'DES'].includes(w));
-  const baseWord = (cleanWords[0] || 'CLIENT').slice(0, 8);
+    .filter(w => w.length >= 2 && !['SARL', 'ETS', 'STE', 'M', 'MR', 'MME', 'MLLE', 'INGENIEUR', 'CLIENT', 'CAMEROUN', 'CHANTIER', 'DE', 'DU', 'LA', 'LE', 'DES', 'SA', 'SAS', 'LTD'].includes(w));
+  const baseWord = (cleanWords[0] || 'PARRAIN').slice(0, 8);
   const baseCode = `PAR-${baseWord}`;
-  const used = new Set([
-    ...(clientsList || []).map(c => String(c.code_promo || '').trim().toUpperCase()),
-    ...(commerciauxList || []).map(cm => String(cm.code_promo || '').trim().toUpperCase())
-  ].filter(Boolean));
+  const used = collectAllUsedPromoCodes([clientsList, commerciauxList]);
   let candidate = baseCode;
   let suffix = 2;
   while (used.has(candidate)) {
@@ -2405,6 +2436,42 @@ function ensureClientsHavePromoCodes() {
   return clients;
 }
 
+function ensureSuppliersHavePromoCodes() {
+  const suppliers = DB.getSuppliers();
+  const commerciaux = DB.getCommerciaux();
+  let changed = false;
+  suppliers.forEach(s => {
+    if (!s) return;
+    if (!s.code_promo || !String(s.code_promo).trim()) {
+      const linkedComm = commerciaux.find(cm => (cm.supplier_id && cm.supplier_id === s.id) || (s.commercial_id && cm.id === s.commercial_id));
+      s.code_promo = (linkedComm && linkedComm.code_promo)
+        ? linkedComm.code_promo
+        : generateUniqueClientPromoCode(s.name, suppliers, commerciaux);
+      changed = true;
+    }
+  });
+  if (changed) DB.saveSuppliers(suppliers);
+  return suppliers;
+}
+
+function ensureUsersHavePromoCodes() {
+  const users = DB.getUsers();
+  const commerciaux = DB.getCommerciaux();
+  let changed = false;
+  users.forEach(u => {
+    if (!u) return;
+    if (!u.code_promo || !String(u.code_promo).trim()) {
+      const linkedComm = commerciaux.find(cm => (cm.user_id && cm.user_id === u.id) || (u.commercial_id && cm.id === u.commercial_id));
+      u.code_promo = (linkedComm && linkedComm.code_promo)
+        ? linkedComm.code_promo
+        : generateUniqueClientPromoCode(u.name || u.username, users, commerciaux);
+      changed = true;
+    }
+  });
+  if (changed) DB.saveUsers(users);
+  return users;
+}
+
 function resolveCommercialOrClientByCode(rawCode, autoPromote = false) {
   const codeClean = String(rawCode || '').trim().toUpperCase();
   if (!codeClean) return null;
@@ -2413,41 +2480,107 @@ function resolveCommercialOrClientByCode(rawCode, autoPromote = false) {
   const comm = commerciaux.find(c => (c.code_promo || '').trim().toUpperCase() === codeClean && c.statut !== 'inactif');
   if (comm) return { commercial: comm, autoPromoted: false };
 
-  // Chercher parmi TOUS les clients (chaque client possède un code promo et peut agir en tant que commercial)
+  // 1. Chercher parmi TOUS les clients (chaque client possède un code promo et peut agir en tant que commercial)
   const clients = ensureClientsHavePromoCodes();
   const cliIdx = clients.findIndex(c =>
     c && !c.is_default && c.id !== 'CLI-001' &&
     String(c.code_promo || '').trim().toUpperCase() === codeClean
   );
-  if (cliIdx === -1) return null;
+  if (cliIdx !== -1) {
+    const client = clients[cliIdx];
+    const linked = commerciaux.find(c => (c.client_id && c.client_id === client.id) || (client.commercial_id && c.id === client.commercial_id));
+    if (linked && linked.statut !== 'inactif') return { commercial: linked, autoPromoted: false };
 
-  const client = clients[cliIdx];
-  const linked = commerciaux.find(c => (c.client_id && c.client_id === client.id) || (client.commercial_id && c.id === client.commercial_id));
-  if (linked && linked.statut !== 'inactif') return { commercial: linked, autoPromoted: false };
+    const virtualComm = {
+      id: "com_cli_" + client.id.replace(/[^A-Za-z0-9]/g, ''),
+      client_id: client.id,
+      type_apporteur: "CLIENT_PARRAIN",
+      name: client.name,
+      phone: client.phone || "",
+      profession: "Client Parrain / Apporteur",
+      code_promo: client.code_promo,
+      taux_commission: 0,
+      mode_commission: "PAR_ARTICLE",
+      statut: "actif",
+      notes: "Client actif avec code promo automatique (commission négociée par article).",
+      date_creation: new Date().toISOString()
+    };
 
-  const virtualComm = {
-    id: "com_cli_" + client.id.replace(/[^A-Za-z0-9]/g, ''),
-    client_id: client.id,
-    type_apporteur: "CLIENT_PARRAIN",
-    name: client.name,
-    phone: client.phone || "",
-    profession: "Client Parrain / Apporteur",
-    code_promo: client.code_promo,
-    taux_commission: 0,
-    mode_commission: "PAR_ARTICLE",
-    statut: "actif",
-    notes: "Client actif avec code promo automatique (commission négociée par article).",
-    date_creation: new Date().toISOString()
-  };
-
-  if (autoPromote) {
-    commerciaux.push(virtualComm);
-    DB.saveCommerciaux(commerciaux);
-    clients[cliIdx].commercial_id = virtualComm.id;
-    clients[cliIdx].is_commercial = true;
-    DB.saveClients(clients);
+    if (autoPromote) {
+      commerciaux.push(virtualComm);
+      DB.saveCommerciaux(commerciaux);
+      clients[cliIdx].commercial_id = virtualComm.id;
+      clients[cliIdx].is_commercial = true;
+      DB.saveClients(clients);
+    }
+    return { commercial: virtualComm, autoPromoted: autoPromote };
   }
-  return { commercial: virtualComm, autoPromoted: autoPromote };
+
+  // 2. Chercher parmi TOUS les fournisseurs / usines partenaires
+  const suppliers = ensureSuppliersHavePromoCodes();
+  const supIdx = suppliers.findIndex(s => s && String(s.code_promo || '').trim().toUpperCase() === codeClean);
+  if (supIdx !== -1) {
+    const supplier = suppliers[supIdx];
+    const linked = commerciaux.find(c => (c.supplier_id && c.supplier_id === supplier.id) || (supplier.commercial_id && c.id === supplier.commercial_id));
+    if (linked && linked.statut !== 'inactif') return { commercial: linked, autoPromoted: false };
+
+    const virtualComm = {
+      id: "com_sup_" + supplier.id.replace(/[^A-Za-z0-9]/g, ''),
+      supplier_id: supplier.id,
+      type_apporteur: "FOURNISSEUR_PARRAIN",
+      name: supplier.name,
+      phone: supplier.phone || "",
+      profession: "Fournisseur Partenaire / Apporteur",
+      code_promo: supplier.code_promo,
+      taux_commission: 0,
+      mode_commission: "PAR_ARTICLE",
+      statut: "actif",
+      notes: "Fournisseur partenaire avec code promo automatique (commission négociée par article).",
+      date_creation: new Date().toISOString()
+    };
+
+    if (autoPromote) {
+      commerciaux.push(virtualComm);
+      DB.saveCommerciaux(commerciaux);
+      suppliers[supIdx].commercial_id = virtualComm.id;
+      DB.saveSuppliers(suppliers);
+    }
+    return { commercial: virtualComm, autoPromoted: autoPromote };
+  }
+
+  // 3. Chercher parmi TOUS les utilisateurs / employés / directeurs / partenaires
+  const users = ensureUsersHavePromoCodes();
+  const usrIdx = users.findIndex(u => u && u.active !== false && String(u.code_promo || '').trim().toUpperCase() === codeClean);
+  if (usrIdx !== -1) {
+    const usr = users[usrIdx];
+    const linked = commerciaux.find(c => (c.user_id && c.user_id === usr.id) || (usr.commercial_id && c.id === usr.commercial_id));
+    if (linked && linked.statut !== 'inactif') return { commercial: linked, autoPromoted: false };
+
+    const virtualComm = {
+      id: "com_usr_" + usr.id.replace(/[^A-Za-z0-9]/g, ''),
+      user_id: usr.id,
+      type_apporteur: "EMPLOYE_PARRAIN",
+      name: usr.name,
+      phone: usr.phone || "",
+      profession: usr.roleLabel || buildRoleLabel(getUserRoles(usr)) || "Équipe / Apporteur",
+      code_promo: usr.code_promo,
+      taux_commission: 0,
+      mode_commission: "PAR_ARTICLE",
+      statut: "actif",
+      notes: "Membre de l'équipe / utilisateur avec code promo automatique (commission négociée par article).",
+      date_creation: new Date().toISOString()
+    };
+
+    if (autoPromote) {
+      commerciaux.push(virtualComm);
+      DB.saveCommerciaux(commerciaux);
+      users[usrIdx].commercial_id = virtualComm.id;
+      DB.saveUsers(users);
+    }
+    return { commercial: virtualComm, autoPromoted: autoPromote };
+  }
+
+  return null;
 }
 
 app.get('/api/clients', (req, res) => {
@@ -2863,7 +2996,7 @@ app.post('/api/clients/:id/promote-commercial', (req, res) => {
 });
 
 app.get('/api/suppliers', (req, res) => {
-  res.json({ success: true, suppliers: DB.getSuppliers() });
+  res.json({ success: true, suppliers: ensureSuppliersHavePromoCodes() });
 });
 
 app.post('/api/suppliers', (req, res) => {
@@ -2898,6 +3031,7 @@ app.post('/api/suppliers', (req, res) => {
     city: (req.body.city || 'Douala').trim(),
     category: (req.body.category || 'Matériaux de construction').trim(),
     contribuable: contribuable,
+    code_promo: generateUniqueClientPromoCode(name, suppliers),
     created_at: new Date().toISOString(),
     created_by: authUser ? authUser.name : "Système"
   };
@@ -7276,7 +7410,7 @@ app.get('/api/accounting/partners', (req, res) => {
   }
   const company = DB.getCompany();
   const entries = DB.getAccountingEntries().filter(e => e.statut !== 'ANNULE');
-  const users = DB.getUsers();
+  const users = ensureUsersHavePromoCodes();
   const partners = getCompanyPartners(company);
   const capital_social = Number(company.capital_social_fcfa) || 5000000;
   const eur_rate = Number(company.eur_rate) || 655.957;
@@ -7335,11 +7469,13 @@ app.get('/api/accounting/partners', (req, res) => {
         id: linkedUserObj.id,
         username: linkedUserObj.username,
         name: linkedUserObj.name,
+        code_promo: linkedUserObj.code_promo || '',
         role: getPrimaryRole(linkedRoles) || '',
         roles: linkedRoles,
         active: linkedUserObj.active !== false,
         can_login: linkedUserObj.active !== false && linkedRoles.length > 0
       } : null,
+      code_promo: (linkedUserObj && linkedUserObj.code_promo) || p.code_promo || '',
       capital_souscrit_fcfa: Math.round(capital_social * ((Number(p.share_percent) || 0) / 100)),
       total_apports_cca_fcfa: total_apports_cca,
       total_depenses_directes_fcfa: total_depenses_directes,
@@ -8166,7 +8302,42 @@ app.get('/api/commerciaux', (req, res) => {
     };
   });
 
-  res.json({ success: true, commerciaux: enriched });
+  // Répertoire unifié de tous les codes promo (commerciaux, clients, fournisseurs, employés/utilisateurs) pour le POS
+  let promo_directory = [];
+  if (!isCommercial) {
+    const seenCodes = new Set();
+    const pushEntry = (item) => {
+      const code = String((item && item.code_promo) || '').trim().toUpperCase();
+      if (!code || seenCodes.has(code)) return;
+      seenCodes.add(code);
+      promo_directory.push({ ...item, code_promo: code });
+    };
+    enriched.filter(c => c.statut !== 'inactif').forEach(c => pushEntry({
+      entity_type: c.type_apporteur === 'CLIENT_PARRAIN' ? 'client' : (c.type_apporteur === 'FOURNISSEUR_PARRAIN' ? 'supplier' : (c.type_apporteur === 'EMPLOYE_PARRAIN' ? 'user' : 'commercial')),
+      id: c.id,
+      client_id: c.client_id || null,
+      supplier_id: c.supplier_id || null,
+      user_id: c.user_id || null,
+      name: c.name,
+      phone: c.phone || '',
+      label: c.profession || 'Commercial',
+      code_promo: c.code_promo
+    }));
+    ensureClientsHavePromoCodes().forEach(c => {
+      if (!c || c.is_default || c.id === 'CLI-001') return;
+      pushEntry({ entity_type: 'client', id: c.id, client_id: c.id, name: c.name, phone: c.phone || '', label: 'Client', code_promo: c.code_promo });
+    });
+    ensureSuppliersHavePromoCodes().forEach(s => {
+      if (!s) return;
+      pushEntry({ entity_type: 'supplier', id: s.id, supplier_id: s.id, name: s.name, phone: s.phone || '', label: s.category || 'Fournisseur', code_promo: s.code_promo });
+    });
+    ensureUsersHavePromoCodes().forEach(u => {
+      if (!u || u.active === false) return;
+      pushEntry({ entity_type: 'user', id: u.id, user_id: u.id, name: u.name, phone: u.phone || '', label: u.roleLabel || buildRoleLabel(getUserRoles(u)) || 'Équipe', code_promo: u.code_promo });
+    });
+  }
+
+  res.json({ success: true, commerciaux: enriched, promo_directory });
 });
 
 app.get('/api/commerciaux/check-code/:code', (req, res) => {

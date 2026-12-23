@@ -829,7 +829,7 @@ function pushAppPath(path, replace = false) {
 }
 
 function isDetailPath(pathname = window.location.pathname) {
-  return /^\/(client|fournisseur|commercial|article|vente)\/[^/]+/i.test(String(pathname || ''));
+  return /^\/(client|fournisseur|commercial|article|vente|utilisateur)\/[^/]+/i.test(String(pathname || ''));
 }
 
 function scrollToLandingSection(sectionId, pushUrl = true) {
@@ -2956,7 +2956,7 @@ function renderUserLink(userIdOrObj, fallbackName = '-', optionalCode = '') {
     ? `<span class="status-pill blue" style="font-family:monospace; font-size:10px; padding:1px 5px; margin-right:4px;">${escapeDialogHtml(code)}</span>`
     : '';
   if (!found) return `${codeHtml}<span>${escapeDialogHtml(displayName)}</span>`;
-  return `${codeHtml}<a href="/parametres-utilisateurs" class="entity-inline-link" onclick="event.stopPropagation(); openUserDetailModal('${escapeDialogHtml(found.id)}'); return false;" title="Consulter le profil de ${escapeDialogHtml(found.name)}">${escapeDialogHtml(displayName)}</a>`;
+  return `${codeHtml}<a href="/utilisateur/${encodeURIComponent(found.id)}" class="entity-inline-link" onclick="event.stopPropagation(); navigateTo('user-detail', { id: '${escapeDialogHtml(found.id)}' }); return false;" title="Ouvrir la fiche profil & parrainage de ${escapeDialogHtml(found.name)}">${escapeDialogHtml(displayName)}</a>`;
 }
 
 function getItemUnitPurchaseCost(it, prodOverride = null) {
@@ -3130,8 +3130,10 @@ function openProductDetailPage(productId, pushHash = true) {
   // Afficher l'onglet Gestion des stocks sans masquer la vue détail
   switchTab('tab-stock', true);
 
+  const stockHeader = document.getElementById('stockListScreenHeader');
   const listWrap = document.getElementById('viewStockListContainer');
   const detailView = document.getElementById('viewStockProductDetail');
+  if (stockHeader) stockHeader.style.display = 'none';
   if (listWrap) listWrap.style.display = 'none';
   if (detailView) detailView.style.display = 'flex';
 
@@ -3175,8 +3177,12 @@ function openProductDetailPage(productId, pushHash = true) {
       : '<i class="fa-solid fa-box-archive"></i> Archiver';
   }
   document.getElementById('pageProductDetailCode').innerText = prod.code || prod.id;
+  const infoNameEl = document.getElementById('pageProductInfoName');
+  if (infoNameEl) infoNameEl.innerText = prod.name || '-';
+  const infoCodeEl = document.getElementById('pageProductInfoCode');
+  if (infoCodeEl) infoCodeEl.innerText = prod.code || prod.id;
   document.getElementById('pageProductDetailBarcode').innerText = prod.barcode || prod.code || '-';
-  document.getElementById('pageProductDetailFormat').innerText = prod.format || prod.epaisseur || 'Standard';
+  document.getElementById('pageProductDetailFormat').innerText = `${prod.format || prod.epaisseur || 'Standard'}${isTile ? ` (${formatM2Value(m2Factor)} m² / carton)` : ''}`;
   const originEl = document.getElementById('pageProductDetailOrigin');
   const linkedSupIds = getProductSupplierIds(prod);
   const linkedSuppliers = linkedSupIds
@@ -3210,24 +3216,27 @@ function openProductDetailPage(productId, pushHash = true) {
   }
 
   const stockEl = document.getElementById('pageProductStockDisplay');
+  const stockWrap = document.getElementById('pageProductStockWrap');
+  const isLowStock = (stockMin > 0 && stockQty <= stockMin) || stockQty <= 0;
   if (stockEl) {
     const m2Hint = (isTile && stockQty > 0) ? ` (${formatM2Value(stockQty * m2Factor)} m²)` : '';
     stockEl.innerText = (stockQty > 0 || stockMin > 0) ? `${stockQty} ${prod.unite_stock || ''}${m2Hint}`.trim() : 'À renseigner';
-    stockEl.style.color = (stockMin > 0 && stockQty <= stockMin) ? '#dc2626' : '#059669';
+    stockEl.style.color = '';
   }
+  if (stockWrap) stockWrap.classList.toggle('has-due', isLowStock && (stockQty > 0 || stockMin > 0));
   document.getElementById('pageProductMinStockDisplay').innerText = stockMin > 0 ? `${stockMin} ${prod.unite_stock || ''}`.trim() : '—';
-  document.getElementById('pageProductBuyPriceDisplay').innerText = buyPrice > 0 ? `${buyPrice.toLocaleString()} FCFA${unitSuffix}` : '—';
+  document.getElementById('pageProductBuyPriceDisplay').innerText = buyPrice > 0 ? `${buyPrice.toLocaleString()} F${unitSuffix}` : '—';
 
   const marginDetail = detailTtc > 0 ? Math.round(detailTtc - buyPrice) : 0;
   const pctDetail = (buyPrice > 0 && detailTtc > 0) ? Math.round((marginDetail / buyPrice) * 100) : 0;
   document.getElementById('pageProductDetailPriceDisplay').innerText = detailTtc > 0
-    ? `${detailTtc.toLocaleString()} F${unitSuffix}${buyPrice > 0 ? ` (+${marginDetail.toLocaleString()} F${unitSuffix} / ${pctDetail}%)` : ''}${isTile ? ` • 1 ctn = ${Math.round(detailTtc * m2Factor).toLocaleString()} F` : ''}`
+    ? `${detailTtc.toLocaleString()} F${unitSuffix}${buyPrice > 0 ? ` (+${pctDetail}%)` : ''}`
     : '—';
 
   const marginGros = grosTtc > 0 ? Math.round(grosTtc - buyPrice) : 0;
   const pctGros = (buyPrice > 0 && grosTtc > 0) ? Math.round((marginGros / buyPrice) * 100) : 0;
   document.getElementById('pageProductGrosPriceDisplay').innerText = grosTtc > 0
-    ? `${grosTtc.toLocaleString()} F${unitSuffix}${buyPrice > 0 ? ` (+${marginGros.toLocaleString()} F${unitSuffix} / ${pctGros}%)` : ''}${isTile ? ` • 1 ctn = ${Math.round(grosTtc * m2Factor).toLocaleString()} F` : ''}`
+    ? `${grosTtc.toLocaleString()} F${unitSuffix}${buyPrice > 0 ? ` (+${pctGros}%)` : ''}`
     : '—';
 
   document.getElementById('pageProductValueDisplay').innerText = stockVal > 0 ? `${stockVal.toLocaleString()} FCFA` : '—';
@@ -3841,6 +3850,7 @@ function hasPermission(permKey, user = currentUser) {
 
 function canAccessTab(tabId) {
   if (!currentUser) return false;
+  if (tabId === 'tab-user-detail') return true;
   if (isPlatformAdminUser()) return true;
   if (tabId === 'tab-settings-permissions') return false;
   if (tabId === 'tab-commerciaux') return true;
@@ -4072,7 +4082,8 @@ function switchTab(tabId, preserveSubView = false) {
     'tab-settings-referentiels': '📋 Listes, Dépôts & Référentiels',
     'tab-settings-categories': '📦 Catégories de Matériaux',
     'tab-settings-users': '👥 Comptes Utilisateurs & Rôles',
-    'tab-settings-permissions': '🔐 Droits d\'Accès par Rôle'
+    'tab-settings-permissions': '🔐 Droits d\'Accès par Rôle',
+    'tab-user-detail': '👤 Fiche Profil & Parrainage'
   };
   document.getElementById('topBarTitle').innerText = titles[tabId] || getCompanyDisplayName();
 
@@ -4090,8 +4101,10 @@ function switchTab(tabId, preserveSubView = false) {
   if (tabId === 'tab-whatsapp') refreshWhatsappHub();
   if (tabId === 'tab-stock') {
     if (!preserveSubView) {
+      const stockHeader = document.getElementById('stockListScreenHeader');
       const listWrap = document.getElementById('viewStockListContainer');
       const detailView = document.getElementById('viewStockProductDetail');
+      if (stockHeader) stockHeader.style.display = 'flex';
       if (listWrap) listWrap.style.display = 'block';
       if (detailView) detailView.style.display = 'none';
     }
@@ -4112,10 +4125,14 @@ function switchTab(tabId, preserveSubView = false) {
   if (tabId === 'tab-caisse') loadDailyCash();
   if (tabId === 'tab-partners') { loadClients(); loadClientCredits(); }
   if (tabId === 'tab-suppliers') {
-    const listView = document.getElementById('viewPartnersSuppliers');
-    const detailView = document.getElementById('viewPartnersSupplierDetail');
-    if (listView) listView.style.display = 'block';
-    if (detailView) detailView.style.display = 'none';
+    if (!preserveSubView) {
+      const supHeader = document.getElementById('suppliersListScreenHeader');
+      const listView = document.getElementById('viewPartnersSuppliers');
+      const detailView = document.getElementById('viewPartnersSupplierDetail');
+      if (supHeader) supHeader.style.display = 'flex';
+      if (listView) listView.style.display = 'block';
+      if (detailView) detailView.style.display = 'none';
+    }
     loadSuppliers();
   }
   if (tabId === 'tab-actionnariat') loadActionnariatTab();
@@ -4291,12 +4308,12 @@ function updateUserSelectDropdowns() {
       : (currentUser.roleLabel || '');
   }
 
-  // Bannière commerciale dans le popover si profil commercial réel
+  // Bannière code parrainage personnel (chaque utilisateur est commercial / apporteur)
   const commBanner = document.getElementById('popoverCommercialCard');
   const commCode = document.getElementById('popoverCommCode');
-  if (currentUser.role === 'commercial' && !isPreviewingRole()) {
+  if (currentUser && currentUser.code_promo) {
     if (commBanner) commBanner.style.display = 'block';
-    if (commCode) commCode.innerText = currentUser.code_promo || 'PROMO';
+    if (commCode) commCode.innerText = currentUser.code_promo;
   } else {
     if (commBanner) commBanner.style.display = 'none';
   }
@@ -4905,7 +4922,7 @@ function renderUsersManagementSection() {
     return `
       <tr class="user-row-clickable" ondblclick="openUserDetailModal('${u.id}')" title="Double-cliquez pour consulter le profil complet">
         <td>
-          <strong>${escapeDialogHtml(u.name)}</strong>
+          <a href="/utilisateur/${encodeURIComponent(u.id)}" class="entity-inline-link" onclick="event.stopPropagation(); navigateTo('user-detail', { id: '${escapeHtmlAttr(u.id)}' }); return false;">${escapeDialogHtml(u.name)}</a>
           <span class="status-pill blue" style="font-family:monospace; font-size:10.5px; margin-left:5px; padding:1px 6px;" title="Code / Acronyme imprimé sur les reçus">${escapeDialogHtml(u.acronym || computeClientUserAcronym(u.name))}</span>
           ${u.email ? `<br><small style="color:#2563eb;"><i class="fa-solid fa-envelope"></i> ${escapeDialogHtml(u.email)}</small>` : ''}
           ${u.phone ? `<br><small style="color:#64748b;"><i class="fa-solid fa-phone"></i> ${escapeDialogHtml(u.phone)}</small>` : ''}
@@ -4966,19 +4983,35 @@ function describeUserRolesAccess(roles) {
   return "Accès standard.";
 }
 
-function openUserDetailModal(userId) {
-  const u = (usersList || []).find(it => it.id === userId);
-  if (!u) return;
+let activeDetailUserId = null;
 
-  const modal = document.getElementById('modalUserProfileDetail');
-  const titleEl = document.getElementById('userDetailModalTitle');
-  const bodyEl = document.getElementById('userDetailModalBody');
-  const footerEl = document.getElementById('userDetailModalFooter');
-  if (!modal || !bodyEl) return;
+function openMyUserDetailPage() {
+  const popover = document.getElementById('profileDropdownPopover');
+  if (popover) popover.style.display = 'none';
+  const chevron = document.getElementById('topbarAvatarChevron');
+  if (chevron) chevron.style.transform = 'rotate(0deg)';
+  if (currentUser && currentUser.id) {
+    navigateTo('user-detail', { id: currentUser.id });
+  }
+}
+
+function openUserDetailModal(userId) {
+  openUserDetailPage(userId, true);
+}
+
+function openUserDetailPage(userId, pushHash = true) {
+  const allKnown = Array.isArray(usersList) ? usersList : [];
+  let u = allKnown.find(it => it.id === userId);
+  if (!u && currentUser && currentUser.id === userId) u = currentUser;
+  if (!u) {
+    showAppToast("Profil introuvable", "Impossible de charger la fiche de cet utilisateur.", "warning");
+    return;
+  }
+
+  activeDetailUserId = u.id;
+  switchTab('tab-user-detail', true);
 
   const uRoles = getUserRolesArray(u);
-  const meta = getRoleDisplayMeta(u.role);
-  const initials = (u.name || 'U').split(' ').filter(Boolean).map(p => p[0]).slice(0, 2).join('').toUpperCase();
   const partnersAll = (partnersAccountingData && partnersAccountingData.partners)
     ? partnersAccountingData.partners
     : ((companySettings && Array.isArray(companySettings.partners)) ? companySettings.partners : []);
@@ -4986,109 +5019,156 @@ function openUserDetailModal(userId) {
 
   const isSuperAdmin = isPlatformAdminUser();
   const isSelf = currentUser && u.id === currentUser.id;
-  const canManage = isSuperAdmin || uRoles.every(r => ['directeur', 'employe', 'commercial'].includes(r));
-  const safeName = String(u.name || '').replace(/'/g, "\\'");
+  const canManage = isPartnerOrHigherUser() && (isSuperAdmin || uRoles.every(r => ['directeur', 'employe', 'commercial'].includes(r)));
 
-  const formatDate = (iso) => {
-    if (!iso) return 'Non renseignée';
+  const setT = (id, v) => { const el = document.getElementById(id); if (el) el.innerText = v; };
+  setT('pageUserDetailName', u.name || 'Utilisateur');
+  setT('pageUserDetailRole', u.roleLabel || uRoles.map(r => getRoleDisplayMeta(r).label).join(' • ') || 'Utilisateur');
+  setT('pageUserDetailId', u.id);
+
+  const stEl = document.getElementById('pageUserDetailStatus');
+  if (stEl) {
+    stEl.className = `status-pill ${u.active !== false ? 'green' : 'red'}`;
+    stEl.innerText = u.active !== false ? (isSelf ? 'Actif • Vous' : 'Actif') : 'Désactivé';
+  }
+
+  setT('pageUserInfoFullName', u.name || '—');
+  setT('pageUserInfoUsername', '@' + (u.username || '—'));
+  const rolesEl = document.getElementById('pageUserInfoRoles');
+  if (rolesEl) rolesEl.innerHTML = renderRoleBadgesHtml(u);
+  setT('pageUserInfoAcronym', u.acronym || computeClientUserAcronym(u.name || 'OP'));
+  setT('pageUserInfoPhone', u.phone || '—');
+  const emailEl = document.getElementById('pageUserInfoEmail');
+  if (emailEl) {
+    emailEl.innerHTML = u.email ? `<a href="mailto:${escapeHtmlAttr(u.email)}" style="color:#2563eb;">${escapeDialogHtml(u.email)}</a>` : '—';
+  }
+
+  const promoCode = u.code_promo || '';
+  setT('pageUserPromoCodeDisplay', promoCode || '—');
+  const copyBtn = document.getElementById('btnCopyUserPromo');
+  if (copyBtn) copyBtn.style.display = promoCode ? 'inline-flex' : 'none';
+
+  const metaParts = [];
+  if (u.last_login_at) {
     try {
-      return new Date(iso).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-    } catch (_) {
-      return iso;
+      metaParts.push('Dernière connexion : ' + new Date(u.last_login_at).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }));
+    } catch (_) {}
+  } else {
+    metaParts.push('Jamais connecté');
+  }
+  if (linkedPartner) {
+    metaParts.push(`Actionnaire : ${linkedPartner.name} (${Number(linkedPartner.share_percent || 0)}%)`);
+  }
+  if (isSuperAdmin && u.pin) {
+    metaParts.push(`PIN : ${u.pin}`);
+  }
+  setT('pageUserInfoMeta', metaParts.join(' • '));
+
+  // Stats de ventes enregistrées par cet utilisateur
+  const recordedSales = (completedSalesList || []).filter(s =>
+    (s.vendeur_id && s.vendeur_id === u.id) ||
+    (s.caissier_id && s.caissier_id === u.id) ||
+    (!s.vendeur_id && s.vendeur_name && u.name && s.vendeur_name.toLowerCase() === u.name.toLowerCase())
+  ).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+
+  // Stats parrainage / commissions de cet utilisateur
+  const refStats = computeEntityReferralStats({
+    code_promo: promoCode,
+    user_id: u.id,
+    commercial_id: u.commercial_id || null
+  });
+
+  setT('pageUserSalesCountDisplay', `${recordedSales.length}`);
+  setT('pageUserRefCountDisplay', `${refStats.salesCount}`);
+  setT('pageUserCommTotalDisplay', `${Math.round(refStats.totalComm).toLocaleString()} FCFA`);
+  setT('pageUserCommDueDisplay', `${Math.round(refStats.dueComm).toLocaleString()} FCFA`);
+  const dueWrap = document.getElementById('pageUserCommDueWrap');
+  if (dueWrap) dueWrap.classList.toggle('has-due', refStats.dueComm > 0);
+
+  // Bloc Parrainage & Commissions
+  renderEntityReferralSection('userReferralSectionMount', {
+    code_promo: promoCode,
+    name: u.name,
+    phone: u.phone || '',
+    profession: u.roleLabel || 'Équipe / Parrain',
+    user_id: u.id,
+    commercial_id: u.commercial_id || null
+  });
+
+  // Bloc Ventes enregistrées par cet utilisateur
+  const cardRec = document.getElementById('cardPageUserRecordedSales');
+  const cntRec = document.getElementById('pageUserRecordedSalesCounter');
+  const tbodyRec = document.getElementById('tbodyPageUserRecordedSales');
+  if (cntRec) cntRec.innerText = `${recordedSales.length} vente(s)`;
+  if (cardRec) cardRec.style.display = (recordedSales.length > 0 || !uRoles.includes('commercial')) ? 'block' : 'none';
+  if (tbodyRec) {
+    if (recordedSales.length === 0) {
+      tbodyRec.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:16px; color:#64748b;">Aucune vente enregistrée par cet utilisateur.</td></tr>';
+    } else {
+      tbodyRec.innerHTML = recordedSales.slice(0, 40).map(s => {
+        const fin = computeSaleFinancialsClient(s);
+        return `
+          <tr class="clickable-detail-row" ondblclick="navigateTo('sale-detail', { id: '${escapeHtmlAttr(s.id)}' })">
+            <td>${renderSaleLink(s, s.invoice_number)}</td>
+            <td><small>${s.date ? new Date(s.date).toLocaleDateString('fr-FR') : '-'}</small></td>
+            <td>${renderClientLink(s.client, s.client ? s.client.name : 'Client Comptoir')}</td>
+            <td style="text-align:right; font-weight:600;">${fin.totalVente.toLocaleString()} FCFA</td>
+            <td style="text-align:center;"><span class="status-pill ${fin.resteClient > 0 ? 'amber' : 'green'}">${fin.resteClient > 0 ? 'Partiel' : 'Soldé'}</span></td>
+          </tr>
+        `;
+      }).join('');
     }
-  };
-
-  if (titleEl) {
-    titleEl.innerHTML = `<i class="fa-solid fa-id-badge text-primary"></i> Fiche Profil — ${escapeDialogHtml(u.name)}`;
   }
 
-  bodyEl.innerHTML = `
-    <div class="user-detail-hero">
-      <div class="popover-avatar-lg ${meta.avatarClass}" style="width:56px; height:56px; font-size:20px; flex-shrink:0;">
-        ${escapeDialogHtml(initials)}
-      </div>
-      <div style="flex:1; min-width:180px;">
-        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-          <h3 style="margin:0; font-size:17px; color:#1e3a8a;">${escapeDialogHtml(u.name)}</h3>
-          <span class="status-pill ${u.active !== false ? 'green' : 'red'}">${u.active !== false ? 'Compte Actif' : 'Compte Désactivé'}</span>
-          ${isSelf ? '<span class="status-pill blue">Votre compte</span>' : ''}
-        </div>
-        <div style="font-size:12.5px; color:#475569; margin-top:4px;">
-          Identifiant : <code style="font-weight:700; color:#0f172a;">@${escapeDialogHtml(u.username || '-')}</code>
-          ${u.roleLabel ? ` • <span>${escapeDialogHtml(u.roleLabel)}</span>` : ''}
-        </div>
-        <div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:8px;">
-          ${renderRoleBadgesHtml(u)}
-        </div>
-      </div>
-    </div>
+  // Boutons conditionnels
+  const setDisp = (id, show) => { const el = document.getElementById(id); if (el) el.style.display = show ? 'inline-flex' : 'none'; };
+  setDisp('btnPageUserCardShortcut', Boolean(promoCode));
+  setDisp('btnPageUserEditTop', canManage);
+  setDisp('btnPageUserEditShortcut', canManage);
+  setDisp('btnPageUserResetLinkShortcut', canManage);
+  setDisp('btnPageUserRevokeShortcut', canManage && !isSelf);
 
-    <div class="user-detail-grid">
-      <div class="user-detail-item">
-        <div class="user-detail-label"><i class="fa-solid fa-envelope text-primary"></i> Adresse e-mail</div>
-        <div class="user-detail-value">${u.email ? escapeDialogHtml(u.email) : '<span style="color:#94a3b8; font-weight:500;">Non renseignée</span>'}</div>
-      </div>
-      <div class="user-detail-item">
-        <div class="user-detail-label"><i class="fa-solid fa-phone text-success"></i> Téléphone / WhatsApp</div>
-        <div class="user-detail-value">${u.phone ? escapeDialogHtml(u.phone) : '<span style="color:#94a3b8; font-weight:500;">Non renseigné</span>'}</div>
-      </div>
-      <div class="user-detail-item">
-        <div class="user-detail-label"><i class="fa-solid fa-tag text-primary"></i> Code / Acronyme (Reçu client)</div>
-        <div class="user-detail-value" style="font-family:monospace; font-weight:800; color:#1e3a8a;">${escapeDialogHtml(u.acronym || computeClientUserAcronym(u.name))}</div>
-      </div>
-      <div class="user-detail-item">
-        <div class="user-detail-label"><i class="fa-solid fa-hashtag text-warning"></i> Code PIN (Caisse)</div>
-        <div class="user-detail-value" style="font-family:monospace; letter-spacing:2px;">${u.pin ? escapeDialogHtml(u.pin) : '••••'}</div>
-      </div>
-      <div class="user-detail-item">
-        <div class="user-detail-label"><i class="fa-solid fa-fingerprint text-primary"></i> ID Technique</div>
-        <div class="user-detail-value" style="font-family:monospace; font-size:12px;">${escapeDialogHtml(u.id)}</div>
-      </div>
-      ${linkedPartner ? `
-        <div class="user-detail-item" style="background:#eff6ff; border-color:#bfdbfe;">
-          <div class="user-detail-label" style="color:#1e40af;"><i class="fa-solid fa-handshake"></i> Actionnaire / Partenaire Lié</div>
-          <div class="user-detail-value" style="color:#1e3a8a;">
-            ${escapeDialogHtml(linkedPartner.name)} — <strong>${Number(linkedPartner.share_percent || 0)}%</strong> des parts
-          </div>
-        </div>
-      ` : ''}
-      ${u.code_promo ? `
-        <div class="user-detail-item" style="background:#fffbeb; border-color:#fde68a;">
-          <div class="user-detail-label" style="color:#b45309;"><i class="fa-solid fa-ticket"></i> Code Promo Commercial</div>
-          <div class="user-detail-value" style="font-family:monospace; color:#92400e;">${escapeDialogHtml(u.code_promo)}</div>
-        </div>
-      ` : ''}
-      ${(u.created_at || u.updated_at) ? `
-        <div class="user-detail-item">
-          <div class="user-detail-label"><i class="fa-solid fa-clock"></i> Historique du compte</div>
-          <div style="font-size:12px; color:#334155; line-height:1.45;">
-            ${u.created_at ? `<div>Créé le : <strong>${formatDate(u.created_at)}</strong></div>` : ''}
-            ${u.updated_at ? `<div>Modifié le : <strong>${formatDate(u.updated_at)}</strong></div>` : ''}
-          </div>
-        </div>
-      ` : ''}
-    </div>
-
-    <div style="padding:12px 14px; border-radius:12px; background:#f0fdf4; border:1px solid #bbf7d0; font-size:12.5px; color:#166534; line-height:1.45;">
-      <strong><i class="fa-solid fa-shield-halved"></i> Périmètre d'accès :</strong> ${escapeDialogHtml(describeUserRolesAccess(uRoles))}
-    </div>
-  `;
-
-  if (footerEl) {
-    footerEl.innerHTML = `
-      <button type="button" class="btn btn-secondary" onclick="closeUserDetailModal()">Fermer</button>
-      ${canManage ? `
-        <button type="button" class="btn btn-outline-primary" onclick="closeUserDetailModal(); resetUserPassword('${u.id}', '${safeName}')">
-          <i class="fa-solid fa-key"></i> Réinitialiser MDP
-        </button>
-        <button type="button" class="btn btn-primary" onclick="closeUserDetailModal(); startEditUser('${u.id}')">
-          <i class="fa-solid fa-pen"></i> Modifier ce compte
-        </button>
-      ` : ''}
-    `;
+  if (pushHash) {
+    pushAppPath(`/utilisateur/${encodeURIComponent(u.id)}`);
   }
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
 
-  modal.style.display = 'flex';
+function goBackFromUserDetail() {
+  if (window.history.length > 1) {
+    window.history.back();
+  } else if (canAccessTab('tab-settings-users')) {
+    navigateTo('parametres-utilisateurs');
+  } else {
+    navigateTo('caisse');
+  }
+}
+
+function editActiveUserFromDetail() {
+  if (!activeDetailUserId) return;
+  navigateTo('parametres-utilisateurs');
+  setTimeout(() => startEditUser(activeDetailUserId), 80);
+}
+
+function openUserCommercialCardFromDetail() {
+  const allKnown = Array.isArray(usersList) ? usersList : [];
+  const u = allKnown.find(it => it.id === activeDetailUserId) || (currentUser && currentUser.id === activeDetailUserId ? currentUser : null);
+  if (!u || !u.code_promo) return;
+  openBusinessCardModal({
+    name: u.name,
+    phone: u.phone || '',
+    profession: u.roleLabel || 'Équipe / Parrain',
+    code_promo: u.code_promo
+  });
+}
+
+function resetLinkActiveUserFromDetail() {
+  if (activeDetailUserId) openGenerateUserResetLinkModal(activeDetailUserId);
+}
+
+function revokeActiveUserFromDetail() {
+  const u = (usersList || []).find(it => it.id === activeDetailUserId);
+  if (u) revokeUserSessions(u.id, u.name);
 }
 
 function closeUserDetailModal() {
@@ -5581,6 +5661,7 @@ function buildCleanRoutePath(route, params = {}) {
   if (route === 'parametres-listes' || route === 'tab-settings-referentiels') return '/parametres-listes';
   if (route === 'parametres-categories' || route === 'tab-settings-categories') return '/parametres-categories';
   if (route === 'parametres-utilisateurs' || route === 'tab-settings-users') return '/parametres-utilisateurs';
+  if (route === 'user-detail') return `/utilisateur/${safeId(params.id || activeDetailUserId || '')}`;
   if (route === 'parametres-droits' || route === 'tab-settings-permissions') return '/parametres-droits';
   return '/' + String(route || '').replace(/^\/+/, '');
 }
@@ -5629,6 +5710,7 @@ function parseCurrentAppRoute() {
   if (head === 'commercial' && tailId) return { routePart: 'commercial-detail', params: { ...params, id: tailId } };
   if (head === 'article' && tailId) return { routePart: 'article-detail', params: { ...params, id: tailId } };
   if (head === 'vente' && tailId) return { routePart: 'sale-detail', params: { ...params, id: tailId } };
+  if (head === 'utilisateur' && tailId) return { routePart: 'user-detail', params: { ...params, id: tailId } };
 
   return { routePart: head, params };
 }
@@ -5817,6 +5899,16 @@ function handleAppRouting() {
     case 'parametres-utilisateurs':
     case 'tab-settings-users':
       switchTab('tab-settings-users');
+      break;
+
+    case 'user-detail':
+      if (params.id) {
+        openUserDetailPage(params.id, false);
+      } else if (currentUser && currentUser.id) {
+        openUserDetailPage(currentUser.id, false);
+      } else {
+        navigateTo('parametres-utilisateurs');
+      }
       break;
 
     case 'parametres-droits':
@@ -6151,7 +6243,10 @@ function renderSuppliersTable(list) {
     tr.innerHTML = `
       <td>
         ${renderSupplierLink(s, s.name)}
-        <div style="margin-top:3px;"><span class="status-pill gray" style="font-size:10px; padding:1px 6px;"><i class="fa-solid fa-cubes"></i> ${linkedCount} article(s) lié(s)</span></div>
+        <div style="margin-top:3px; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+          <span class="status-pill gray" style="font-size:10px; padding:1px 6px;"><i class="fa-solid fa-cubes"></i> ${linkedCount} article(s) lié(s)</span>
+          ${s.code_promo ? `<code style="font-size:10px; background:#f1f5f9; color:#334155; padding:1px 5px; border-radius:4px;">${escapeDialogHtml(s.code_promo)}</code>` : ''}
+        </div>
       </td>
       <td><span class="status-pill blue">${s.category || 'Matériaux'}</span></td>
       <td><i class="fa-solid fa-phone text-muted"></i> ${s.phone || '-'} <br><small style="color:#64748b;">${s.city || 'Douala'}</small></td>
@@ -7285,25 +7380,49 @@ function onPosClientChanged() {
 function buildPromoPickerOptionsHtml(excludeBuyerId = '') {
   const seenCodes = new Set();
   const commOpts = [];
+  const cliOpts = [];
+  const supOpts = [];
+  const usrOpts = [];
+
+  const pushOpt = (arr, code, name, phone, suffix = '') => {
+    const clean = String(code || '').trim().toUpperCase();
+    if (!clean || seenCodes.has(clean)) return;
+    seenCodes.add(clean);
+    const label = `${escapeDialogHtml(name)}${phone ? ' — ' + escapeDialogHtml(phone) : ''}${suffix ? ' (' + escapeDialogHtml(suffix) + ')' : ''} [${escapeDialogHtml(clean)}]`;
+    arr.push(`<option value="${escapeHtmlAttr(clean)}">${label}</option>`);
+  };
+
   (commerciauxList || []).forEach(cm => {
     if (!cm || cm.statut === 'inactif' || !cm.code_promo) return;
     if (excludeBuyerId && (cm.client_id === excludeBuyerId || ('COM:' + cm.id) === excludeBuyerId)) return;
-    const code = String(cm.code_promo).trim().toUpperCase();
-    seenCodes.add(code);
-    commOpts.push(`<option value="${escapeHtmlAttr(code)}">${escapeDialogHtml(cm.name)}${cm.phone ? ' — ' + escapeDialogHtml(cm.phone) : ''} [${escapeDialogHtml(code)}]</option>`);
+    pushOpt(commOpts, cm.code_promo, cm.name, cm.phone);
   });
-  const cliOpts = [];
   (clientsList || []).forEach(c => {
     if (!c || c.is_default || c.id === 'CLI-001' || c.id === excludeBuyerId || !c.code_promo) return;
-    const code = String(c.code_promo).trim().toUpperCase();
-    if (seenCodes.has(code)) return;
-    seenCodes.add(code);
-    cliOpts.push(`<option value="${escapeHtmlAttr(code)}">${escapeDialogHtml(c.name)}${c.phone ? ' — ' + escapeDialogHtml(c.phone) : ''} [${escapeDialogHtml(code)}]</option>`);
+    pushOpt(cliOpts, c.code_promo, c.name, c.phone);
+  });
+  (suppliersList || []).forEach(s => {
+    if (!s || ('SUP:' + s.id) === excludeBuyerId || !s.code_promo) return;
+    pushOpt(supOpts, s.code_promo, s.name, s.phone);
+  });
+  (usersList || []).forEach(u => {
+    if (!u || u.active === false || !u.code_promo) return;
+    pushOpt(usrOpts, u.code_promo, u.name, u.phone, u.roleLabel || '');
+  });
+  (promoDirectoryList || []).forEach(entry => {
+    if (!entry || !entry.code_promo) return;
+    if (excludeBuyerId && (entry.client_id === excludeBuyerId || ('SUP:' + entry.supplier_id) === excludeBuyerId)) return;
+    if (entry.entity_type === 'client') pushOpt(cliOpts, entry.code_promo, entry.name, entry.phone);
+    else if (entry.entity_type === 'supplier') pushOpt(supOpts, entry.code_promo, entry.name, entry.phone);
+    else if (entry.entity_type === 'user') pushOpt(usrOpts, entry.code_promo, entry.name, entry.phone, entry.label || '');
+    else pushOpt(commOpts, entry.code_promo, entry.name, entry.phone);
   });
 
-  let html = '<option value="">-- Choisir un commercial ou un client parrain --</option>';
+  let html = '<option value="">-- Choisir un parrain (client, fournisseur, équipe, commercial) --</option>';
   if (commOpts.length > 0) html += `<optgroup label="🤝 Commerciaux & Apporteurs">${commOpts.join('')}</optgroup>`;
-  if (cliOpts.length > 0) html += `<optgroup label="👥 Clients (Code Promo Parrainage)">${cliOpts.join('')}</optgroup>`;
+  if (usrOpts.length > 0) html += `<optgroup label="👤 Équipe & Utilisateurs">${usrOpts.join('')}</optgroup>`;
+  if (cliOpts.length > 0) html += `<optgroup label="👥 Clients">${cliOpts.join('')}</optgroup>`;
+  if (supOpts.length > 0) html += `<optgroup label="🏭 Fournisseurs & Usines">${supOpts.join('')}</optgroup>`;
   return html;
 }
 
@@ -11099,16 +11218,19 @@ async function loadPartnersAccounting() {
             <div style="font-size:11.5px; color:#6b7280; margin-top:2px;">
               ${p.role || 'Partenaire / Actionnaire'}${p.phone ? ' • ' + p.phone : ''}
             </div>
-            <div style="margin-top:5px;">
+            <div style="margin-top:5px; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
               ${p.linked_user ? `
-                <span class="status-pill blue" style="font-size:10px; padding:2px 8px;">
-                  <i class="fa-solid fa-key"></i> Compte : ${p.linked_user.username} (${(p.linked_user.roles || [p.linked_user.role]).map(r => getRoleDisplayMeta(r).shortTag).join(' + ')})
-                </span>
+                <a href="/utilisateur/${encodeURIComponent(p.linked_user.id)}" class="status-pill blue" style="font-size:10px; padding:2px 8px; text-decoration:none;" onclick="event.preventDefault(); navigateTo('user-detail', { id: '${escapeHtmlAttr(p.linked_user.id)}' });" title="Ouvrir la fiche profil & parrainage">
+                  <i class="fa-solid fa-key"></i> ${escapeDialogHtml(p.linked_user.username)} (${(p.linked_user.roles || [p.linked_user.role]).map(r => getRoleDisplayMeta(r).shortTag).join(' + ')})
+                </a>
               ` : `
                 <span class="status-pill gray" style="font-size:10px; padding:2px 8px;">
-                  <i class="fa-solid fa-user-slash"></i> Sans compte d'accès (Ne peut pas se connecter)
+                  <i class="fa-solid fa-user-slash"></i> Sans compte d'accès
                 </span>
               `}
+              ${p.code_promo ? `
+                <code style="font-size:10.5px; background:#f1f5f9; color:#0f172a; padding:2px 6px; border-radius:4px; font-weight:700; cursor:pointer;" onclick="copyPromoCodeText('${escapeHtmlAttr(p.code_promo)}')" title="Cliquer pour copier le code parrainage">${escapeDialogHtml(p.code_promo)}</code>
+              ` : ''}
             </div>
           </div>
           <div style="display:flex; align-items:center; gap:5px; flex-shrink:0;">
@@ -14320,12 +14442,16 @@ async function receiveSupplierOrder(orderId) {
    MODULE 2 : COMMERCIAUX & APPORTEURS D'AFFAIRES
    ========================================================================== */
 let commerciauxList = [];
+let promoDirectoryList = [];
 
 async function loadCommerciaux() {
   try {
     const res = await api('/api/commerciaux');
     if (res.success) {
       commerciauxList = res.commerciaux || [];
+      if (Array.isArray(res.promo_directory)) {
+        promoDirectoryList = res.promo_directory;
+      }
       populateClientSelects();
       if (currentUser && getEffectiveViewRole() === 'commercial') {
         renderCommercialPersonalDashboard();
@@ -14337,6 +14463,151 @@ async function loadCommerciaux() {
   } catch (err) {
     console.error("loadCommerciaux error:", err);
   }
+}
+
+function copyPromoCodeText(code) {
+  const clean = String(code || '').trim();
+  if (!clean || clean === '—') return;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(clean).then(() => {
+      showAppToast("Code copié", `Code parrainage ${clean} copié dans le presse-papiers.`, "success", 2500);
+    }).catch(() => {
+      showAppToast("Code parrainage", clean, "info", 3000);
+    });
+  } else {
+    showAppToast("Code parrainage", clean, "info", 3000);
+  }
+}
+
+function computeEntityReferralStats({ code_promo = '', client_id = null, supplier_id = null, user_id = null, commercial_id = null } = {}) {
+  const codeClean = String(code_promo || '').trim().toUpperCase();
+  const linkedComm = (commerciauxList || []).find(cm =>
+    (commercial_id && cm.id === commercial_id) ||
+    (client_id && cm.client_id === client_id) ||
+    (supplier_id && cm.supplier_id === supplier_id) ||
+    (user_id && cm.user_id === user_id) ||
+    (codeClean && cm.code_promo && cm.code_promo.trim().toUpperCase() === codeClean)
+  ) || null;
+
+  const effectiveCode = codeClean || (linkedComm && linkedComm.code_promo ? linkedComm.code_promo.trim().toUpperCase() : '');
+  const matchedSales = (completedSalesList || []).filter(s => {
+    if (!s || !s.commercial) return false;
+    const scCode = String(s.commercial.commercial_code || '').trim().toUpperCase();
+    const scId = s.commercial.commercial_id || '';
+    return (effectiveCode && scCode === effectiveCode) || (linkedComm && scId === linkedComm.id);
+  }).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+
+  const salesCount = matchedSales.length > 0 ? matchedSales.length : Number((linkedComm && linkedComm.nombre_ventes) || 0);
+  const totalCA = matchedSales.length > 0
+    ? matchedSales.reduce((acc, s) => acc + (Number(s.total_ttc) || 0), 0)
+    : Number((linkedComm && linkedComm.total_ca_fcfa) || 0);
+  const totalComm = matchedSales.length > 0
+    ? matchedSales.reduce((acc, s) => acc + (Number(s.commercial && s.commercial.montant_commission_fcfa) || 0), 0)
+    : Number((linkedComm && linkedComm.total_commissions_fcfa) || 0);
+  const paidComm = Number((linkedComm && linkedComm.commissions_payees_fcfa) || 0);
+  const dueComm = Math.max(0, totalComm - paidComm);
+
+  return {
+    code: effectiveCode,
+    linkedComm,
+    sales: matchedSales,
+    salesCount,
+    totalCA,
+    totalComm,
+    paidComm,
+    dueComm
+  };
+}
+
+function renderEntityReferralSection(mountId, opts = {}) {
+  const mount = document.getElementById(mountId);
+  if (!mount) return;
+  const stats = computeEntityReferralStats(opts);
+  if (!stats.code && stats.salesCount === 0) {
+    mount.innerHTML = '';
+    return;
+  }
+
+  const safeCode = escapeHtmlAttr(stats.code);
+  const cardPayload = escapeHtmlAttr(JSON.stringify({
+    name: opts.name || '',
+    phone: opts.phone || '',
+    profession: opts.profession || 'Parrain / Apporteur',
+    code_promo: stats.code
+  }));
+  const canPay = stats.linkedComm && stats.dueComm > 0 && hasPermission('caisse.manage');
+
+  let bodyHtml = '';
+  if (stats.sales.length > 0) {
+    bodyHtml = `
+      <div class="table-responsive" style="max-height:240px; overflow-y:auto;">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>N° Facture</th>
+              <th>Date</th>
+              <th>Client Référé</th>
+              <th style="text-align:right;">Total Vente</th>
+              <th style="text-align:right;">Commission</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${stats.sales.map(s => `
+              <tr class="clickable-detail-row" ondblclick="navigateTo('sale-detail', { id: '${escapeHtmlAttr(s.id)}' })">
+                <td>${renderSaleLink(s, s.invoice_number)}</td>
+                <td><small>${s.date ? new Date(s.date).toLocaleDateString('fr-FR') : '-'}</small></td>
+                <td>${renderClientLink(s.client, s.client ? s.client.name : 'Client Comptoir')}</td>
+                <td style="text-align:right;">${Number(s.total_ttc || 0).toLocaleString()} FCFA</td>
+                <td style="text-align:right; font-weight:700; color:#0f172a;">${Number((s.commercial && s.commercial.montant_commission_fcfa) || 0).toLocaleString()} FCFA</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  } else {
+    bodyHtml = `
+      <div style="padding:10px 14px; font-size:12px; color:#64748b;">
+        Aucune vente référée avec le code <code style="background:#f1f5f9; padding:1px 5px; border-radius:4px; color:#0f172a; font-weight:700;">${escapeDialogHtml(stats.code)}</code> pour le moment.
+      </div>
+    `;
+  }
+
+  mount.innerHTML = `
+    <div class="card" style="padding:0; overflow:hidden;">
+      <div class="card-header" style="padding:10px 14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <span class="card-title" style="font-size:13.5px; margin:0;">
+            <i class="fa-solid fa-handshake" style="color:#475569;"></i> Parrainage &amp; Commissions
+          </span>
+          ${stats.code ? `
+            <code style="background:#f1f5f9; padding:1px 6px; border-radius:4px; color:#0f172a; font-size:11.5px; font-weight:700;">${escapeDialogHtml(stats.code)}</code>
+            <button type="button" class="btn btn-xs btn-outline-secondary" style="padding:1px 6px; font-size:10.5px;" onclick="copyPromoCodeText('${safeCode}')" title="Copier le code promo">
+              <i class="fa-regular fa-copy"></i>
+            </button>
+          ` : ''}
+        </div>
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; font-size:12px; color:#475569;">
+          <span>${stats.salesCount} vente(s)</span>
+          <span>•</span>
+          <span>Comm. : <strong style="color:#0f172a;">${Math.round(stats.totalComm).toLocaleString()} F</strong></span>
+          <span>•</span>
+          <span>Dû : <strong style="color:${stats.dueComm > 0 ? '#dc2626' : '#0f172a'};">${Math.round(stats.dueComm).toLocaleString()} F</strong></span>
+          ${canPay ? `
+            <button type="button" class="btn btn-xs btn-outline-primary" style="padding:2px 8px; font-size:11px;" onclick="openPayCommissionModal('${escapeHtmlAttr(stats.linkedComm.id)}')">
+              Verser
+            </button>
+          ` : ''}
+          ${stats.code ? `
+            <button type="button" class="btn btn-xs btn-outline-secondary" style="padding:2px 8px; font-size:11px;" onclick='openBusinessCardModal(${cardPayload})'>
+              <i class="fa-solid fa-id-card"></i> Carte QR
+            </button>
+          ` : ''}
+        </div>
+      </div>
+      ${bodyHtml}
+    </div>
+  `;
 }
 
 function renderCommercialPersonalDashboard() {
@@ -14653,19 +14924,43 @@ function openCommercialDetailPage(commId, pushHash = true) {
   if (personalView) personalView.style.display = 'none';
   if (detailView) detailView.style.display = 'flex';
 
-  // Remplir les informations d'en-tête
-  document.getElementById('pageCommDetailName').innerText = c.name;
-  document.getElementById('pageCommDetailCode').innerText = c.code_promo || '---';
-  document.getElementById('pageCommDetailProfession').innerText = c.profession || 'Prescripteur BTP';
-  document.getElementById('pageCommDetailTaux').innerText = 'Par article (FCFA / unité)';
-  document.getElementById('pageCommDetailPhone').innerText = c.phone || 'Non renseigné';
+  // Remplir les informations d'en-tête & le tableau
+  const setT = (id, v) => { const el = document.getElementById(id); if (el) el.innerText = v; };
+  setT('pageCommDetailName', c.name);
+  setT('pageCommDetailCode', c.code_promo || '---');
+  setT('pageCommDetailProfession', c.profession || 'Apporteur / Parrain');
+  setT('pageCommInfoFullName', c.name || '---');
+  setT('pageCommInfoProfession', c.profession || 'Apporteur / Parrain');
+  setT('pageCommInfoCode', c.code_promo || '—');
+  setT('pageCommDetailTaux', 'Par article (FCFA / unité)');
+  setT('pageCommDetailPhone', c.phone || '—');
 
-  // Remplir les KPIs
-  document.getElementById('pageCommVentesCount').innerText = `${c.nombre_ventes || 0} vente(s)`;
-  document.getElementById('pageCommTotalCA').innerText = `${Number(c.total_ca_fcfa || 0).toLocaleString()} FCFA`;
-  document.getElementById('pageCommTotalCommissions').innerText = `${Number(c.total_commissions_fcfa || 0).toLocaleString()} FCFA`;
-  document.getElementById('pageCommPayees').innerText = `${Number(c.commissions_payees_fcfa || 0).toLocaleString()} FCFA`;
-  document.getElementById('pageCommDues').innerText = `${Number(c.commissions_dues_fcfa || 0).toLocaleString()} FCFA`;
+  const linkedEl = document.getElementById('pageCommLinkedEntityDisplay');
+  if (linkedEl) {
+    const parts = [];
+    if (c.client_id) {
+      const cli = (clientsList || []).find(x => x.id === c.client_id);
+      if (cli) parts.push(`Client : ${renderClientLink(cli, cli.name)}`);
+    }
+    if (c.supplier_id) {
+      const sup = (suppliersList || []).find(x => x.id === c.supplier_id);
+      if (sup) parts.push(`Fournisseur : ${renderSupplierLink(sup, sup.name)}`);
+    }
+    if (c.user_id) {
+      const usr = (usersList || []).find(x => x.id === c.user_id);
+      if (usr) parts.push(`Équipe : ${renderUserLink(usr, usr.name)}`);
+    }
+    linkedEl.innerHTML = parts.length > 0 ? parts.join(' • ') : 'Apporteur indépendant';
+  }
+
+  // Remplir la barre synthétique compacte
+  setT('pageCommVentesCount', `${c.nombre_ventes || 0}`);
+  setT('pageCommTotalCA', `${Number(c.total_ca_fcfa || 0).toLocaleString()} FCFA`);
+  setT('pageCommTotalCommissions', `${Number(c.total_commissions_fcfa || 0).toLocaleString()} FCFA`);
+  setT('pageCommPayees', `${Number(c.commissions_payees_fcfa || 0).toLocaleString()} FCFA`);
+  setT('pageCommDues', `${Number(c.commissions_dues_fcfa || 0).toLocaleString()} FCFA`);
+  const dueWrap = document.getElementById('pageCommDueWrap');
+  if (dueWrap) dueWrap.classList.toggle('has-due', Number(c.commissions_dues_fcfa || 0) > 0);
 
   // Bouton verser commission
   const btnPay = document.getElementById('btnPagePayCommission');
@@ -14736,6 +15031,12 @@ function closeCommercialDetailModal() {
 function openPayCommissionFromDetail() {
   if (activeDetailCommercialId) {
     openPayCommissionModal(activeDetailCommercialId);
+  }
+}
+
+function editActiveCommercialFromDetail() {
+  if (activeDetailCommercialId && typeof openCommercialEditModal === 'function') {
+    openCommercialEditModal(activeDetailCommercialId);
   }
 }
 
@@ -14848,6 +15149,8 @@ function openClientDetailPage(clientId, pushHash = true) {
   const effectivePromoCode = (linkedComm && linkedComm.code_promo) || client.code_promo || '';
   const elCode = document.getElementById('pageClientPromoCodeDisplay');
   if (elCode) elCode.innerText = (!isGenericClient && effectivePromoCode) ? effectivePromoCode : '—';
+  const btnCopyCliPromo = document.getElementById('btnCopyClientPromo');
+  if (btnCopyCliPromo) btnCopyCliPromo.style.display = (!isGenericClient && effectivePromoCode) ? 'inline-flex' : 'none';
   const elAvoirInl = document.getElementById('pageClientAvoirInline');
   if (elAvoirInl) {
     const av = Number(client.avoir_disponible || 0);
@@ -14855,6 +15158,21 @@ function openClientDetailPage(clientId, pushHash = true) {
   }
   const btnCardShort = document.getElementById('btnPageClientCardShortcut');
   if (btnCardShort) btnCardShort.style.display = (!isGenericClient && effectivePromoCode) ? 'inline-flex' : 'none';
+
+  // Bloc Parrainage & Commissions du client (compact, sans surcharge)
+  if (!isGenericClient) {
+    renderEntityReferralSection('clientReferralSectionMount', {
+      code_promo: effectivePromoCode,
+      name: client.name,
+      phone: client.phone || '',
+      profession: 'Client Parrain',
+      client_id: client.id,
+      commercial_id: client.commercial_id || (linkedComm && linkedComm.id) || null
+    });
+  } else {
+    const mnt = document.getElementById('clientReferralSectionMount');
+    if (mnt) mnt.innerHTML = '';
+  }
 
   // SECTION 1 : Ventes spécifiques du client (avec checkbox multi-solde & bouton + Encaisser par vente)
   const tbodySales = document.getElementById('tbodyPageClientSales');
@@ -15288,30 +15606,43 @@ function openSupplierDetailPage(supplierId, pushHash = true) {
 
   activeDetailSupplierId = supplier.id;
 
-  // Basculer sur la page dédiée Fournisseurs
-  switchTab('tab-suppliers');
+  // Basculer sur la page dédiée Fournisseurs sans masquer la fiche détail
+  switchTab('tab-suppliers', true);
 
+  const supHeader = document.getElementById('suppliersListScreenHeader');
+  if (supHeader) supHeader.style.display = 'none';
   const supListView = document.getElementById('viewPartnersSuppliers');
   if (supListView) supListView.style.display = 'none';
 
   const detailView = document.getElementById('viewPartnersSupplierDetail');
   if (detailView) detailView.style.display = 'flex';
 
-  // Remplir l'en-tête
-  document.getElementById('pageSupplierDetailName').innerText = supplier.name;
-  document.getElementById('pageSupplierDetailSpecialty').innerText = supplier.category || 'Tôles & Matériaux de Toiture';
-  document.getElementById('pageSupplierDetailCity').innerText = supplier.city || 'Douala';
-  document.getElementById('pageSupplierDetailPhone').innerText = supplier.phone || 'Non renseigné';
+  // Remplir l'en-tête & le tableau d'informations
+  const setT = (id, v) => { const el = document.getElementById(id); if (el) el.innerText = v; };
+  const specialty = supplier.category || 'Matériaux de construction';
+  setT('pageSupplierDetailName', supplier.name);
+  setT('pageSupplierDetailSpecialty', specialty);
+  setT('pageSupplierDetailId', supplier.id);
+  setT('pageSupplierDetailCity', supplier.city || 'Douala');
+  setT('pageSupplierDetailPhone', supplier.phone || '—');
+  setT('pageSupplierInfoFullName', supplier.name);
+  setT('pageSupplierInfoSpecialty', specialty);
+  setT('pageSupplierInfoId', supplier.id);
+  setT('pageSupplierPhoneDisplay', supplier.phone || '—');
+  setT('pageSupplierAddressDisplay', `${supplier.city || 'Douala'}${supplier.address ? ' — ' + supplier.address : ''}`);
+  setT('pageSupplierNiuDisplay', supplier.contribuable || '—');
 
-  // Remplir métadonnées
-  document.getElementById('pageSupplierPhoneDisplay').innerText = supplier.phone || 'Non renseigné';
-  document.getElementById('pageSupplierAddressDisplay').innerText = `${supplier.city || 'Douala'}${supplier.address ? ' — ' + supplier.address : ''}`;
-  document.getElementById('pageSupplierNiuDisplay').innerText = supplier.contribuable || 'Non renseigné';
+  const supPromo = supplier.code_promo || '';
+  setT('pageSupplierPromoCodeDisplay', supPromo || '—');
+  const btnCopySup = document.getElementById('btnCopySupplierPromo');
+  if (btnCopySup) btnCopySup.style.display = supPromo ? 'inline-flex' : 'none';
+  const btnSupCard = document.getElementById('btnPageSupplierCardShortcut');
+  if (btnSupCard) btnSupCard.style.display = supPromo ? 'inline-flex' : 'none';
 
   // Articles fournis par ce fournisseur (relation N-N bidirectionnelle)
   const supplierProducts = getProductsLinkedToSupplier(supplier);
-
-  document.getElementById('pageSupplierArticlesCounter').innerText = `${supplierProducts.length} article(s)`;
+  setT('pageSupplierArticlesCounter', `${supplierProducts.length} article(s)`);
+  setT('pageSupplierArticlesSummary', `${supplierProducts.length}`);
 
   const tbodyArticles = document.getElementById('tbodyPageSupplierArticles');
   if (tbodyArticles) {
@@ -15337,10 +15668,30 @@ function openSupplierDetailPage(supplierId, pushHash = true) {
            (o.supplier_name && o.supplier_name.toLowerCase().includes(supplier.name.toLowerCase().split(' ')[0]));
   });
 
-  document.getElementById('pageSupplierOrdersCountDisplay').innerText = `${supplierOrders.length} bon(s)`;
+  setT('pageSupplierOrdersCountDisplay', `${supplierOrders.length}`);
 
   const totalOrdered = supplierOrders.reduce((sum, o) => sum + (Number(o.total_ttc) || Number(o.total_ht) || 0), 0);
-  document.getElementById('pageSupplierTotalOrderedDisplay').innerText = `${Number(totalOrdered).toLocaleString()} FCFA`;
+  setT('pageSupplierTotalOrderedDisplay', `${Number(totalOrdered).toLocaleString()} FCFA`);
+
+  // Parrainage & commissions du fournisseur
+  const supRef = computeEntityReferralStats({
+    code_promo: supPromo,
+    supplier_id: supplier.id,
+    commercial_id: supplier.commercial_id || null
+  });
+  setT('pageSupplierReferralSummary', supRef.dueComm > 0
+    ? `${supRef.salesCount} vente(s) • ${Math.round(supRef.dueComm).toLocaleString()} F dû`
+    : `${supRef.salesCount} vente(s)`);
+  const supRefWrap = document.getElementById('pageSupplierReferralDueWrap');
+  if (supRefWrap) supRefWrap.classList.toggle('has-due', supRef.dueComm > 0);
+  renderEntityReferralSection('supplierReferralSectionMount', {
+    code_promo: supPromo,
+    name: supplier.name,
+    phone: supplier.phone || '',
+    profession: 'Fournisseur Partenaire',
+    supplier_id: supplier.id,
+    commercial_id: supplier.commercial_id || null
+  });
 
   const tbodyOrders = document.getElementById('tbodyPageSupplierOrders');
   if (tbodyOrders) {
@@ -15367,6 +15718,23 @@ function openSupplierDetailPage(supplierId, pushHash = true) {
   if (pushHash) {
     pushAppPath(`/fournisseur/${encodeURIComponent(supplier.id)}`);
   }
+}
+
+function editActiveSupplierFromDetail() {
+  if (activeDetailSupplierId && typeof editSupplierQuick === 'function') {
+    editSupplierQuick(activeDetailSupplierId);
+  }
+}
+
+function openSupplierCommercialCardFromDetail() {
+  const sup = (suppliersList || []).find(s => s.id === activeDetailSupplierId);
+  if (!sup || !sup.code_promo) return;
+  openBusinessCardModal({
+    name: sup.name,
+    phone: sup.phone || '',
+    profession: sup.category || 'Fournisseur Partenaire',
+    code_promo: sup.code_promo
+  });
 }
 
 function openOrderForSupplierFromDetail() {
@@ -18763,25 +19131,44 @@ function renderSaleDetailPage(sale, linkedOrders = []) {
     }
   }
 
-  const metaLine = document.getElementById('saleDetailMetaLine');
-  if (metaLine) {
-    const dateStr = sale.date ? new Date(sale.date).toLocaleString('fr-FR') : '-';
-    const cliPhone = sale.client && sale.client.phone ? ` (${escapeDialogHtml(sale.client.phone)})` : '';
-    const commHtml = (sale.commercial && sale.commercial.commercial_name)
-      ? `<span style="background:#f0fdfa; border:1px solid #99f6e4; color:#0f766e; padding:2px 8px; border-radius:999px; font-weight:700;">
-           <i class="fa-solid fa-handshake"></i> ${escapeDialogHtml(sale.commercial.commercial_name)} (${escapeDialogHtml(sale.commercial.commercial_code || '')}) — Comm. : <strong>${Number(sale.commercial.montant_commission_fcfa || 0).toLocaleString()} F</strong>
-         </span>`
-      : '';
-    metaLine.innerHTML = `
-      <span><i class="fa-regular fa-clock"></i> ${escapeDialogHtml(dateStr)}</span>
-      <span>Client : ${renderClientLink(sale.client, sale.client ? sale.client.name : 'Client Comptoir')}${cliPhone}</span>
-      <span>Vendeur : ${renderUserLink(sale.vendeur_id, sale.vendeur_name || 'Boutique', sale.vendeur_code || computeClientUserAcronym(sale.vendeur_name || 'OP'))}</span>
-      ${sale.bon_sortie_id ? `<span>BS : <strong>${escapeDialogHtml(sale.bon_sortie_id)}</strong></span>` : ''}
-      ${commHtml}
-    `;
+  const dateStr = sale.date ? new Date(sale.date).toLocaleString('fr-FR') : '-';
+  const cliPhone = sale.client && sale.client.phone ? ` (${escapeDialogHtml(sale.client.phone)})` : '';
+  const dateTopEl = document.getElementById('saleDetailDateTop');
+  if (dateTopEl) dateTopEl.innerText = dateStr;
+
+  const infoClient = document.getElementById('saleDetailInfoClient');
+  if (infoClient) infoClient.innerHTML = `${renderClientLink(sale.client, sale.client ? sale.client.name : 'Client Comptoir')}${cliPhone}`;
+  const infoDate = document.getElementById('saleDetailInfoDate');
+  if (infoDate) infoDate.innerText = dateStr;
+  const infoSeller = document.getElementById('saleDetailInfoSeller');
+  if (infoSeller) infoSeller.innerHTML = renderUserLink(sale.vendeur_id, sale.vendeur_name || 'Boutique', sale.vendeur_code || computeClientUserAcronym(sale.vendeur_name || 'OP'));
+  const infoMode = document.getElementById('saleDetailInfoMode');
+  if (infoMode) {
+    const mParts = [formatPaymentModeLabel(sale.reglement && sale.reglement.mode)];
+    if (Number(sale.remise_fcfa) > 0) mParts.push(`Remise -${Number(sale.remise_fcfa).toLocaleString()} F`);
+    if (sale.bon_sortie_id) mParts.push(`BS : ${sale.bon_sortie_id}`);
+    infoMode.innerText = mParts.join(' • ');
+  }
+  const infoComm = document.getElementById('saleDetailInfoCommercial');
+  if (infoComm) {
+    if (sale.commercial && sale.commercial.commercial_name) {
+      const cCode = sale.commercial.commercial_code || '';
+      const cAmt = Number(sale.commercial.montant_commission_fcfa || 0);
+      infoComm.innerHTML = `
+        ${renderCommercialLink(sale.commercial.commercial_id, sale.commercial.commercial_name)}
+        ${cCode ? ` <code style="background:#f1f5f9; padding:1px 6px; border-radius:4px; font-size:11.5px; font-weight:700;">${escapeDialogHtml(cCode)}</code>` : ''}
+        <span style="color:#475569; margin-left:6px;">• Commission : <strong>${cAmt.toLocaleString()} FCFA</strong></span>
+        <button type="button" class="btn btn-xs btn-outline-secondary" style="padding:1px 7px; font-size:10.5px; margin-left:8px;" onclick="openSaleCommercialCommissionModal(activeDetailSaleId)">Modifier</button>
+      `;
+    } else {
+      infoComm.innerHTML = `
+        <span style="color:#64748b;">Aucun parrain attribué</span>
+        <button type="button" class="btn btn-xs btn-outline-secondary" style="padding:1px 7px; font-size:10.5px; margin-left:8px;" onclick="openSaleCommercialCommissionModal(activeDetailSaleId)">+ Attribuer un parrain</button>
+      `;
+    }
   }
 
-  // Boutons contextuels en-tête
+  // Boutons contextuels
   const btnRecPay = document.getElementById('btnSaleDetailRecordPay');
   const btnWaPay = document.getElementById('btnSaleDetailWaPay');
   const btnDeliverAll = document.getElementById('btnSaleDetailDeliverAll');
@@ -18794,54 +19181,49 @@ function renderSaleDetailPage(sale, linkedOrders = []) {
   if (btnEditSale) btnEditSale.style.display = isDirPlus ? 'inline-flex' : 'none';
   if (btnDelSale) btnDelSale.style.display = isDirPlus ? 'inline-flex' : 'none';
 
-  // KPIs Financiers & Marges
+  // Barre synthétique compacte
   const elTot = document.getElementById('saleDetailTotalVente');
   const elRem = document.getElementById('saleDetailRemiseHint');
   const elPaid = document.getElementById('saleDetailClientPaid');
   const elDue = document.getElementById('saleDetailClientDue');
+  const elDueWrap = document.getElementById('saleDetailClientDueWrap');
   const elBuy = document.getElementById('saleDetailPurchaseCost');
   const elSupPaid = document.getElementById('saleDetailSupplierPaid');
   const elMargin = document.getElementById('saleDetailPotentialMargin');
   const elNetCash = document.getElementById('saleDetailNetCash');
 
   if (elTot) elTot.innerText = `${fin.totalVente.toLocaleString()} FCFA`;
-  if (elRem) elRem.innerText = Number(sale.remise_fcfa) > 0 ? `Dont remise accordée : -${Number(sale.remise_fcfa).toLocaleString()} F` : `Mode : ${formatPaymentModeLabel(sale.reglement && sale.reglement.mode)}`;
+  if (elRem) elRem.innerText = Number(sale.remise_fcfa) > 0 ? `(-${Number(sale.remise_fcfa).toLocaleString()} F)` : '';
   if (elPaid) elPaid.innerText = `${fin.montantPayeClient.toLocaleString()} FCFA`;
   if (elDue) {
-    elDue.innerText = fin.resteClient > 0 ? `Reste à payer : ${fin.resteClient.toLocaleString()} FCFA` : 'Intégralement réglé ✓';
-    elDue.style.color = fin.resteClient > 0 ? '#dc2626' : '#15803d';
+    elDue.innerText = `${fin.resteClient.toLocaleString()} FCFA`;
+    elDue.style.color = '';
   }
+  if (elDueWrap) elDueWrap.classList.toggle('has-due', fin.resteClient > 0);
   if (elBuy) elBuy.innerText = `${(fin.coutAchatAvecTransport || fin.coutAchat).toLocaleString()} FCFA`;
   if (elSupPaid) {
     const parts = [];
-    if (fin.coutAchatStock > 0 && fin.coutAchatCommandes > 0) {
-      parts.push(`Stock : ${fin.coutAchatStock.toLocaleString()} F • Usine : ${fin.coutAchatCommandes.toLocaleString()} F`);
-    }
-    parts.push(`Versé fournisseurs : ${fin.verseFournisseurs.toLocaleString()} F`);
-    if (fin.fraisTransport > 0) parts.push(`Transport : ${fin.fraisTransport.toLocaleString()} F`);
-    elSupPaid.innerText = parts.join(' • ');
+    if (fin.verseFournisseurs > 0) parts.push(`versé ${fin.verseFournisseurs.toLocaleString()} F`);
+    if (fin.fraisTransport > 0) parts.push(`transp. ${fin.fraisTransport.toLocaleString()} F`);
+    elSupPaid.innerText = parts.length > 0 ? `(${parts.join(' • ')})` : '';
   }
   if (elMargin) {
     if (marginPrivacyHidden) {
       elMargin.innerText = '••••••';
-      elMargin.style.color = '#0f766e';
+      elMargin.style.color = '';
     } else {
       const sign = fin.margePotentielle >= 0 ? '+' : '';
       elMargin.innerText = `${sign}${fin.margePotentielle.toLocaleString()} FCFA`;
-      elMargin.style.color = fin.margePotentielle >= 0 ? '#0f766e' : '#dc2626';
+      elMargin.style.color = fin.margePotentielle < 0 ? '#dc2626' : '';
     }
   }
   if (elNetCash) {
     if (fin.resteClient <= 0) {
       const matVal = fin.margeMaterialisee !== null ? fin.margeMaterialisee : fin.margePotentielle;
       const matSign = matVal >= 0 ? '+' : '';
-      elNetCash.innerText = marginPrivacyHidden
-        ? 'Marge matérialisée : ••••••'
-        : `Marge matérialisée : ${matSign}${matVal.toLocaleString()} FCFA`;
+      elNetCash.innerText = marginPrivacyHidden ? '' : `(mat. ${matSign}${matVal.toLocaleString()} F)`;
     } else {
-      elNetCash.innerText = marginPrivacyHidden
-        ? 'Net actuel en caisse : ••••••'
-        : `Net actuel en caisse : ${fin.netEnCaisse.toLocaleString()} FCFA`;
+      elNetCash.innerText = marginPrivacyHidden ? '' : `(caisse ${fin.netEnCaisse.toLocaleString()} F)`;
     }
   }
   updateMarginPrivacyEyeIcons();

@@ -568,6 +568,10 @@
             <div class="popover-section-title">
               <i class="fa-solid fa-user-gear"></i> Mon Profil
             </div>
+            <button class="popover-action-btn" onclick="openMyUserDetailPage()" style="margin-bottom:6px;">
+              <i class="fa-regular fa-id-card text-primary"></i>
+              <span>Ma fiche &amp; parrainage</span>
+            </button>
             <button class="popover-action-btn" onclick="openProfileEditModal()" style="margin-bottom:8px;">
               <i class="fa-solid fa-pen-to-square text-primary"></i>
               <span>Modifier mon profil & mot de passe</span>
@@ -1240,67 +1244,98 @@
         </div>
       </div>
 
-      <!-- VUE DÉDIÉE : PAGE FICHE DÉTAILLÉE DU COMMERCIAL (SANS MODALE) -->
+      <!-- VUE DÉDIÉE : PAGE FICHE DÉTAILLÉE DU COMMERCIAL / PARRAIN (ÉPURÉE) -->
       <div id="viewCommercialDetail" class="detail-view-container" style="display:none;">
-        <div class="detail-view-header">
-          <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+        <!-- En-tête minimaliste -->
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
             <button type="button" class="btn btn-secondary btn-sm" onclick="navigateTo('commerciaux')">
-              <i class="fa-solid fa-arrow-left"></i> Retour aux Commerciaux
+              <i class="fa-solid fa-arrow-left"></i> Retour
             </button>
-            <div>
-              <div style="display:flex; align-items:center; gap:8px;">
-                <h2 style="margin:0; font-size:20px; color:#0f172a;" id="pageCommDetailName">Nom Commercial</h2>
-                <span class="badge" style="background:#fef3c7; border:1px solid #f59e0b; color:#b45309; font-size:12px; font-weight:800; font-family:monospace; padding:3px 8px;" id="pageCommDetailCode">CODE</span>
-                <span class="status-pill green" id="pageCommDetailProfession">Métier</span>
-              </div>
-              <div style="font-size:12px; color:#64748b; margin-top:2px;">
-                Rémunération : <strong id="pageCommDetailTaux">Par article (FCFA / unité)</strong> | Téléphone : <span id="pageCommDetailPhone">---</span>
-              </div>
+            <h2 style="margin:0; font-size:19px; color:#0f172a; font-weight:700;" id="pageCommDetailName">Nom Commercial</h2>
+            <span class="badge" style="background:#f1f5f9; color:#334155; font-weight:600; padding:2px 8px; font-size:11px;" id="pageCommDetailProfession">Apporteur</span>
+          </div>
+          <code style="font-size:12px; background:#f1f5f9; color:#0f172a; padding:2px 8px; border-radius:6px; font-weight:700;" id="pageCommDetailCode">CODE</code>
+        </div>
+
+        <!-- En-tête synthétique ultra-compact et neutre (seul le solde dû > 0 passe en rouge) -->
+        <div class="client-compact-summary-strip">
+          <div class="ccs-item">
+            <span class="ccs-label">Ventes référées</span>
+            <strong class="ccs-val" id="pageCommVentesCount">0</strong>
+          </div>
+          <span class="ccs-sep" aria-hidden="true"></span>
+          <div class="ccs-item">
+            <span class="ccs-label">CA référé</span>
+            <strong class="ccs-val" id="pageCommTotalCA">0 FCFA</strong>
+          </div>
+          <span class="ccs-sep" aria-hidden="true"></span>
+          <div class="ccs-item">
+            <span class="ccs-label">Commissions</span>
+            <strong class="ccs-val" id="pageCommTotalCommissions">0 FCFA</strong>
+          </div>
+          <span class="ccs-sep" aria-hidden="true"></span>
+          <div class="ccs-item">
+            <span class="ccs-label">Déjà versées</span>
+            <strong class="ccs-val" id="pageCommPayees">0 FCFA</strong>
+          </div>
+          <span class="ccs-sep" aria-hidden="true"></span>
+          <div class="ccs-item" id="pageCommDueWrap">
+            <span class="ccs-label">Solde dû</span>
+            <strong class="ccs-val" id="pageCommDues">0 FCFA</strong>
+          </div>
+        </div>
+
+        <!-- BLOC 1 : INFORMATIONS DU COMMERCIAL / PARRAIN -->
+        <div class="card" style="padding:0; overflow:hidden;">
+          <div class="card-header" style="padding:10px 14px; display:flex; justify-content:space-between; align-items:center;">
+            <div class="card-title" style="font-size:13.5px; margin:0;">
+              <i class="fa-regular fa-id-card" style="color:#475569;"></i> Informations du Parrain / Commercial
             </div>
+            <button type="button" class="btn btn-sm btn-outline-secondary" style="padding:2px 8px; font-size:11px;" onclick="editActiveCommercialFromDetail()" title="Modifier les informations">
+              <i class="fa-solid fa-pen"></i> Modifier
+            </button>
           </div>
-          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-            <button class="btn btn-primary btn-sm" onclick="openBusinessCardModal(activeDetailCommercialId)">
-              <i class="fa-solid fa-id-card"></i> 📇 Carte Recto/Verso & QR Code
-            </button>
-            <button class="btn btn-success btn-sm" id="btnPagePayCommission" onclick="openPayCommissionFromDetail()">
-              <i class="fa-solid fa-hand-holding-dollar"></i> Verser Commission
-            </button>
+          <div class="table-responsive">
+            <table class="data-table client-info-table">
+              <tbody>
+                <tr>
+                  <th>Nom complet</th>
+                  <td id="pageCommInfoFullName">---</td>
+                  <th>Catégorie / Métier</th>
+                  <td id="pageCommInfoProfession">---</td>
+                </tr>
+                <tr>
+                  <th>Code Parrainage</th>
+                  <td>
+                    <code id="pageCommInfoCode" style="background:#f1f5f9; padding:1px 6px; border-radius:4px; color:#0f172a; font-weight:700;">—</code>
+                    <button type="button" class="btn btn-xs btn-outline-secondary" style="padding:1px 6px; font-size:10.5px; margin-left:4px;" onclick="copyPromoCodeText(document.getElementById('pageCommInfoCode').innerText)" title="Copier le code promo">
+                      <i class="fa-regular fa-copy"></i>
+                    </button>
+                  </td>
+                  <th>Téléphone / WhatsApp</th>
+                  <td id="pageCommDetailPhone">---</td>
+                </tr>
+                <tr>
+                  <th>Mode de rémunération</th>
+                  <td id="pageCommDetailTaux">Par article (FCFA / unité)</td>
+                  <th>Fiche associée</th>
+                  <td id="pageCommLinkedEntityDisplay">—</td>
+                </tr>
+              </tbody>
+            </table>
           </div>
         </div>
 
-        <!-- Meta KPIs du Commercial -->
-        <div class="detail-meta-grid">
-          <div class="detail-meta-card" style="border-left:4px solid #0284c7;">
-            <div class="detail-meta-label">Clients Référés</div>
-            <div class="detail-meta-value" id="pageCommVentesCount">0</div>
-          </div>
-          <div class="detail-meta-card" style="border-left:4px solid #10b981;">
-            <div class="detail-meta-label">Chiffre d'Affaires Référé</div>
-            <div class="detail-meta-value" id="pageCommTotalCA">0 F</div>
-          </div>
-          <div class="detail-meta-card" style="border-left:4px solid #8b5cf6;">
-            <div class="detail-meta-label">Commissions Générées</div>
-            <div class="detail-meta-value" id="pageCommTotalCommissions">0 F</div>
-          </div>
-          <div class="detail-meta-card" style="border-left:4px solid #059669;">
-            <div class="detail-meta-label">Commissions Déjà Versées</div>
-            <div class="detail-meta-value" id="pageCommPayees">0 F</div>
-          </div>
-          <div class="detail-meta-card" style="border-left:4px solid #ef4444; background:#fef2f2;">
-            <div class="detail-meta-label" style="color:#b91c1c;">Solde Restant Dû</div>
-            <div class="detail-meta-value" style="color:#dc2626;" id="pageCommDues">0 F</div>
-          </div>
-        </div>
-
-        <!-- Tableau des ventes référées -->
+        <!-- BLOC 2 : VENTES RÉFÉRÉES -->
         <div class="card">
           <div class="card-header" style="display:flex; justify-content:space-between; align-items:center;">
             <div class="card-title">
-              <i class="fa-solid fa-receipt text-primary"></i> Ventes Référées par cet Apporteur d'Affaires
+              <i class="fa-solid fa-receipt text-primary"></i> Ventes Référées
             </div>
-            <span style="font-size:11px; color:#64748b;" id="pageCommSalesCounter">0 vente(s)</span>
+            <span style="font-size:11.5px; color:#64748b;" id="pageCommSalesCounter">0 vente(s)</span>
           </div>
-          <div class="table-responsive" style="max-height:300px; overflow-y:auto;">
+          <div class="table-responsive" style="max-height:320px; overflow-y:auto;">
             <table class="data-table">
               <thead>
                 <tr>
@@ -1308,7 +1343,7 @@
                   <th>Date</th>
                   <th>Client Référé</th>
                   <th style="text-align:right;">Montant TTC Vente</th>
-                  <th style="text-align:right;">Commission Dûe</th>
+                  <th style="text-align:right;">Commission</th>
                   <th style="text-align:center;">Action</th>
                 </tr>
               </thead>
@@ -1317,14 +1352,14 @@
           </div>
         </div>
 
-        <!-- Tableau des règlements de commissions -->
+        <!-- BLOC 3 : HISTORIQUE DES VERSEMENTS DE COMMISSIONS -->
         <div class="card">
           <div class="card-header">
             <div class="card-title">
-              <i class="fa-solid fa-clock-rotate-left text-success"></i> Historique des Versements de Commissions Effectués
+              <i class="fa-solid fa-clock-rotate-left" style="color:#475569;"></i> Historique des Versements de Commissions
             </div>
           </div>
-          <div class="table-responsive" style="max-height:240px; overflow-y:auto;">
+          <div class="table-responsive" style="max-height:260px; overflow-y:auto;">
             <table class="data-table">
               <thead>
                 <tr>
@@ -1339,6 +1374,16 @@
             </table>
           </div>
         </div>
+
+        <!-- RACCOURCIS DISCRETS EN BAS DE PAGE -->
+        <div class="client-bottom-shortcuts">
+          <button type="button" class="btn btn-sm btn-outline-primary" id="btnPagePayCommission" onclick="openPayCommissionFromDetail()">
+            <i class="fa-solid fa-hand-holding-dollar"></i> Verser Commission
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" onclick="openBusinessCardModal(activeDetailCommercialId)">
+            <i class="fa-solid fa-id-card"></i> Carte &amp; QR Parrain
+          </button>
+        </div>
       </div>
     </section>
 
@@ -1346,7 +1391,7 @@
          ÉCRAN 3 : STOCK EN BOUTIQUE & RÉCEPTIONS FOURNISSEURS
          ==================================================================== -->
     <section id="tab-stock" class="tab-pane">
-      <div class="screen-header">
+      <div class="screen-header" id="stockListScreenHeader">
         <div>
           <h2>📦 Gestion des stocks</h2>
           <p>Consultez les quantités réelles en magasin, seuils d'alerte, gestion du PUMP et effectuez les réceptions.</p>
@@ -1449,84 +1494,95 @@
       </div>
       </div>
 
-      <!-- VUE DÉDIÉE : PAGE FICHE ARTICLE DÉTAILLÉE (DOUBLE-CLIC OU CLIC SUR LE NOM) -->
+      <!-- VUE DÉDIÉE : PAGE FICHE ARTICLE DÉTAILLÉE (ÉPURÉE) -->
       <div id="viewStockProductDetail" class="detail-view-container" style="display:none;">
-        <div class="detail-view-header">
-          <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+        <!-- En-tête minimaliste -->
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
             <button type="button" class="btn btn-secondary btn-sm" onclick="navigateTo('stock')">
-              <i class="fa-solid fa-arrow-left"></i> Retour à la Gestion des stocks
+              <i class="fa-solid fa-arrow-left"></i> Retour
             </button>
-            <img id="pageProductDetailPhoto" class="prod-thumb-lg" src="" alt="Photo article" style="display:none;" onclick="openProductPhotoLightbox(this.src, document.getElementById('pageProductDetailName').innerText)">
-            <div>
-              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                <h2 style="margin:0; font-size:20px; color:#0f172a;" id="pageProductDetailName">Nom Article</h2>
-                <span class="status-pill blue" id="pageProductDetailCategory">Catégorie</span>
-                <span class="badge" id="pageProductDetailOriginBadge" style="font-size:10.5px; padding:2px 8px; border-radius:999px;">Initial</span>
-              </div>
-              <div style="font-size:12px; color:#64748b; margin-top:3px;">
-                Réf. : <strong id="pageProductDetailCode">---</strong> &nbsp;|&nbsp;
-                Code-barres : <strong id="pageProductDetailBarcode" style="font-family:monospace; color:#0284c7;">---</strong> &nbsp;|&nbsp;
-                Format : <span id="pageProductDetailFormat">---</span> &nbsp;|&nbsp;
-                Origine / Fournisseur : <span id="pageProductDetailOrigin">---</span>
-              </div>
+            <img id="pageProductDetailPhoto" class="prod-thumb-lg" src="" alt="Photo article" style="display:none; width:38px; height:38px; border-radius:8px; object-fit:cover; cursor:pointer;" onclick="openProductPhotoLightbox(this.src, document.getElementById('pageProductDetailName').innerText)">
+            <h2 style="margin:0; font-size:19px; color:#0f172a; font-weight:700;" id="pageProductDetailName">Nom Article</h2>
+            <span class="badge" style="background:#f1f5f9; color:#334155; font-weight:600; padding:2px 8px; font-size:11px;" id="pageProductDetailCategory">Catégorie</span>
+            <span class="badge" id="pageProductDetailOriginBadge" style="font-size:10.5px; padding:2px 8px; border-radius:999px;">Initial</span>
+          </div>
+          <code style="font-size:11.5px; color:#64748b;" id="pageProductDetailCode">---</code>
+        </div>
+
+        <!-- En-tête synthétique ultra-compact et neutre -->
+        <div class="client-compact-summary-strip">
+          <div class="ccs-item" id="pageProductStockWrap">
+            <span class="ccs-label">Stock disponible</span>
+            <strong class="ccs-val" id="pageProductStockDisplay">0</strong>
+          </div>
+          <span class="ccs-sep" aria-hidden="true"></span>
+          <div class="ccs-item">
+            <span class="ccs-label">P. Achat (PUMP)</span>
+            <strong class="ccs-val" id="pageProductBuyPriceDisplay">—</strong>
+          </div>
+          <span class="ccs-sep" aria-hidden="true"></span>
+          <div class="ccs-item">
+            <span class="ccs-label">Prix Détail</span>
+            <strong class="ccs-val" id="pageProductDetailPriceDisplay">—</strong>
+          </div>
+          <span class="ccs-sep" aria-hidden="true"></span>
+          <div class="ccs-item">
+            <span class="ccs-label">Prix Gros</span>
+            <strong class="ccs-val" id="pageProductGrosPriceDisplay">—</strong>
+          </div>
+          <span class="ccs-sep" aria-hidden="true"></span>
+          <div class="ccs-item">
+            <span class="ccs-label">Valeur stock</span>
+            <strong class="ccs-val" id="pageProductValueDisplay">—</strong>
+          </div>
+        </div>
+
+        <!-- BLOC 1 : INFORMATIONS DE L'ARTICLE -->
+        <div class="card" style="padding:0; overflow:hidden;">
+          <div class="card-header" style="padding:10px 14px; display:flex; justify-content:space-between; align-items:center;">
+            <div class="card-title" style="font-size:13.5px; margin:0;">
+              <i class="fa-solid fa-box" style="color:#475569;"></i> Informations de l'Article
             </div>
+            <button type="button" class="btn btn-sm btn-outline-secondary" style="padding:2px 8px; font-size:11px;" data-perm="products.create_edit" onclick="editActiveProductFromDetail()" title="Modifier cet article">
+              <i class="fa-solid fa-pen"></i> Modifier
+            </button>
           </div>
-          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-            <button type="button" class="btn btn-primary btn-sm" onclick="sellActiveProductFromDetail()">
-              <i class="fa-solid fa-cart-plus"></i> Vendre cet article
-            </button>
-            <button type="button" class="btn btn-success btn-sm" data-perm="stock.entry" onclick="entryActiveProductFromDetail()">
-              <i class="fa-solid fa-dolly"></i> + Entrée Stock
-            </button>
-            <button type="button" class="btn btn-outline-primary btn-sm" data-perm="products.create_edit" onclick="editActiveProductFromDetail()">
-              <i class="fa-solid fa-pen-to-square"></i> Modifier
-            </button>
-            <button type="button" class="btn btn-outline-warning btn-sm" id="btnToggleArchiveProductDetail" style="display:none;" onclick="toggleArchiveActiveProductFromDetail()">
-              <i class="fa-solid fa-box-archive"></i> Archiver
-            </button>
-            <button type="button" class="btn btn-secondary btn-sm" onclick="barcodeActiveProductFromDetail()">
-              <i class="fa-solid fa-barcode"></i> Code-barres
-            </button>
+          <div class="table-responsive">
+            <table class="data-table client-info-table">
+              <tbody>
+                <tr>
+                  <th>Désignation</th>
+                  <td id="pageProductInfoName">---</td>
+                  <th>Référence / Code</th>
+                  <td><code id="pageProductInfoCode">---</code></td>
+                </tr>
+                <tr>
+                  <th>Code-barres</th>
+                  <td><code id="pageProductDetailBarcode">---</code></td>
+                  <th>Format / Conditionnement</th>
+                  <td id="pageProductDetailFormat">---</td>
+                </tr>
+                <tr>
+                  <th>Seuil d'alerte mini</th>
+                  <td id="pageProductMinStockDisplay">—</td>
+                  <th>Origine / Fournisseurs</th>
+                  <td id="pageProductDetailOrigin">---</td>
+                </tr>
+              </tbody>
+            </table>
           </div>
         </div>
 
-        <!-- KPIs Fiche Article -->
-        <div class="detail-meta-grid">
-          <div class="detail-meta-card" style="border-left:4px solid #059669;">
-            <div class="detail-meta-label">Stock Réel Disponible</div>
-            <div class="detail-meta-value" id="pageProductStockDisplay">0</div>
-          </div>
-          <div class="detail-meta-card">
-            <div class="detail-meta-label">Seuil d'Alerte Minimum</div>
-            <div class="detail-meta-value" id="pageProductMinStockDisplay">—</div>
-          </div>
-          <div class="detail-meta-card">
-            <div class="detail-meta-label">Prix d'Achat (PUMP)</div>
-            <div class="detail-meta-value" id="pageProductBuyPriceDisplay">—</div>
-          </div>
-          <div class="detail-meta-card" style="border-left:4px solid #2563eb;">
-            <div class="detail-meta-label">Prix Détail Réf. & Marge</div>
-            <div class="detail-meta-value" style="color:#1e3a8a;" id="pageProductDetailPriceDisplay">—</div>
-          </div>
-          <div class="detail-meta-card" style="border-left:4px solid #0f766e;">
-            <div class="detail-meta-label">Prix Gros Réf. & Marge</div>
-            <div class="detail-meta-value" style="color:#0f766e;" id="pageProductGrosPriceDisplay">—</div>
-          </div>
-          <div class="detail-meta-card" style="border-left:4px solid #7c3aed;">
-            <div class="detail-meta-label">Valeur Stock (au coût d'achat)</div>
-            <div class="detail-meta-value" style="color:#6d28d9;" id="pageProductValueDisplay">—</div>
-          </div>
-        </div>
-
-        <!-- Fournisseurs & Usines associés à cet Article (relation 1 ou plusieurs) -->
+        <!-- BLOC 2 : FOURNISSEURS & USINES ASSOCIÉS -->
         <div class="card">
           <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
             <div class="card-title">
-              <i class="fa-solid fa-industry text-primary"></i> Fournisseurs &amp; Usines Associés
-              <span class="status-pill blue" id="pageProductSuppliersCount" style="font-size:10.5px; margin-left:6px;">0</span>
+              <i class="fa-solid fa-industry" style="color:#475569;"></i> Fournisseurs &amp; Usines Associés
+              <span style="font-size:11.5px; color:#64748b; margin-left:6px; font-weight:500;" id="pageProductSuppliersCount">0</span>
             </div>
-            <button type="button" class="btn btn-sm btn-outline-primary" data-perm="products.create_edit" onclick="openManageProductSuppliersModal()">
-              <i class="fa-solid fa-link"></i> Gérer les fournisseurs liés
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-perm="products.create_edit" onclick="openManageProductSuppliersModal()">
+              <i class="fa-solid fa-link"></i> Gérer les liaisons
             </button>
           </div>
           <div id="pageProductSuppliersList" class="linked-entities-chips-grid">
@@ -1534,11 +1590,11 @@
           </div>
         </div>
 
-        <!-- Historique des Mouvements de Stock de cet Article -->
+        <!-- BLOC 3 : MOUVEMENTS DE STOCK -->
         <div class="card">
           <div class="card-header" style="display:flex; justify-content:space-between; align-items:center;">
-            <div class="card-title"><i class="fa-solid fa-arrows-left-right text-primary"></i> Mouvements de Stock de cet Article</div>
-            <span style="font-size:11px; color:#64748b;" id="pageProductMovementsCount">0 mouvement(s)</span>
+            <div class="card-title"><i class="fa-solid fa-arrows-left-right" style="color:#475569;"></i> Mouvements de Stock</div>
+            <span style="font-size:11.5px; color:#64748b;" id="pageProductMovementsCount">0 mouvement(s)</span>
           </div>
           <div class="table-responsive" style="max-height:280px; overflow-y:auto;">
             <table class="data-table">
@@ -1557,11 +1613,11 @@
           </div>
         </div>
 
-        <!-- Historique des Ventes contenant cet Article -->
+        <!-- BLOC 4 : HISTORIQUE DES VENTES DE CET ARTICLE -->
         <div class="card">
           <div class="card-header" style="display:flex; justify-content:space-between; align-items:center;">
-            <div class="card-title"><i class="fa-solid fa-receipt text-success"></i> Historique des Ventes de cet Article</div>
-            <span style="font-size:11px; color:#64748b;" id="pageProductSalesCount">0 vente(s)</span>
+            <div class="card-title"><i class="fa-solid fa-receipt text-primary"></i> Historique des Ventes</div>
+            <span style="font-size:11.5px; color:#64748b;" id="pageProductSalesCount">0 vente(s)</span>
           </div>
           <div class="table-responsive" style="max-height:280px; overflow-y:auto;">
             <table class="data-table">
@@ -1578,6 +1634,22 @@
               <tbody id="tbodyPageProductSales"></tbody>
             </table>
           </div>
+        </div>
+
+        <!-- RACCOURCIS DISCRETS EN BAS DE PAGE -->
+        <div class="client-bottom-shortcuts">
+          <button type="button" class="btn btn-sm btn-outline-primary" onclick="sellActiveProductFromDetail()">
+            <i class="fa-solid fa-cart-plus"></i> Vendre cet article
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" data-perm="stock.entry" onclick="entryActiveProductFromDetail()">
+            <i class="fa-solid fa-dolly"></i> + Entrée Stock
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" onclick="barcodeActiveProductFromDetail()">
+            <i class="fa-solid fa-barcode"></i> Code-barres
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="btnToggleArchiveProductDetail" style="display:none;" onclick="toggleArchiveActiveProductFromDetail()">
+            <i class="fa-solid fa-box-archive"></i> Archiver
+          </button>
         </div>
       </div>
     </section>
@@ -1654,94 +1726,111 @@
       </div>
       </div>
 
-      <!-- VUE DÉDIÉE : FICHE DÉTAIL VENTE (ARTICLES, LIVRAISONS, COMMANDES FOURNISSEURS, MARGES & WHATSAPP) -->
+      <!-- VUE DÉDIÉE : FICHE DÉTAIL VENTE (ÉPURÉE) -->
       <div id="viewSaleDetail" class="detail-view-container" style="display:none;">
-        <div class="detail-view-header">
-          <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+        <!-- En-tête minimaliste -->
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
             <button type="button" class="btn btn-secondary btn-sm" onclick="navigateTo('sales-history')">
-              <i class="fa-solid fa-arrow-left"></i> Retour aux Ventes
+              <i class="fa-solid fa-arrow-left"></i> Retour
             </button>
-            <div>
-              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                <h2 style="margin:0; font-size:20px; color:#0f172a;" id="saleDetailInvoiceNum">FAC-2026-0001</h2>
-                <span class="status-pill green" id="saleDetailPayBadge">SOLDÉ</span>
-                <span class="status-pill blue" id="saleDetailDeliveryBadge">LIVRÉ</span>
-              </div>
-              <div style="font-size:12.5px; color:#475569; margin-top:4px; display:flex; flex-wrap:wrap; gap:6px 14px;" id="saleDetailMetaLine">
-                <!-- Date, Client cliquable, Vendeur cliquable -->
-              </div>
-            </div>
+            <h2 style="margin:0; font-size:19px; color:#0f172a; font-weight:700;" id="saleDetailInvoiceNum">FAC-2026-0001</h2>
+            <span class="status-pill green" id="saleDetailPayBadge">SOLDÉ</span>
+            <span class="status-pill blue" id="saleDetailDeliveryBadge">LIVRÉ</span>
           </div>
-          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-            <button type="button" class="btn btn-success btn-sm" id="btnSaleDetailRecordPay" onclick="openSaleClientPaymentModal()" style="display:none;">
-              <i class="fa-solid fa-hand-holding-dollar"></i> + Versement Client
-            </button>
-            <button type="button" class="btn btn-sm" id="btnSaleDetailWaPay" onclick="sendSaleWhatsAppReminder('payment')" style="background:#16a34a; color:#fff; display:none;" title="Envoyer un rappel de paiement WhatsApp au client">
-              <i class="fa-brands fa-whatsapp"></i> Rappel Paiement
-            </button>
-            <button type="button" class="btn btn-sm" id="btnSaleDetailWaReady" onclick="sendSaleWhatsAppReminder('ready')" style="background:#0284c7; color:#fff;" title="Informer le client par WhatsApp que sa commande est prête à récupérer">
-              <i class="fa-brands fa-whatsapp"></i> Commande Prête
-            </button>
-            <button type="button" class="btn btn-primary btn-sm" onclick="printActiveSaleDetailReceipt()">
-              <i class="fa-solid fa-print"></i> Voir / Imprimer le Reçu
-            </button>
-            <button type="button" class="btn btn-outline-primary btn-sm" id="btnSaleDetailCommission" onclick="openSaleCommercialCommissionModal(activeDetailSaleId)" title="Attribuer ou modifier un commercial / client parrain et sa commission par article (même après le départ du client)">
-              <i class="fa-solid fa-handshake"></i> Commercial / Commission
-            </button>
-            <button type="button" class="btn btn-outline-primary btn-sm" id="btnSaleDetailEdit" style="display:none;" onclick="openEditSaleModal(activeDetailSaleId)" title="Modifier cette vente (Directeur et au-dessus)">
-              <i class="fa-solid fa-pen-to-square"></i> Modifier
-            </button>
-            <button type="button" class="btn btn-outline-danger btn-sm" id="btnSaleDetailDelete" style="display:none;" onclick="deleteActiveSaleDetail()" title="Annuler et supprimer cette vente (Directeur et au-dessus)">
-              <i class="fa-solid fa-trash"></i> Annuler vente
+          <span style="font-size:11.5px; color:#64748b;" id="saleDetailDateTop">—</span>
+        </div>
+
+        <!-- En-tête synthétique ultra-compact et neutre (seul le reste dû client > 0 passe en rouge) -->
+        <div class="client-compact-summary-strip">
+          <div class="ccs-item">
+            <span class="ccs-label">Total vente</span>
+            <strong class="ccs-val" id="saleDetailTotalVente">0 FCFA</strong>
+            <span class="ccs-sub" id="saleDetailRemiseHint"></span>
+          </div>
+          <span class="ccs-sep" aria-hidden="true"></span>
+          <div class="ccs-item">
+            <span class="ccs-label">Encaissé</span>
+            <strong class="ccs-val" id="saleDetailClientPaid">0 FCFA</strong>
+          </div>
+          <span class="ccs-sep" aria-hidden="true"></span>
+          <div class="ccs-item" id="saleDetailClientDueWrap">
+            <span class="ccs-label">Reste dû</span>
+            <strong class="ccs-val" id="saleDetailClientDue">0 FCFA</strong>
+          </div>
+          <span class="ccs-sep" aria-hidden="true"></span>
+          <div class="ccs-item">
+            <span class="ccs-label">Coût achat</span>
+            <strong class="ccs-val" id="saleDetailPurchaseCost">0 FCFA</strong>
+            <span class="ccs-sub" id="saleDetailSupplierPaid"></span>
+          </div>
+          <span class="ccs-sep" aria-hidden="true"></span>
+          <div class="ccs-item">
+            <span class="ccs-label">Marge</span>
+            <strong class="ccs-val" id="saleDetailPotentialMargin">••••••</strong>
+            <span class="ccs-sub" id="saleDetailNetCash"></span>
+            <button type="button" class="revolut-eye-btn" style="padding:1px 5px;" onclick="toggleMarginPrivacy()" title="Afficher / Masquer la marge (mode confidentiel)">
+              <i class="fa-solid fa-eye" data-margin-eye-icon></i>
             </button>
           </div>
         </div>
 
-        <!-- 4 KPIs Financiers & Marges -->
-        <div class="detail-meta-grid" style="margin-bottom:14px;">
-          <div class="detail-meta-card" style="border-left:4px solid #1e3a8a;">
-            <div class="detail-meta-label">Total Vente Client</div>
-            <div class="detail-meta-value" id="saleDetailTotalVente" style="color:#1e3a8a;">0 FCFA</div>
-            <div style="font-size:11px; color:#64748b;" id="saleDetailRemiseHint"></div>
-          </div>
-          <div class="detail-meta-card" style="border-left:4px solid #16a34a;">
-            <div class="detail-meta-label">Paiement Client (Av. / R.)</div>
-            <div class="detail-meta-value" id="saleDetailClientPaid" style="color:#15803d;">0 FCFA</div>
-            <div style="font-size:11.5px; font-weight:700;" id="saleDetailClientDue">Reste à payer : 0 FCFA</div>
-          </div>
-          <div class="detail-meta-card" style="border-left:4px solid #d97706;">
-            <div class="detail-meta-label">Coût Achat / Commandes Fournisseurs</div>
-            <div class="detail-meta-value" id="saleDetailPurchaseCost" style="color:#b45309;">0 FCFA</div>
-            <div style="font-size:11.5px; color:#475569;" id="saleDetailSupplierPaid">Versé aux fournisseurs : 0 FCFA</div>
-          </div>
-          <div class="detail-meta-card" style="border-left:4px solid #0f766e;">
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
-              <div class="detail-meta-label" style="margin:0;">Marge Potentielle &amp; Net Caisse</div>
-              <button type="button" class="revolut-eye-btn" onclick="toggleMarginPrivacy()" title="Afficher / Masquer la marge (mode confidentiel)">
-                <i class="fa-solid fa-eye" data-margin-eye-icon></i>
+        <!-- BLOC 1 : INFORMATIONS DE LA VENTE (TABLEAU PROPRE & SIMPLE) -->
+        <div class="card" style="padding:0; overflow:hidden;">
+          <div class="card-header" style="padding:10px 14px; display:flex; justify-content:space-between; align-items:center;">
+            <div class="card-title" style="font-size:13.5px; margin:0;">
+              <i class="fa-regular fa-file-lines" style="color:#475569;"></i> Informations de la Vente
+            </div>
+            <div style="display:flex; gap:6px; align-items:center;">
+              <button type="button" class="btn btn-sm btn-outline-primary" id="btnSaleDetailRecordPay" onclick="openSaleClientPaymentModal()" style="display:none; padding:2px 8px; font-size:11px;">
+                <i class="fa-solid fa-plus"></i> Encaisser
+              </button>
+              <button type="button" class="btn btn-sm btn-outline-secondary" style="padding:2px 8px; font-size:11px;" onclick="printActiveSaleDetailReceipt()">
+                <i class="fa-solid fa-print"></i> Reçu
               </button>
             </div>
-            <div class="detail-meta-value" id="saleDetailPotentialMargin" style="color:#0f766e;">••••••</div>
-            <div style="font-size:11.5px; font-weight:700; color:#334155;" id="saleDetailNetCash">Net en caisse : ••••••</div>
           </div>
+          <div class="table-responsive">
+            <table class="data-table client-info-table">
+              <tbody>
+                <tr>
+                  <th>Client</th>
+                  <td id="saleDetailInfoClient">—</td>
+                  <th>Date &amp; Heure</th>
+                  <td id="saleDetailInfoDate">—</td>
+                </tr>
+                <tr>
+                  <th>Vendeur</th>
+                  <td id="saleDetailInfoSeller">—</td>
+                  <th>Mode &amp; Bon sortie</th>
+                  <td id="saleDetailInfoMode">—</td>
+                </tr>
+                <tr>
+                  <th>Parrain / Commercial</th>
+                  <td colspan="3" id="saleDetailInfoCommercial">—</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div id="saleDetailMetaLine" style="display:none;"></div>
         </div>
 
-        <!-- Bloc 1 : Articles de la vente & suivi livraison par article -->
-        <div class="card" style="margin-bottom:14px;">
+        <!-- Bloc 2 : Articles de la vente & suivi livraison par article -->
+        <div class="card">
           <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
             <div class="card-title">
               <i class="fa-solid fa-boxes-stacked text-primary"></i> Articles Vendus &amp; Suivi Livraison
-              <span class="status-pill blue" id="saleDetailItemsCounter" style="font-size:10.5px; margin-left:6px;">0 article(s)</span>
+              <span style="font-size:11.5px; color:#64748b; margin-left:6px; font-weight:500;" id="saleDetailItemsCounter">0 article(s)</span>
             </div>
             <div style="display:flex; gap:6px; flex-wrap:wrap;">
-              <button type="button" class="btn btn-sm btn-warning" id="btnSaleDetailDispatchOrders" onclick="openPostSaleSupplierDispatchModal(activeDetailSaleId)">
-                <i class="fa-solid fa-truck-fast"></i> + Commander chez Fournisseur(s)
+              <button type="button" class="btn btn-sm btn-outline-primary" id="btnSaleDetailDispatchOrders" onclick="openPostSaleSupplierDispatchModal(activeDetailSaleId)">
+                <i class="fa-solid fa-truck-fast"></i> + Commander Usine
               </button>
-              <button type="button" class="btn btn-sm btn-outline-success" onclick="markSelectedSaleItemsDelivered()">
-                <i class="fa-solid fa-check-double"></i> Livrer la sélection
+              <button type="button" class="btn btn-sm btn-outline-secondary" onclick="markSelectedSaleItemsDelivered()">
+                <i class="fa-solid fa-check-double"></i> Livrer sélection
               </button>
               <button type="button" class="btn btn-sm btn-success" id="btnSaleDetailDeliverAll" onclick="markAllSaleItemsDelivered()">
-                <i class="fa-solid fa-box-open"></i> Tout Livrer &amp; Clôturer
+                <i class="fa-solid fa-box-open"></i> Tout Livrer
               </button>
             </div>
           </div>
@@ -1765,15 +1854,15 @@
           </div>
         </div>
 
-        <!-- Bloc 2 : Commandes Fournisseurs générées par cette vente -->
-        <div class="card" style="margin-bottom:14px;">
+        <!-- Bloc 3 : Commandes Fournisseurs générées par cette vente -->
+        <div class="card">
           <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
             <div class="card-title">
-              <i class="fa-solid fa-industry text-warning"></i> Commandes Fournisseurs Liées à cette Vente
-              <span class="status-pill amber" id="saleDetailOrdersCounter" style="font-size:10.5px; margin-left:6px;">0 commande(s)</span>
+              <i class="fa-solid fa-industry" style="color:#475569;"></i> Commandes Fournisseurs Liées
+              <span style="font-size:11.5px; color:#64748b; margin-left:6px; font-weight:500;" id="saleDetailOrdersCounter">0 commande(s)</span>
             </div>
-            <button type="button" class="btn btn-sm btn-outline-primary" onclick="switchTab('tab-orders')">
-              <i class="fa-solid fa-arrow-up-right-from-square"></i> Voir toutes les Commandes
+            <button type="button" class="btn btn-sm btn-outline-secondary" onclick="switchTab('tab-orders')">
+              <i class="fa-solid fa-arrow-up-right-from-square"></i> Toutes les Commandes
             </button>
           </div>
           <div class="table-responsive">
@@ -1794,11 +1883,11 @@
           </div>
         </div>
 
-        <!-- Bloc 3 : Historique des versements client -->
+        <!-- Bloc 4 : Historique des versements client -->
         <div class="card">
           <div class="card-header">
             <div class="card-title">
-              <i class="fa-solid fa-money-bill-wave text-success"></i> Historique des Versements du Client
+              <i class="fa-solid fa-money-bill-wave" style="color:#475569;"></i> Historique des Versements du Client
             </div>
           </div>
           <div class="table-responsive">
@@ -1816,6 +1905,28 @@
               <tbody id="tbodySaleDetailPayments"></tbody>
             </table>
           </div>
+        </div>
+
+        <!-- RACCOURCIS DISCRETS EN BAS DE PAGE -->
+        <div class="client-bottom-shortcuts">
+          <button type="button" class="btn btn-sm btn-outline-primary" onclick="printActiveSaleDetailReceipt()">
+            <i class="fa-solid fa-print"></i> Voir / Imprimer Reçu
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="btnSaleDetailCommission" onclick="openSaleCommercialCommissionModal(activeDetailSaleId)">
+            <i class="fa-solid fa-handshake"></i> Parrain / Commission
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="btnSaleDetailWaPay" onclick="sendSaleWhatsAppReminder('payment')" style="display:none;">
+            <i class="fa-brands fa-whatsapp"></i> Rappel Paiement
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="btnSaleDetailWaReady" onclick="sendSaleWhatsAppReminder('ready')">
+            <i class="fa-brands fa-whatsapp"></i> Commande Prête
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="btnSaleDetailEdit" style="display:none;" onclick="openEditSaleModal(activeDetailSaleId)">
+            <i class="fa-solid fa-pen"></i> Modifier
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-danger" id="btnSaleDetailDelete" style="display:none;" onclick="deleteActiveSaleDetail()">
+            <i class="fa-solid fa-trash"></i> Annuler vente
+          </button>
         </div>
       </div>
     </section>
@@ -2409,7 +2520,10 @@
                   <td id="pageClientEmailDisplay">—</td>
                   <th>Code Parrainage</th>
                   <td>
-                    <code id="pageClientPromoCodeDisplay" style="background:#f1f5f9; padding:1px 6px; border-radius:4px; color:#0f172a;">—</code>
+                    <code id="pageClientPromoCodeDisplay" style="background:#f1f5f9; padding:1px 6px; border-radius:4px; color:#0f172a; font-weight:700;">—</code>
+                    <button type="button" id="btnCopyClientPromo" class="btn btn-xs btn-outline-secondary" style="padding:1px 6px; font-size:10.5px; margin-left:4px; display:none;" onclick="copyPromoCodeText(document.getElementById('pageClientPromoCodeDisplay').innerText)" title="Copier le code promo">
+                      <i class="fa-regular fa-copy"></i>
+                    </button>
                     <span id="pageClientAvoirInline" style="font-size:11.5px; color:#475569; margin-left:8px;"></span>
                   </td>
                 </tr>
@@ -2491,6 +2605,9 @@
           </div>
         </div>
 
+        <!-- BLOC 4 : PARRAINAGE & COMMISSIONS DU CLIENT (COMPACT) -->
+        <div id="clientReferralSectionMount"></div>
+
         <!-- RACCOURCIS DISCRETS EN BAS DE PAGE -->
         <div class="client-bottom-shortcuts">
           <button type="button" class="btn btn-sm btn-outline-primary" onclick="openSaleForClientFromDetail()">
@@ -2516,7 +2633,7 @@
          ÉCRAN 5B : FOURNISSEURS & USINES PARTENAIRES (PAGE DÉDIÉE)
          ==================================================================== -->
     <section id="tab-suppliers" class="tab-pane">
-      <div class="screen-header">
+      <div class="screen-header" id="suppliersListScreenHeader">
         <div>
           <h2>🏭 Fournisseurs & Usines Partenaires</h2>
           <p>Répertoire dédié des usines, grossistes, contacts, catalogues fournis et historique des approvisionnements.</p>
@@ -2557,63 +2674,99 @@
         </div>
       </div>
 
-      <!-- VUE DÉDIÉE : PAGE FICHE FOURNISSEUR DÉTAILLÉE (SANS MODALE) -->
+      <!-- VUE DÉDIÉE : PAGE FICHE FOURNISSEUR DÉTAILLÉE (ÉPURÉE) -->
       <div id="viewPartnersSupplierDetail" class="detail-view-container" style="display:none;">
-        <div class="detail-view-header">
-          <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+        <!-- En-tête minimaliste -->
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
             <button type="button" class="btn btn-secondary btn-sm" onclick="navigateTo('fournisseurs')">
-              <i class="fa-solid fa-arrow-left"></i> Retour aux Fournisseurs
+              <i class="fa-solid fa-arrow-left"></i> Retour
             </button>
-            <div>
-              <div style="display:flex; align-items:center; gap:8px;">
-                <h2 style="margin:0; font-size:20px; color:#0f172a;" id="pageSupplierDetailName">Nom Usine / Fournisseur</h2>
-                <span class="status-pill purple" id="pageSupplierDetailSpecialty">Spécialité</span>
-              </div>
-              <div style="font-size:12px; color:#64748b; margin-top:2px;">
-                Localisation : <strong id="pageSupplierDetailCity">Douala</strong> | Téléphone : <span id="pageSupplierDetailPhone">---</span>
-              </div>
+            <h2 style="margin:0; font-size:19px; color:#0f172a; font-weight:700;" id="pageSupplierDetailName">Nom Usine / Fournisseur</h2>
+            <span class="badge" style="background:#f1f5f9; color:#334155; font-weight:600; padding:2px 8px; font-size:11px;" id="pageSupplierDetailSpecialty">Spécialité</span>
+          </div>
+          <span style="font-size:11.5px; color:#64748b; font-family:monospace;" id="pageSupplierDetailId">FOURN-...</span>
+        </div>
+
+        <!-- En-tête synthétique ultra-compact et neutre -->
+        <div class="client-compact-summary-strip">
+          <div class="ccs-item">
+            <span class="ccs-label">Articles fournis</span>
+            <strong class="ccs-val" id="pageSupplierArticlesSummary">0</strong>
+          </div>
+          <span class="ccs-sep" aria-hidden="true"></span>
+          <div class="ccs-item">
+            <span class="ccs-label">Commandes passées</span>
+            <strong class="ccs-val" id="pageSupplierOrdersCountDisplay">0</strong>
+          </div>
+          <span class="ccs-sep" aria-hidden="true"></span>
+          <div class="ccs-item">
+            <span class="ccs-label">Volume commandé</span>
+            <strong class="ccs-val" id="pageSupplierTotalOrderedDisplay">0 FCFA</strong>
+          </div>
+          <span class="ccs-sep" aria-hidden="true"></span>
+          <div class="ccs-item" id="pageSupplierReferralDueWrap">
+            <span class="ccs-label">Parrainage</span>
+            <strong class="ccs-val" id="pageSupplierReferralSummary">0 vente</strong>
+          </div>
+        </div>
+
+        <!-- BLOC 1 : INFORMATIONS DU FOURNISSEUR (TABLEAU PROPRE & SIMPLE) -->
+        <div class="card" style="padding:0; overflow:hidden;">
+          <div class="card-header" style="padding:10px 14px; display:flex; justify-content:space-between; align-items:center;">
+            <div class="card-title" style="font-size:13.5px; margin:0;">
+              <i class="fa-solid fa-industry" style="color:#475569;"></i> Informations du Fournisseur
             </div>
-          </div>
-          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-            <button class="btn btn-primary btn-sm" onclick="openOrderForSupplierFromDetail()">
-              <i class="fa-solid fa-truck-ramp-box"></i> 🚚 Passer Commande Usine
+            <button type="button" class="btn btn-sm btn-outline-secondary" style="padding:2px 8px; font-size:11px;" data-perm="clients.manage" onclick="editActiveSupplierFromDetail()" title="Modifier les informations">
+              <i class="fa-solid fa-pen"></i> Modifier
             </button>
           </div>
+          <div class="table-responsive">
+            <table class="data-table client-info-table">
+              <tbody>
+                <tr>
+                  <th>Raison sociale / Nom</th>
+                  <td id="pageSupplierInfoFullName">---</td>
+                  <th>Spécialité</th>
+                  <td id="pageSupplierInfoSpecialty">---</td>
+                </tr>
+                <tr>
+                  <th>Identifiant</th>
+                  <td><code id="pageSupplierInfoId">FOURN-...</code></td>
+                  <th>Téléphone / Contact</th>
+                  <td id="pageSupplierPhoneDisplay">---</td>
+                </tr>
+                <tr>
+                  <th>Ville &amp; Adresse</th>
+                  <td id="pageSupplierAddressDisplay">Douala</td>
+                  <th>N° Contribuable (NIU)</th>
+                  <td id="pageSupplierNiuDisplay">—</td>
+                </tr>
+                <tr>
+                  <th>Code Parrainage</th>
+                  <td colspan="3">
+                    <code id="pageSupplierPromoCodeDisplay" style="background:#f1f5f9; padding:1px 6px; border-radius:4px; color:#0f172a; font-weight:700;">—</code>
+                    <button type="button" id="btnCopySupplierPromo" class="btn btn-xs btn-outline-secondary" style="padding:1px 6px; font-size:10.5px; margin-left:4px; display:none;" onclick="copyPromoCodeText(document.getElementById('pageSupplierPromoCodeDisplay').innerText)" title="Copier le code promo">
+                      <i class="fa-regular fa-copy"></i>
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <span id="pageSupplierDetailCity" style="display:none;"></span>
+          <span id="pageSupplierDetailPhone" style="display:none;"></span>
         </div>
 
-        <!-- Meta KPIs du Fournisseur -->
-        <div class="detail-meta-grid">
-          <div class="detail-meta-card">
-            <div class="detail-meta-label">Numéro Téléphone / Contact</div>
-            <div class="detail-meta-value" id="pageSupplierPhoneDisplay">---</div>
-          </div>
-          <div class="detail-meta-card">
-            <div class="detail-meta-label">Adresse / Localisation Usine</div>
-            <div class="detail-meta-value" id="pageSupplierAddressDisplay">---</div>
-          </div>
-          <div class="detail-meta-card">
-            <div class="detail-meta-label">N° Contribuable</div>
-            <div class="detail-meta-value" id="pageSupplierNiuDisplay">---</div>
-          </div>
-          <div class="detail-meta-card" style="border-left:4px solid #3b82f6;">
-            <div class="detail-meta-label">Commandes Passées</div>
-            <div class="detail-meta-value" id="pageSupplierOrdersCountDisplay">0</div>
-          </div>
-          <div class="detail-meta-card" style="border-left:4px solid #10b981;">
-            <div class="detail-meta-label">Volume Total Commandé</div>
-            <div class="detail-meta-value" style="color:#059669;" id="pageSupplierTotalOrderedDisplay">0 FCFA</div>
-          </div>
-        </div>
-
-        <!-- Tableau des Tôles et Articles Référencés chez ce Fournisseur -->
+        <!-- BLOC 2 : CATALOGUE DES ARTICLES FOURNIS -->
         <div class="card">
           <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
             <div class="card-title">
-              <i class="fa-solid fa-boxes-stacked text-primary"></i> Catalogue des Articles &amp; Tôles Fournis (Tarifs Usine)
-              <span class="status-pill blue" id="pageSupplierArticlesCounter" style="font-size:10.5px; margin-left:6px;">0 article(s)</span>
+              <i class="fa-solid fa-boxes-stacked text-primary"></i> Catalogue des Articles Fournis
+              <span style="font-size:11.5px; color:#64748b; margin-left:6px; font-weight:500;" id="pageSupplierArticlesCounter">0 article(s)</span>
             </div>
-            <button type="button" class="btn btn-sm btn-outline-primary" data-perm="clients.manage" onclick="openManageSupplierProductsModal()">
-              <i class="fa-solid fa-link"></i> Gérer les articles fournis
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-perm="clients.manage" onclick="openManageSupplierProductsModal()">
+              <i class="fa-solid fa-link"></i> Gérer les articles
             </button>
           </div>
           <div class="table-responsive" style="max-height:280px; overflow-y:auto;">
@@ -2633,14 +2786,14 @@
           </div>
         </div>
 
-        <!-- Tableau des Bons de Commande Passés à cette Usine -->
+        <!-- BLOC 3 : HISTORIQUE DES COMMANDES PASSÉES -->
         <div class="card">
           <div class="card-header" style="display:flex; justify-content:space-between; align-items:center;">
             <div class="card-title">
-              <i class="fa-solid fa-truck text-secondary"></i> Historique des Bons de Commande Passés
+              <i class="fa-solid fa-truck" style="color:#475569;"></i> Historique des Bons de Commande Passés
             </div>
           </div>
-          <div class="table-responsive" style="max-height:240px; overflow-y:auto;">
+          <div class="table-responsive" style="max-height:260px; overflow-y:auto;">
             <table class="data-table">
               <thead>
                 <tr>
@@ -2655,6 +2808,25 @@
               <tbody id="tbodyPageSupplierOrders"></tbody>
             </table>
           </div>
+        </div>
+
+        <!-- BLOC 4 : PARRAINAGE & COMMISSIONS DU FOURNISSEUR -->
+        <div id="supplierReferralSectionMount"></div>
+
+        <!-- RACCOURCIS DISCRETS EN BAS DE PAGE -->
+        <div class="client-bottom-shortcuts">
+          <button type="button" class="btn btn-sm btn-outline-primary" onclick="openOrderForSupplierFromDetail()">
+            <i class="fa-solid fa-truck-ramp-box"></i> Passer Commande Usine
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" data-perm="clients.manage" onclick="openManageSupplierProductsModal()">
+            <i class="fa-solid fa-link"></i> Gérer Articles
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="btnPageSupplierCardShortcut" onclick="openSupplierCommercialCardFromDetail()">
+            <i class="fa-solid fa-id-card"></i> Carte &amp; QR Parrain
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" data-perm="clients.manage" onclick="openQuickSupplierModal()">
+            <i class="fa-solid fa-plus"></i> Nouveau Fournisseur
+          </button>
         </div>
       </div>
     </section>
@@ -4238,6 +4410,139 @@
               <!-- Rempli dynamiquement -->
             </tbody>
           </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         PAGE DÉDIÉE : FICHE UTILISATEUR / EMPLOYÉ / PARTENAIRE (ÉPURÉE)
+         ==================================================================== -->
+    <section id="tab-user-detail" class="tab-pane">
+      <div id="viewUserDetail" class="detail-view-container" style="display:flex;">
+        <!-- En-tête minimaliste -->
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="goBackFromUserDetail()">
+              <i class="fa-solid fa-arrow-left"></i> Retour
+            </button>
+            <h2 style="margin:0; font-size:19px; color:#0f172a; font-weight:700;" id="pageUserDetailName">Nom Utilisateur</h2>
+            <span class="badge" style="background:#f1f5f9; color:#334155; font-weight:600; padding:2px 8px; font-size:11px;" id="pageUserDetailRole">Rôle</span>
+            <span class="status-pill green" id="pageUserDetailStatus" style="font-size:10.5px;">Actif</span>
+          </div>
+          <span style="font-size:11.5px; color:#64748b; font-family:monospace;" id="pageUserDetailId">usr_...</span>
+        </div>
+
+        <!-- En-tête synthétique ultra-compact et neutre -->
+        <div class="client-compact-summary-strip">
+          <div class="ccs-item">
+            <span class="ccs-label">Ventes réalisées</span>
+            <strong class="ccs-val" id="pageUserSalesCountDisplay">0</strong>
+          </div>
+          <span class="ccs-sep" aria-hidden="true"></span>
+          <div class="ccs-item">
+            <span class="ccs-label">Ventes référées</span>
+            <strong class="ccs-val" id="pageUserRefCountDisplay">0</strong>
+          </div>
+          <span class="ccs-sep" aria-hidden="true"></span>
+          <div class="ccs-item">
+            <span class="ccs-label">Commissions gagnées</span>
+            <strong class="ccs-val" id="pageUserCommTotalDisplay">0 FCFA</strong>
+          </div>
+          <span class="ccs-sep" aria-hidden="true"></span>
+          <div class="ccs-item" id="pageUserCommDueWrap">
+            <span class="ccs-label">Solde commission dû</span>
+            <strong class="ccs-val" id="pageUserCommDueDisplay">0 FCFA</strong>
+          </div>
+        </div>
+
+        <!-- BLOC 1 : INFORMATIONS DU PROFIL UTILISATEUR -->
+        <div class="card" style="padding:0; overflow:hidden;">
+          <div class="card-header" style="padding:10px 14px; display:flex; justify-content:space-between; align-items:center;">
+            <div class="card-title" style="font-size:13.5px; margin:0;">
+              <i class="fa-regular fa-id-card" style="color:#475569;"></i> Informations du Profil
+            </div>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="btnPageUserEditTop" style="padding:2px 8px; font-size:11px; display:none;" onclick="editActiveUserFromDetail()">
+              <i class="fa-solid fa-pen"></i> Modifier
+            </button>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table client-info-table">
+              <tbody>
+                <tr>
+                  <th>Nom complet</th>
+                  <td id="pageUserInfoFullName">---</td>
+                  <th>Identifiant</th>
+                  <td><code id="pageUserInfoUsername">@---</code></td>
+                </tr>
+                <tr>
+                  <th>Rôle(s)</th>
+                  <td id="pageUserInfoRoles">---</td>
+                  <th>Code / Acronyme (Reçu)</th>
+                  <td><code id="pageUserInfoAcronym" style="background:#f1f5f9; padding:1px 6px; border-radius:4px; font-weight:700;">—</code></td>
+                </tr>
+                <tr>
+                  <th>Téléphone / WhatsApp</th>
+                  <td id="pageUserInfoPhone">—</td>
+                  <th>E-mail</th>
+                  <td id="pageUserInfoEmail">—</td>
+                </tr>
+                <tr>
+                  <th>Code Parrainage</th>
+                  <td>
+                    <code id="pageUserPromoCodeDisplay" style="background:#f1f5f9; padding:1px 6px; border-radius:4px; color:#0f172a; font-weight:700;">—</code>
+                    <button type="button" id="btnCopyUserPromo" class="btn btn-xs btn-outline-secondary" style="padding:1px 6px; font-size:10.5px; margin-left:4px; display:none;" onclick="copyPromoCodeText(document.getElementById('pageUserPromoCodeDisplay').innerText)" title="Copier le code promo">
+                      <i class="fa-regular fa-copy"></i>
+                    </button>
+                  </td>
+                  <th>Dernière connexion / Lien</th>
+                  <td id="pageUserInfoMeta">—</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- BLOC 2 : PARRAINAGE & COMMISSIONS DE L'UTILISATEUR -->
+        <div id="userReferralSectionMount"></div>
+
+        <!-- BLOC 3 : VENTES ENREGISTRÉES PAR CET UTILISATEUR -->
+        <div class="card" id="cardPageUserRecordedSales">
+          <div class="card-header" style="display:flex; justify-content:space-between; align-items:center;">
+            <div class="card-title">
+              <i class="fa-solid fa-receipt text-primary"></i> Ventes Enregistrées par cet Utilisateur
+            </div>
+            <span style="font-size:11.5px; color:#64748b;" id="pageUserRecordedSalesCounter">0 vente(s)</span>
+          </div>
+          <div class="table-responsive" style="max-height:300px; overflow-y:auto;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>N° Facture</th>
+                  <th>Date</th>
+                  <th>Client</th>
+                  <th style="text-align:right;">Total</th>
+                  <th style="text-align:center;">Statut</th>
+                </tr>
+              </thead>
+              <tbody id="tbodyPageUserRecordedSales"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- RACCOURCIS DISCRETS EN BAS DE PAGE -->
+        <div class="client-bottom-shortcuts" id="pageUserBottomShortcuts">
+          <button type="button" class="btn btn-sm btn-outline-primary" id="btnPageUserCardShortcut" onclick="openUserCommercialCardFromDetail()">
+            <i class="fa-solid fa-id-card"></i> Carte &amp; QR Parrain
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="btnPageUserResetLinkShortcut" style="display:none;" onclick="resetLinkActiveUserFromDetail()">
+            <i class="fa-solid fa-link"></i> Lien Réinitialisation MDP
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="btnPageUserRevokeShortcut" style="display:none;" onclick="revokeActiveUserFromDetail()">
+            <i class="fa-solid fa-power-off"></i> Révoquer sessions
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="btnPageUserEditShortcut" style="display:none;" onclick="editActiveUserFromDetail()">
+            <i class="fa-solid fa-pen"></i> Modifier ce compte
+          </button>
         </div>
       </div>
     </section>
