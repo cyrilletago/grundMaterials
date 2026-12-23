@@ -90,6 +90,96 @@ async function parseRequestBody(request) {
   }
 }
 
+async function sendWorkerTransactionalEmail(env, { to, subject, html, text }) {
+  const toAddr = String(to || '').trim();
+  if (!toAddr || !toAddr.includes('@')) {
+    return { sent: false, reason: 'missing_recipient' };
+  }
+  const fromAddr = String(env.EMAIL_FROM || 'GRUND MATERIALS <no-reply@grundmaterials.com>').trim();
+
+  // 1. Resend (recommandé : 3000 emails/mois gratuits vers n'importe quelle adresse depuis no-reply@grundmaterials.com)
+  if (env.RESEND_API_KEY) {
+    try {
+      const resp = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${env.RESEND_API_KEY}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          from: fromAddr,
+          to: [toAddr],
+          subject,
+          html,
+          text
+        })
+      });
+      if (resp.ok) {
+        const data = await resp.json().catch(() => ({}));
+        return { sent: true, provider: 'resend', id: data.id || null };
+      }
+      const errText = await resp.text().catch(() => '');
+      return { sent: false, provider: 'resend', reason: `http_${resp.status}`, error: errText.slice(0, 200) };
+    } catch (e) {
+      return { sent: false, provider: 'resend', reason: 'network_error', error: e.message };
+    }
+  }
+
+  // 2. Brevo (300 emails/jour gratuits)
+  if (env.BREVO_API_KEY) {
+    try {
+      const match = fromAddr.match(/^(.*?)<([^>]+)>$/);
+      const senderObj = match
+        ? { name: match[1].trim() || 'GRUND MATERIALS', email: match[2].trim() }
+        : { name: 'GRUND MATERIALS', email: fromAddr };
+      const resp = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'api-key': env.BREVO_API_KEY,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          sender: senderObj,
+          to: [{ email: toAddr }],
+          subject,
+          htmlContent: html,
+          textContent: text
+        })
+      });
+      if (resp.ok) {
+        const data = await resp.json().catch(() => ({}));
+        return { sent: true, provider: 'brevo', id: data.messageId || null };
+      }
+      const errText = await resp.text().catch(() => '');
+      return { sent: false, provider: 'brevo', reason: `http_${resp.status}`, error: errText.slice(0, 200) };
+    } catch (e) {
+      return { sent: false, provider: 'brevo', reason: 'network_error', error: e.message };
+    }
+  }
+
+  // 3. Cloudflare Email Sending native binding (si activé et bindé en env.EMAIL)
+  if (env.EMAIL && typeof env.EMAIL.send === 'function') {
+    try {
+      const match = fromAddr.match(/^(.*?)<([^>]+)>$/);
+      const fromObj = match
+        ? { name: match[1].trim() || 'GRUND MATERIALS', email: match[2].trim() }
+        : { name: 'GRUND MATERIALS', email: fromAddr };
+      await env.EMAIL.send({
+        from: fromObj,
+        to: toAddr,
+        subject,
+        html,
+        text
+      });
+      return { sent: true, provider: 'cloudflare_email' };
+    } catch (e) {
+      return { sent: false, provider: 'cloudflare_email', reason: 'binding_error', error: e.message };
+    }
+  }
+
+  return { sent: false, reason: 'provider_not_configured' };
+}
+
 export default {
   async fetch(request, env, _ctx) {
     const url = new URL(request.url);
@@ -133,7 +223,9 @@ export default {
         const miniApp = createMiniExpressApp();
         registerApiRoutes(miniApp, DB, {
           sessionSecret: env.SESSION_SECRET || null,
-          environment: env.APP_ENV || 'production'
+          environment: env.APP_ENV || 'production',
+          sendEmail: (payload) => sendWorkerTransactionalEmail(env, payload),
+          emailConfigured: Boolean(env.RESEND_API_KEY || env.BREVO_API_KEY || (env.EMAIL && typeof env.EMAIL.send === 'function'))
         });
 
         const matched = miniApp.match(method, url.pathname);

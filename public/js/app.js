@@ -849,14 +849,290 @@ function scrollToLandingSection(sectionId, pushUrl = true) {
   }
 }
 
+function isResetPasswordRoutePath() {
+  const path = String(window.location.pathname || '/').toLowerCase().replace(/\/+$/, '') || '/';
+  return path === '/reset-password';
+}
+
 function shouldPreferDirectLoginScreen() {
   const host = String(window.location.hostname || '').toLowerCase();
   const path = String(window.location.pathname || '/').toLowerCase().replace(/\/+$/, '') || '/';
   const hash = String(window.location.hash || '').toLowerCase();
   if (host.startsWith('app.')) return true;
-  if (path === '/login' || path === '/connexion') return true;
+  if (path === '/login' || path === '/connexion' || path === '/reset-password') return true;
   if (hash === '#login' || hash === '#connexion') return true;
   return false;
+}
+
+function evaluateStrongPasswordClient(password) {
+  const pwd = String(password || '');
+  const checks = {
+    length: pwd.length >= 8,
+    upper: /[A-Z]/.test(pwd),
+    lower: /[a-z]/.test(pwd),
+    digit: /[0-9]/.test(pwd),
+    special: /[^A-Za-z0-9]/.test(pwd)
+  };
+  const score = Object.values(checks).filter(Boolean).length;
+  const missing = [];
+  if (!checks.length) missing.push('8+ car.');
+  if (!checks.upper) missing.push('1 majuscule');
+  if (!checks.lower) missing.push('1 minuscule');
+  if (!checks.digit) missing.push('1 chiffre');
+  if (!checks.special) missing.push('1 caractère spécial');
+  return {
+    valid: missing.length === 0,
+    score,
+    checks,
+    message: missing.length === 0 ? 'Mot de passe fort.' : `Requis : ${missing.join(', ')}.`
+  };
+}
+
+function updatePasswordStrengthMeter(inputId, meterId) {
+  const input = document.getElementById(inputId);
+  const meter = document.getElementById(meterId);
+  if (!input || !meter) return;
+  const val = String(input.value || '');
+  if (!val) {
+    meter.innerHTML = '';
+    return;
+  }
+  const ev = evaluateStrongPasswordClient(val);
+  const cls = ev.score <= 2 ? 's-weak' : (ev.score === 3 ? 's-medium' : (ev.score === 4 ? 's-good' : 's-strong'));
+  const bars = [1, 2, 3, 4, 5].map(i => `<span class="pwd-strength-bar ${i <= ev.score ? cls : ''}"></span>`).join('');
+  meter.innerHTML = `
+    <div class="pwd-strength-bars">${bars}</div>
+    <div class="pwd-strength-checks">
+      <span class="${ev.checks.length ? 'ok' : ''}">${ev.checks.length ? '✓' : '○'} 8+ car.</span>
+      <span class="${ev.checks.upper ? 'ok' : ''}">${ev.checks.upper ? '✓' : '○'} Maj.</span>
+      <span class="${ev.checks.lower ? 'ok' : ''}">${ev.checks.lower ? '✓' : '○'} Min.</span>
+      <span class="${ev.checks.digit ? 'ok' : ''}">${ev.checks.digit ? '✓' : '○'} Chiffre</span>
+      <span class="${ev.checks.special ? 'ok' : ''}">${ev.checks.special ? '✓' : '○'} Spécial (!@#)</span>
+    </div>
+  `;
+}
+
+let activeResetPasswordToken = '';
+let activeResetShareData = null;
+
+function showLoginFormBox() {
+  const fLogin = document.getElementById('loginForm');
+  const fForgot = document.getElementById('forgotPasswordBox');
+  const fReset = document.getElementById('resetPasswordBox');
+  if (fLogin) fLogin.style.display = 'block';
+  if (fForgot) fForgot.style.display = 'none';
+  if (fReset) fReset.style.display = 'none';
+  if (isResetPasswordRoutePath()) pushAppPath('/login', true);
+}
+
+function openForgotPasswordView() {
+  const fLogin = document.getElementById('loginForm');
+  const fForgot = document.getElementById('forgotPasswordBox');
+  const fReset = document.getElementById('resetPasswordBox');
+  const resBox = document.getElementById('forgotResultBox');
+  if (fLogin) fLogin.style.display = 'none';
+  if (fReset) fReset.style.display = 'none';
+  if (fForgot) fForgot.style.display = 'block';
+  if (resBox) { resBox.style.display = 'none'; resBox.innerHTML = ''; }
+  const prefill = document.getElementById('loginUsernameInput')?.value.trim() || '';
+  const inp = document.getElementById('forgotIdentifierInput');
+  if (inp) {
+    if (prefill && !inp.value) inp.value = prefill;
+    setTimeout(() => inp.focus(), 40);
+  }
+}
+
+async function submitForgotPasswordForm(e) {
+  if (e) e.preventDefault();
+  const ident = (document.getElementById('forgotIdentifierInput')?.value || '').trim();
+  const btn = document.getElementById('btnForgotSubmit');
+  const resBox = document.getElementById('forgotResultBox');
+  if (!ident) return;
+  if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Envoi en cours...'; }
+  try {
+    const res = await fetch('/api/auth/forgot-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier: ident })
+    });
+    const data = await res.json();
+    if (resBox) {
+      const waPhone = String(data.support_phone || '237697696163').replace(/\D/g, '') || '237697696163';
+      const waMsg = encodeURIComponent(`Bonjour, j'ai besoin d'un lien de réinitialisation de mot de passe pour mon compte GRUND MATERIALS (${ident}).`);
+      resBox.style.display = 'block';
+      resBox.innerHTML = `
+        <div style="background:${data.email_sent ? '#ecfdf5' : '#eff6ff'}; border:1px solid ${data.email_sent ? '#a7f3d0' : '#bfdbfe'}; color:${data.email_sent ? '#065f46' : '#1e3a8a'}; border-radius:10px; padding:12px; font-size:12.5px; line-height:1.5;">
+          <div><strong>${data.email_sent ? '✓ E-mail envoyé !' : '✓ Demande enregistrée'}</strong></div>
+          <div style="margin-top:4px;">${escapeDialogHtml(data.message || '')}</div>
+          ${!data.email_sent ? `
+            <a href="https://wa.me/${waPhone}?text=${waMsg}" target="_blank" rel="noopener noreferrer" class="btn btn-success btn-sm" style="margin-top:10px; display:inline-flex; align-items:center; gap:6px;">
+              <i class="fa-brands fa-whatsapp"></i> Contacter l'administrateur sur WhatsApp
+            </a>
+          ` : ''}
+        </div>
+      `;
+    }
+  } catch (_) {
+    if (resBox) {
+      resBox.style.display = 'block';
+      resBox.innerHTML = `<div class="auth-login-error" style="display:flex;"><i class="fa-solid fa-circle-exclamation"></i><span>Erreur réseau. Veuillez réessayer.</span></div>`;
+    }
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-paper-plane"></i> Demander un lien de réinitialisation'; }
+  }
+}
+
+async function initResetPasswordViewFromUrl() {
+  const params = new URLSearchParams(window.location.search || '');
+  activeResetPasswordToken = (params.get('token') || '').trim();
+  document.body.classList.add('auth-locked');
+  document.body.classList.remove('show-public-landing');
+  const fLogin = document.getElementById('loginForm');
+  const fForgot = document.getElementById('forgotPasswordBox');
+  const fReset = document.getElementById('resetPasswordBox');
+  const formEl = document.getElementById('resetPasswordForm');
+  const infoEl = document.getElementById('resetAccountInfo');
+  const errEl = document.getElementById('resetErrorAlert');
+  const errTxt = document.getElementById('resetErrorText');
+  if (fLogin) fLogin.style.display = 'none';
+  if (fForgot) fForgot.style.display = 'none';
+  if (fReset) fReset.style.display = 'block';
+  if (formEl) formEl.style.display = 'none';
+  if (errEl) errEl.style.display = 'none';
+
+  if (!activeResetPasswordToken) {
+    if (infoEl) infoEl.innerText = '';
+    if (errTxt) errTxt.innerText = 'Jeton de réinitialisation manquant dans le lien.';
+    if (errEl) errEl.style.display = 'flex';
+    return;
+  }
+
+  try {
+    const res = await fetch('/api/auth/reset-password/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: activeResetPasswordToken })
+    });
+    const data = await res.json();
+    if (res.ok && data.success && data.user) {
+      if (infoEl) {
+        infoEl.innerHTML = `Compte : <strong>${escapeDialogHtml(data.user.name)}</strong> (<code>${escapeDialogHtml(data.user.username)}</code>) — choisissez votre nouveau mot de passe fort.`;
+      }
+      if (formEl) formEl.style.display = 'block';
+      setTimeout(() => document.getElementById('resetNewPassInput')?.focus(), 50);
+    } else {
+      if (infoEl) infoEl.innerText = '';
+      if (errTxt) errTxt.innerText = data.message || 'Ce lien est invalide ou a expiré.';
+      if (errEl) errEl.style.display = 'flex';
+    }
+  } catch (_) {
+    if (errTxt) errTxt.innerText = 'Impossible de vérifier le lien. Vérifiez votre connexion.';
+    if (errEl) errEl.style.display = 'flex';
+  }
+}
+
+async function submitResetPasswordForm(e) {
+  if (e) e.preventDefault();
+  const p1 = (document.getElementById('resetNewPassInput')?.value || '').trim();
+  const p2 = (document.getElementById('resetConfirmPassInput')?.value || '').trim();
+  const errEl = document.getElementById('resetErrorAlert');
+  const errTxt = document.getElementById('resetErrorText');
+  const btn = document.getElementById('btnResetPassSubmit');
+
+  const pol = evaluateStrongPasswordClient(p1);
+  if (!pol.valid) {
+    if (errTxt) errTxt.innerText = pol.message;
+    if (errEl) errEl.style.display = 'flex';
+    return;
+  }
+  if (p1 !== p2) {
+    if (errTxt) errTxt.innerText = 'Les deux mots de passe ne correspondent pas.';
+    if (errEl) errEl.style.display = 'flex';
+    return;
+  }
+  if (errEl) errEl.style.display = 'none';
+  if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Validation...'; }
+
+  try {
+    const res = await fetch('/api/auth/reset-password/complete', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: activeResetPasswordToken, new_password: p1 })
+    });
+    const data = await res.json();
+    if (res.ok && data.success && data.user) {
+      try { localStorage.setItem('gm_has_session', '1'); } catch (_) {}
+      currentUser = data.user;
+      realUser = data.realUser || data.user;
+      isImpersonating = false;
+      canSwitchProfile = Boolean(data.canSwitchProfile);
+      activeResetPasswordToken = '';
+      pushAppPath('/', true);
+      showLoginFormBox();
+      document.body.classList.remove('auth-locked', 'show-public-landing');
+      updateImpersonationBanner();
+      await loadCompany();
+      await loadUsers();
+      await loadInitialData();
+      showAppToast('Mot de passe activé', data.message || 'Vous êtes connecté avec votre nouveau mot de passe fort !', 'success', 4500);
+    } else {
+      if (errTxt) errTxt.innerText = data.message || 'Impossible de réinitialiser le mot de passe.';
+      if (errEl) errEl.style.display = 'flex';
+    }
+  } catch (_) {
+    if (errTxt) errTxt.innerText = 'Erreur réseau. Veuillez réessayer.';
+    if (errEl) errEl.style.display = 'flex';
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-check-circle"></i> Enregistrer et me connecter'; }
+  }
+}
+
+function openForcePasswordChangeModal() {
+  const modal = document.getElementById('modalForcePasswordChange');
+  if (!modal) return;
+  const cur = document.getElementById('forceCurPassInput');
+  const p1 = document.getElementById('forceNewPassInput');
+  const p2 = document.getElementById('forceConfirmPassInput');
+  const meter = document.getElementById('forcePassMeter');
+  if (cur) cur.value = '';
+  if (p1) p1.value = '';
+  if (p2) p2.value = '';
+  if (meter) meter.innerHTML = '';
+  modal.style.display = 'flex';
+  setTimeout(() => cur && cur.focus(), 60);
+}
+
+async function submitForcePasswordChange(e) {
+  if (e) e.preventDefault();
+  const cur = document.getElementById('forceCurPassInput')?.value || '';
+  const p1 = (document.getElementById('forceNewPassInput')?.value || '').trim();
+  const p2 = (document.getElementById('forceConfirmPassInput')?.value || '').trim();
+  const btn = document.getElementById('btnForceChangePassSubmit');
+  const pol = evaluateStrongPasswordClient(p1);
+  if (!pol.valid) {
+    showAppToast('Mot de passe trop faible', pol.message, 'warning', 4500);
+    return;
+  }
+  if (p1 !== p2) {
+    showAppToast('Confirmation incorrecte', 'Les deux mots de passe ne correspondent pas.', 'warning');
+    return;
+  }
+  if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Enregistrement...'; }
+  try {
+    const res = await api('/api/auth/change-password', 'POST', { current_password: cur, new_password: p1 });
+    if (res.success && res.user) {
+      currentUser = { ...currentUser, ...res.user, must_change_password: false };
+      if (realUser && realUser.id === currentUser.id) realUser = { ...realUser, ...res.user, must_change_password: false };
+      const modal = document.getElementById('modalForcePasswordChange');
+      if (modal) modal.style.display = 'none';
+      showAppToast('Mot de passe sécurisé', res.message || 'Votre nouveau mot de passe personnel est actif.', 'success', 4500);
+    } else {
+      showAppToast('Erreur', res.message || 'Impossible de modifier le mot de passe.', 'error', 4500);
+    }
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-check-circle"></i> Activer mon mot de passe sécurisé'; }
+  }
 }
 
 function hydratePublicLandingInfo(comp) {
@@ -948,6 +1224,11 @@ function openLoginFromLanding() {
 async function bootstrapSession() {
   try {
     applyAppEnvironmentStamp(document.body?.dataset?.appEnv || '');
+    // Si le lien est une page /reset-password?token=..., afficher directement le formulaire de réinitialisation
+    if (isResetPasswordRoutePath()) {
+      await initResetPasswordViewFromUrl();
+      return;
+    }
     // Éviter le flash de l'écran de connexion pour les visiteurs publics non connectés
     if (!shouldPreferDirectLoginScreen() && localStorage.getItem('gm_has_session') !== '1') {
       document.body.classList.add('show-public-landing');
@@ -983,7 +1264,11 @@ async function bootstrapSession() {
       await loadCompany();
       await loadUsers();
       await loadInitialData();
-      if (typeof initInteractiveGuideForCurrentUser === 'function') initInteractiveGuideForCurrentUser();
+      if (realUser && realUser.must_change_password && !isImpersonating) {
+        openForcePasswordChangeModal();
+      } else if (typeof initInteractiveGuideForCurrentUser === 'function') {
+        initInteractiveGuideForCurrentUser();
+      }
       return;
     }
   } catch (err) {
@@ -1009,6 +1294,7 @@ function showLoginScreen(errorMsg = '') {
   usersList = [];
   document.body.classList.add('auth-locked');
   document.body.classList.remove('show-public-landing');
+  if (!isResetPasswordRoutePath() && typeof showLoginFormBox === 'function') showLoginFormBox();
   updateImpersonationBanner();
   if (typeof closeSpotlightTour === 'function') closeSpotlightTour(false);
   if (typeof closeInteractiveHelpCenter === 'function') closeInteractiveHelpCenter();
@@ -1060,12 +1346,13 @@ async function submitLoginForm(e) {
   }
   if (errBox) errBox.style.display = 'none';
 
+  const rememberMe = document.getElementById('loginRememberMeCheckbox')?.checked !== false;
   try {
     const res = await fetch('/api/auth/login', {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, password })
+      body: JSON.stringify({ username, password, remember_me: rememberMe })
     });
     const data = await res.json();
 
@@ -1078,7 +1365,7 @@ async function submitLoginForm(e) {
       activePreviewRole = null;
       try { sessionStorage.removeItem('gm_admin_preview_role'); } catch (_) {}
       // Réinitialiser sur une URL propre à la connexion afin d'ouvrir directement la page d'accueil du profil
-      const postLoginPath = (window.location.pathname === '/login' || window.location.pathname === '/connexion' || window.location.pathname === '/collection' || window.location.pathname === '/contact')
+      const postLoginPath = (window.location.pathname === '/login' || window.location.pathname === '/connexion' || window.location.pathname === '/collection' || window.location.pathname === '/contact' || window.location.pathname === '/reset-password')
         ? '/'
         : (window.location.pathname || '/');
       pushAppPath(postLoginPath, true);
@@ -1089,7 +1376,11 @@ async function submitLoginForm(e) {
       await loadUsers();
       await loadInitialData();
       showAppToast("Connexion réussie", `Bienvenue ${currentUser.name} !`, "success", 3500);
-      if (typeof initInteractiveGuideForCurrentUser === 'function') initInteractiveGuideForCurrentUser();
+      if (data.must_change_password || currentUser.must_change_password) {
+        openForcePasswordChangeModal();
+      } else if (typeof initInteractiveGuideForCurrentUser === 'function') {
+        initInteractiveGuideForCurrentUser();
+      }
     } else {
       if (errBox && errTxt) {
         errTxt.innerText = data.message || "Identifiant ou mot de passe incorrect.";
@@ -4145,9 +4436,12 @@ async function saveUserProfile(e) {
     showAppToast("E-mail invalide", "Veuillez saisir une adresse e-mail valide (ou laisser vide).", "warning");
     return;
   }
-  if (new_password && new_password.length < 6) {
-    showAppToast("Mot de passe trop court", "Le nouveau mot de passe doit contenir au moins 6 caractères.", "warning");
-    return;
+  if (new_password) {
+    const pol = evaluateStrongPasswordClient(new_password);
+    if (!pol.valid) {
+      showAppToast("Mot de passe trop faible", pol.message, "warning", 4500);
+      return;
+    }
   }
 
   const payload = { name, email, phone, pin };
@@ -4600,6 +4894,14 @@ function renderUsersManagementSection() {
     const canToggleOrDelete = !isSelf && canManage;
     const linkedPartner = partnersAll.find(p => p.user_id === u.id || p.id === u.partner_id);
     const safeName = String(u.name || '').replace(/'/g, "\\'");
+    const lastLoginTxt = u.last_login_at
+      ? new Date(u.last_login_at).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' })
+      : 'Jamais connecté';
+    const secBadges = [
+      u.password_reset_requested_at ? '<span class="status-pill amber" style="font-size:9.5px; padding:1px 6px;">Reset demandé</span>' : '',
+      u.must_change_password ? '<span class="status-pill blue" style="font-size:9.5px; padding:1px 6px;">MDP à changer</span>' : '',
+      u.locked_until ? '<span class="status-pill red" style="font-size:9.5px; padding:1px 6px;">Verrouillé 5m</span>' : ''
+    ].filter(Boolean).join(' ');
     return `
       <tr class="user-row-clickable" ondblclick="openUserDetailModal('${u.id}')" title="Double-cliquez pour consulter le profil complet">
         <td>
@@ -4607,6 +4909,8 @@ function renderUsersManagementSection() {
           <span class="status-pill blue" style="font-family:monospace; font-size:10.5px; margin-left:5px; padding:1px 6px;" title="Code / Acronyme imprimé sur les reçus">${escapeDialogHtml(u.acronym || computeClientUserAcronym(u.name))}</span>
           ${u.email ? `<br><small style="color:#2563eb;"><i class="fa-solid fa-envelope"></i> ${escapeDialogHtml(u.email)}</small>` : ''}
           ${u.phone ? `<br><small style="color:#64748b;"><i class="fa-solid fa-phone"></i> ${escapeDialogHtml(u.phone)}</small>` : ''}
+          <div style="font-size:10px; color:#64748b; margin-top:2px;"><i class="fa-regular fa-clock"></i> Dernière connexion : ${lastLoginTxt}</div>
+          ${secBadges ? `<div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:3px;">${secBadges}</div>` : ''}
         </td>
         <td><code style="font-size:12px; color:#0f172a;">${escapeDialogHtml(u.username || '-')}</code></td>
         <td>
@@ -4627,8 +4931,14 @@ function renderUsersManagementSection() {
               <button type="button" class="btn btn-sm btn-primary" style="padding:4px 8px; font-size:11px;" onclick="startEditUser('${u.id}')" title="Modifier ce compte utilisateur">
                 <i class="fa-solid fa-pen"></i> Modifier
               </button>
-              <button type="button" class="btn btn-sm btn-outline-primary" style="padding:4px 8px; font-size:11px;" onclick="resetUserPassword('${u.id}', '${safeName}')" title="Réinitialiser le mot de passe">
+              <button type="button" class="btn btn-sm btn-success" style="padding:4px 8px; font-size:11px;" onclick="openGenerateUserResetLinkModal('${u.id}')" title="Générer un lien de réinitialisation 15 min (Email + WhatsApp)">
+                <i class="fa-solid fa-link"></i> Lien Reset
+              </button>
+              <button type="button" class="btn btn-sm btn-outline-primary" style="padding:4px 8px; font-size:11px;" onclick="resetUserPassword('${u.id}', '${safeName}')" title="Définir manuellement un mot de passe temporaire">
                 <i class="fa-solid fa-key"></i> MDP
+              </button>
+              <button type="button" class="btn btn-sm btn-outline-secondary" style="padding:4px 8px; font-size:11px;" onclick="revokeUserSessions('${u.id}', '${safeName}')" title="Déconnecter immédiatement tous les appareils (et déverrouiller)">
+                <i class="fa-solid fa-power-off"></i>
               </button>
             ` : ''}
             ${canToggleOrDelete ? `
@@ -4893,7 +5203,7 @@ async function resetUserPassword(userId, userName) {
         label: 'Nouveau mot de passe',
         type: 'password',
         required: true,
-        placeholder: 'Minimum 6 caractères'
+        placeholder: 'Min. 8 car., Maj, min, chiffre, spécial'
       },
       {
         name: 'confirm_password',
@@ -4906,17 +5216,94 @@ async function resetUserPassword(userId, userName) {
     validate: (vals) => {
       const p1 = String(vals.new_password || '').trim();
       const p2 = String(vals.confirm_password || '').trim();
-      if (p1.length < 6) return 'Le mot de passe doit contenir au moins 6 caractères.';
+      const pol = evaluateStrongPasswordClient(p1);
+      if (!pol.valid) return pol.message;
       if (p1 !== p2) return 'Les deux mots de passe ne correspondent pas.';
       return null;
     }
   });
   if (!form) return;
-  const res = await api(`/api/users/${userId}/password`, 'PUT', { new_password: form.new_password.trim() });
+  const res = await api(`/api/users/${userId}/password`, 'PUT', { new_password: form.new_password.trim(), must_change_password: true });
   if (res.success) {
-    showAppToast("Mot de passe mis à jour", res.message, "success", 4000);
+    await loadUsers();
+    renderUsersManagementSection();
+    showAppToast("Mot de passe mis à jour", res.message, "success", 4500);
   } else {
     showAppToast("Action refusée", res.message || "Erreur lors de la réinitialisation.", "error");
+  }
+}
+
+async function openGenerateUserResetLinkModal(userId) {
+  const res = await api(`/api/users/${encodeURIComponent(userId)}/reset-link`, 'POST', { send_email: true });
+  if (!res || !res.success) {
+    showAppToast("Erreur", (res && res.message) || "Impossible de générer le lien de réinitialisation.", "error");
+    return;
+  }
+  activeResetShareData = res;
+  const banner = document.getElementById('resetShareStatusBanner');
+  const urlInp = document.getElementById('resetShareUrlInput');
+  if (urlInp) urlInp.value = res.reset_url || '';
+  if (banner) {
+    if (res.email_sent) {
+      banner.innerHTML = `<div style="background:#ecfdf5; border:1px solid #a7f3d0; color:#065f46; border-radius:10px; padding:10px 12px; font-size:12.5px;"><strong><i class="fa-solid fa-envelope-circle-check"></i> E-mail envoyé automatiquement</strong> à <strong>${escapeDialogHtml(res.user_email)}</strong> depuis <code>no-reply@grundmaterials.com</code>. Vous pouvez aussi le partager sur WhatsApp ci-dessous.</div>`;
+    } else if (!res.user_email) {
+      banner.innerHTML = `<div style="background:#eff6ff; border:1px solid #bfdbfe; color:#1e3a8a; border-radius:10px; padding:10px 12px; font-size:12.5px;"><strong><i class="fa-solid fa-circle-info"></i> Aucune adresse e-mail renseignée</strong> pour <strong>${escapeDialogHtml(res.user_name)}</strong>. Envoyez ce lien unique en 1 clic sur WhatsApp ci-dessous.</div>`;
+    } else {
+      banner.innerHTML = `<div style="background:#fffbeb; border:1px solid #fde68a; color:#92400e; border-radius:10px; padding:10px 12px; font-size:12.5px;"><strong><i class="fa-solid fa-triangle-exclamation"></i> Lien généré (envoi e-mail non activé)</strong> — ajoutez la clé <code>RESEND_API_KEY</code> ou <code>BREVO_API_KEY</code> dans Cloudflare pour l'envoi auto depuis <code>no-reply@grundmaterials.com</code>. En attendant, envoyez-le sur WhatsApp ci-dessous.</div>`;
+    }
+  }
+  const modal = document.getElementById('modalUserResetLinkShare');
+  if (modal) modal.style.display = 'flex';
+  await loadUsers();
+  renderUsersManagementSection();
+}
+
+function closeUserResetLinkModal() {
+  const modal = document.getElementById('modalUserResetLinkShare');
+  if (modal) modal.style.display = 'none';
+}
+
+async function copyResetShareUrl() {
+  const val = document.getElementById('resetShareUrlInput')?.value || '';
+  if (!val) return;
+  try {
+    await navigator.clipboard.writeText(val);
+    showAppToast("Lien copié", "Lien de réinitialisation copié (valable 15 minutes).", "success", 3000);
+  } catch (_) {
+    const inp = document.getElementById('resetShareUrlInput');
+    if (inp) { inp.select(); document.execCommand('copy'); }
+    showAppToast("Lien copié", "Lien copié dans le presse-papiers.", "success", 3000);
+  }
+}
+
+function sendResetLinkViaWhatsApp() {
+  if (!activeResetShareData) return;
+  const text = activeResetShareData.whatsapp_text || activeResetShareData.reset_url || '';
+  if (typeof openWhatsappUrl === 'function') {
+    openWhatsappUrl(activeResetShareData.user_phone || '', text);
+  } else {
+    const digits = String(activeResetShareData.user_phone || '').replace(/\D/g, '');
+    const url = digits ? `https://wa.me/${digits}?text=${encodeURIComponent(text)}` : `https://wa.me/?text=${encodeURIComponent(text)}`;
+    window.open(url, '_blank', 'noopener');
+  }
+}
+
+async function revokeUserSessions(userId, userName) {
+  const ok = await openAppConfirmDialog({
+    title: 'Déconnecter tous les appareils',
+    message: `Voulez-vous déconnecter immédiatement toutes les sessions actives de « ${userName} » (téléphones & PC) et réinitialiser tout verrouillage éventuel ?`,
+    confirmText: 'Déconnecter maintenant',
+    variant: 'warning',
+    icon: 'fa-power-off'
+  });
+  if (!ok) return;
+  const res = await api(`/api/users/${encodeURIComponent(userId)}/revoke-sessions`, 'POST', {});
+  if (res && res.success) {
+    await loadUsers();
+    renderUsersManagementSection();
+    showAppToast("Sessions révoquées", res.message, "success", 4000);
+  } else {
+    showAppToast("Erreur", (res && res.message) || "Impossible de révoquer les sessions.", "error");
   }
 }
 
@@ -4941,14 +5328,21 @@ async function submitNewUserForm() {
     return;
   }
 
-  if (!editId && password.length < 6) {
-    showAppToast("Mot de passe requis", "Veuillez saisir un mot de passe d'au moins 6 caractères.", "warning");
-    return;
+  if (!editId) {
+    const pol = evaluateStrongPasswordClient(password);
+    if (!pol.valid) {
+      showAppToast("Mot de passe fort requis", pol.message, "warning", 4500);
+      return;
+    }
   }
-  if (editId && password && password.length < 6) {
-    showAppToast("Mot de passe trop court", "Le nouveau mot de passe doit contenir au moins 6 caractères.", "warning");
-    return;
+  if (editId && password) {
+    const pol = evaluateStrongPasswordClient(password);
+    if (!pol.valid) {
+      showAppToast("Mot de passe fort requis", pol.message, "warning", 4500);
+      return;
+    }
   }
+  const mustChangePass = document.getElementById('newUserMustChangePassCheckbox')?.checked !== false;
 
   let res;
   if (editId) {
@@ -4962,7 +5356,10 @@ async function submitNewUserForm() {
       pin: pin || undefined,
       partner_id: isPlatformAdminUser() ? (partner_id || null) : undefined
     };
-    if (password) payload.password = password;
+    if (password) {
+      payload.password = password;
+      payload.must_change_password = mustChangePass;
+    }
     res = await api(`/api/users/${editId}`, 'PUT', payload);
   } else {
     res = await api('/api/users', 'POST', {
@@ -4970,6 +5367,7 @@ async function submitNewUserForm() {
       username,
       email,
       password,
+      must_change_password: mustChangePass,
       roles,
       phone,
       acronym,
@@ -14383,37 +14781,53 @@ function openClientDetailPage(clientId, pushHash = true) {
   document.getElementById('pageClientCityDisplay').innerText = `${client.city || 'Douala'}${client.address ? ' — ' + client.address : ''}`;
   document.getElementById('pageClientNiuDisplay').innerText = client.niu || 'Particulier (Sans NIU)';
 
-  // Calcul des ventes et crédits associés
+  // Calcul des ventes du client (source unique de vérité : Total acheté = Total versé + Reste total dû)
   const clientSales = (completedSalesList || []).filter(s => {
     return (s.client_id && s.client_id === client.id) ||
            (s.client && s.client.id === client.id) ||
            (s.client && s.client.name && s.client.name.toLowerCase() === client.name.toLowerCase());
-  });
+  }).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
 
-  const totalPurchases = clientSales.reduce((sum, s) => sum + (Number(s.total_ttc) || 0), 0);
-  document.getElementById('pageClientTotalPurchasesDisplay').innerText = `${Number(totalPurchases).toLocaleString()} FCFA`;
+  let totalPurchases = 0;
+  let totalPaidAll = 0;
+  let totalRemainingAll = 0;
+  let unpaidSalesCount = 0;
 
-  // Calcul du solde de crédit dû
-  const clientCredits = (clientCreditsList || []).filter(c => {
-    return (c.client_id && c.client_id === client.id) ||
-           (c.client_name && c.client_name.toLowerCase() === client.name.toLowerCase());
-  });
-
-  const totalOutstandingCredit = clientCredits.reduce((sum, c) => {
-    if (c.statut !== 'SOLDE') {
-      return sum + (Number(c.solde_restant_du) || 0);
+  clientSales.forEach(s => {
+    const fin = computeSaleFinancialsClient(s);
+    totalPurchases += fin.totalVente;
+    totalPaidAll += fin.montantPayeClient;
+    if (fin.resteClient > 0) {
+      totalRemainingAll += fin.resteClient;
+      unpaidSalesCount++;
     }
-    return sum;
-  }, 0);
+  });
 
+  const elTotPurch = document.getElementById('pageClientTotalPurchasesDisplay');
+  const elTotPaid = document.getElementById('pageClientTotalPaidDisplay');
   const credDisplay = document.getElementById('pageClientOutstandingCreditDisplay');
-  credDisplay.innerText = `${Number(totalOutstandingCredit).toLocaleString()} FCFA`;
-  credDisplay.style.color = totalOutstandingCredit > 0 ? '#dc2626' : '#059669';
+  const remWrap = document.getElementById('pageClientRemainingWrap');
+  const unpaidCountEl = document.getElementById('pageClientUnpaidCountDisplay');
+  if (elTotPurch) elTotPurch.innerText = `${Math.round(totalPurchases).toLocaleString()} FCFA`;
+  if (elTotPaid) elTotPaid.innerText = `${Math.round(totalPaidAll).toLocaleString()} FCFA`;
+  if (credDisplay) credDisplay.innerText = `${Math.round(totalRemainingAll).toLocaleString()} FCFA`;
+  if (remWrap) remWrap.classList.toggle('has-due', totalRemainingAll > 0);
+  if (unpaidCountEl) {
+    unpaidCountEl.innerText = unpaidSalesCount > 0 ? `(sur ${unpaidSalesCount} vente${unpaidSalesCount > 1 ? 's' : ''})` : '';
+  }
 
-  // Bouton direct pour payer le crédit
+  // Bouton direct pour encaisser
   const btnPayCredit = document.getElementById('btnPageClientPayCredit');
   if (btnPayCredit) {
-    btnPayCredit.style.display = totalOutstandingCredit > 0 ? 'inline-flex' : 'none';
+    btnPayCredit.style.display = totalRemainingAll > 0 ? 'inline-flex' : 'none';
+  }
+
+  // Réinitialiser la sélection multi-ventes
+  selectedClientSalesForSettle = new Set();
+  const selAllCb = document.getElementById('cbSelectAllClientUnpaidSales');
+  if (selAllCb) {
+    selAllCb.checked = false;
+    selAllCb.disabled = unpaidSalesCount === 0;
   }
 
   // Statut Code Promo Client / Espace Commercial (commission par article FCFA / unité)
@@ -14436,7 +14850,7 @@ function openClientDetailPage(clientId, pushHash = true) {
       if (bannerTitleEl) {
         bannerTitleEl.innerText = linkedComm
           ? 'Client Parrain / Espace Commercial Actif'
-          : 'Code Promo Personnel (Parrainage Actif)';
+          : 'Code Promo Personnel';
       }
       const elCode = document.getElementById('pageClientPromoCodeDisplay');
       const elRate = document.getElementById('pageClientPromoRateDisplay');
@@ -14450,34 +14864,47 @@ function openClientDetailPage(clientId, pushHash = true) {
     if (btnPromote) btnPromote.style.display = isGenericClient ? 'none' : 'inline-flex';
   }
 
-  // Historique des factures et ventes
+  // SECTION 1 : Ventes spécifiques du client (avec checkbox multi-solde & bouton + Encaisser par vente)
   const tbodySales = document.getElementById('tbodyPageClientSales');
   const counterSales = document.getElementById('pageClientSalesCounter');
+  const canCollect = hasPermission('credits.collect') || hasPermission('pos.sell');
   if (tbodySales) {
     if (clientSales.length === 0) {
-      tbodySales.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:15px; color:#64748b;">Aucun achat enregistré pour ce client pour le moment.</td></tr>';
-      if (counterSales) counterSales.innerText = '0 facture';
+      tbodySales.innerHTML = '<tr><td colspan="9" style="text-align:center; padding:18px; color:#64748b;">Aucune vente enregistrée pour ce client pour le moment.</td></tr>';
+      if (counterSales) counterSales.innerText = '0 vente';
     } else {
-      if (counterSales) counterSales.innerText = `${clientSales.length} facture(s)`;
+      if (counterSales) counterSales.innerText = `${clientSales.length} vente(s)${unpaidSalesCount > 0 ? ` • ${unpaidSalesCount} à solder` : ''}`;
       tbodySales.innerHTML = clientSales.map(s => {
         const fin = computeSaleFinancialsClient(s);
         const resteDu = fin.resteClient;
-        const mode = (s.reglement && s.reglement.mode ? s.reglement.mode : 'especes').toUpperCase();
+        const itemsTxt = (s.items || []).slice(0, 2).map(it => {
+          const ref = getProductRefCode(it);
+          return `${it.quantite}× ${escapeDialogHtml(it.name || 'Article')}${ref ? ` <span class="article-ref-tag">${escapeDialogHtml(ref)}</span>` : ''}`;
+        }).join(', ') + ((s.items || []).length > 2 ? ` <small style="color:#64748b;">(+${s.items.length - 2})</small>` : '');
+        const safeSaleId = escapeHtmlAttr(s.id);
         return `
-          <tr class="clickable-detail-row" ondblclick="navigateTo('sale-detail', { id: '${s.id}' })" title="Double-cliquer pour ouvrir le détail de la vente">
+          <tr class="clickable-detail-row" ondblclick="navigateTo('sale-detail', { id: '${safeSaleId}' })" title="Double-cliquer pour ouvrir le détail de la vente">
+            <td style="text-align:center;" onclick="event.stopPropagation()">
+              ${resteDu > 0 && canCollect ? `<input type="checkbox" class="client-sale-settle-cb" data-sale-id="${safeSaleId}" data-remaining="${resteDu}" onchange="onClientSaleSettleCbChange()">` : '<span style="color:#cbd5e1;">—</span>'}
+            </td>
             <td>${renderSaleLink(s, s.invoice_number)}</td>
-            <td><small>${new Date(s.date).toLocaleString('fr-FR')}</small></td>
-            <td style="text-align:right; font-weight:700;">${fin.totalVente.toLocaleString()} FCFA</td>
-            <td style="text-align:right; color:#059669;">${fin.montantPayeClient.toLocaleString()} FCFA</td>
-            <td style="text-align:right; font-weight:700; color:${resteDu > 0 ? '#dc2626' : '#64748b'};">${resteDu > 0 ? resteDu.toLocaleString() + ' F' : '-'}</td>
-            <td><span class="status-pill gray">${mode}</span></td>
-            <td style="text-align:center;"><span class="status-pill ${resteDu > 0 ? 'amber' : 'green'}">${resteDu > 0 ? 'Avance / Reste dû' : 'Soldé'}</span></td>
+            <td><small>${s.date ? new Date(s.date).toLocaleDateString('fr-FR') : '-'}</small></td>
+            <td style="max-width:260px;"><small>${itemsTxt || '-'}</small></td>
+            <td style="text-align:right; font-weight:600;">${fin.totalVente.toLocaleString()} F</td>
+            <td style="text-align:right; color:#334155;">${fin.montantPayeClient.toLocaleString()} F</td>
+            <td style="text-align:right; font-weight:700; color:${resteDu > 0 ? '#dc2626' : '#94a3b8'};">${resteDu > 0 ? resteDu.toLocaleString() + ' F' : '0 F'}</td>
+            <td style="text-align:center;"><span class="status-pill ${resteDu > 0 ? 'amber' : 'green'}">${resteDu > 0 ? (fin.montantPayeClient > 0 ? 'Partiel' : 'Impayé') : 'Soldé'}</span></td>
             <td style="text-align:center; white-space:nowrap;" onclick="event.stopPropagation()">
-              <button class="btn btn-sm btn-outline-primary" style="padding:2px 6px; font-size:11px;" onclick="navigateTo('sale-detail', { id: '${s.id}' })" title="Voir détail vente">
+              ${resteDu > 0 && canCollect ? `
+                <button type="button" class="btn btn-sm btn-success" style="padding:2px 8px; font-size:11px; margin-right:3px;" onclick="openSingleSalePaymentModal('${safeSaleId}')" title="Encaisser un versement (partiel ou solde) spécifiquement sur cette vente">
+                  <i class="fa-solid fa-plus"></i> Encaisser
+                </button>
+              ` : ''}
+              <button type="button" class="btn btn-sm btn-outline-primary" style="padding:2px 6px; font-size:11px; margin-right:2px;" onclick="navigateTo('sale-detail', { id: '${safeSaleId}' })" title="Ouvrir la fiche vente">
                 <i class="fa-solid fa-eye"></i>
               </button>
-              <button class="btn btn-sm btn-outline-secondary" style="padding:2px 6px; font-size:11px;" onclick="printSaleById('${s.id}')" title="Imprimer ou Afficher Facture">
-                <i class="fa-solid fa-print"></i> Reçu
+              <button type="button" class="btn btn-sm btn-outline-secondary" style="padding:2px 6px; font-size:11px;" onclick="printSaleById('${safeSaleId}')" title="Imprimer / Voir Reçu">
+                <i class="fa-solid fa-print"></i>
               </button>
             </td>
           </tr>
@@ -14485,33 +14912,70 @@ function openClientDetailPage(clientId, pushHash = true) {
       }).join('');
     }
   }
+  updateClientMultiSettleBar();
 
-  // Historique des crédits
-  const tbodyCredits = document.getElementById('tbodyPageClientCredits');
-  if (tbodyCredits) {
-    if (clientCredits.length === 0) {
-      tbodyCredits.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:15px; color:#64748b;">Aucun dossier de crédit client ouvert pour cet acheteur.</td></tr>';
+  // SECTION 2 : Historique exact et chronologique des Paiements reçus du client (clairement séparé des Ventes)
+  const paymentRows = [];
+  clientSales.forEach(s => {
+    const fin = computeSaleFinancialsClient(s);
+    const pArr = Array.isArray(s.paiements_client) ? s.paiements_client : [];
+    if (pArr.length > 0) {
+      pArr.forEach(p => {
+        const amt = Math.round(Number(p.montant) || 0);
+        if (amt <= 0) return;
+        paymentRows.push({
+          date: p.date || s.date,
+          sale: s,
+          montant: amt,
+          mode: p.mode || (s.reglement && s.reglement.mode) || 'especes',
+          motif: p.motif || 'Règlement client',
+          reference_piece: p.reference_piece || '',
+          batch_ref: p.batch_ref || '',
+          user_name: p.user_name || s.vendeur_name || 'Boutique',
+          user_code: p.user_code || ''
+        });
+      });
+    } else if (fin.montantPayeClient > 0) {
+      paymentRows.push({
+        date: s.date,
+        sale: s,
+        montant: fin.montantPayeClient,
+        mode: (s.reglement && s.reglement.mode) || 'especes',
+        motif: fin.resteClient > 0 ? 'Avance initiale client' : 'Règlement intégral',
+        reference_piece: '',
+        batch_ref: '',
+        user_name: s.vendeur_name || s.caissier_name || 'Boutique',
+        user_code: s.vendeur_code || ''
+      });
+    }
+  });
+  paymentRows.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+
+  const totalPaymentsHistorySum = paymentRows.reduce((sum, p) => sum + p.montant, 0);
+  const tbodyPayments = document.getElementById('tbodyPageClientPayments');
+  const counterPayments = document.getElementById('pageClientPaymentsCounter');
+  if (counterPayments) {
+    counterPayments.innerText = `${paymentRows.length} versement(s) • Total : ${totalPaymentsHistorySum.toLocaleString()} FCFA`;
+  }
+  if (tbodyPayments) {
+    if (paymentRows.length === 0) {
+      tbodyPayments.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:18px; color:#64748b;">Aucun paiement enregistré pour ce client.</td></tr>';
     } else {
-      tbodyCredits.innerHTML = clientCredits.map(c => {
-        const isSolde = c.statut === 'SOLDE';
+      tbodyPayments.innerHTML = paymentRows.map(p => {
+        const dt = p.date ? new Date(p.date).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-';
+        const modeLabel = typeof formatPaymentModeLabel === 'function' ? formatPaymentModeLabel(p.mode) : String(p.mode || 'Espèces').toUpperCase();
+        const batchPill = p.batch_ref ? `<span class="status-pill blue" style="font-size:9.5px; padding:1px 5px; margin-left:4px;" title="Règlement groupé ${escapeHtmlAttr(p.batch_ref)}">Lot groupé</span>` : '';
         return `
-          <tr ${c.sale_id || c.invoice_number ? `class="clickable-detail-row" ondblclick="navigateTo('sale-detail', { id: '${c.sale_id || c.invoice_number}' })" title="Double-cliquer pour ouvrir la vente"` : ''}>
-            <td>${c.invoice_number ? renderSaleLink(c.sale_id || c.invoice_number, c.invoice_number) : '-'}</td>
-            <td>${c.date_vente ? new Date(c.date_vente).toLocaleDateString('fr-FR') : '-'}</td>
-            <td><span class="badge" style="background:#fef3c7; color:#b45309;">${c.date_echeance ? new Date(c.date_echeance).toLocaleDateString('fr-FR') : 'Non définie'}</span></td>
-            <td style="text-align:right;">${Number(c.montant_credit_initial || 0).toLocaleString()} FCFA</td>
-            <td style="text-align:right; color:#059669; font-weight:700;">${Number(c.montant_deja_paye || 0).toLocaleString()} FCFA</td>
-            <td style="text-align:right; color:${isSolde ? '#059669' : '#dc2626'}; font-weight:800;">${Number(c.solde_restant_du || 0).toLocaleString()} FCFA</td>
-            <td style="text-align:center;"><span class="status-pill ${isSolde ? 'green' : 'red'}">${isSolde ? 'SOLDÉ' : 'EN COURS'}</span></td>
-            <td style="text-align:center;">
-              ${!isSolde ? `
-                <button class="btn btn-sm btn-success" style="padding:2px 8px; font-size:11px;" onclick="openCollectCreditModal('${c.id}')" title="Encaisser un versement">
-                  <i class="fa-solid fa-hand-holding-dollar"></i> Encaisser
-                </button>
-              ` : `
-                <span style="color:#059669; font-size:12px;"><i class="fa-solid fa-check-circle"></i> Clôturé</span>
-              `}
+          <tr>
+            <td><small>${dt}</small></td>
+            <td>${renderSaleLink(p.sale, p.sale.invoice_number || p.sale.id)}</td>
+            <td>
+              <span>${escapeDialogHtml(p.motif)}</span>${batchPill}
+              ${p.reference_piece ? `<div style="font-size:10.5px; color:#64748b; font-family:monospace;">Réf : ${escapeDialogHtml(p.reference_piece)}</div>` : ''}
             </td>
+            <td><small><strong>${escapeDialogHtml(modeLabel)}</strong></small></td>
+            <td><small>${escapeDialogHtml(p.user_name)}${p.user_code ? ` <span style="color:#64748b; font-family:monospace;">(${escapeDialogHtml(p.user_code)})</span>` : ''}</small></td>
+            <td style="text-align:right; font-weight:700; color:#0f172a; white-space:nowrap;">${p.montant.toLocaleString()} FCFA</td>
           </tr>
         `;
       }).join('');
@@ -14520,6 +14984,196 @@ function openClientDetailPage(clientId, pushHash = true) {
 
   if (pushHash) {
     pushAppPath(`/client/${encodeURIComponent(client.id)}`);
+  }
+}
+
+let selectedClientSalesForSettle = new Set();
+let activeBatchSettleSalesData = [];
+
+function onClientSaleSettleCbChange() {
+  selectedClientSalesForSettle = new Set();
+  const cbs = Array.from(document.querySelectorAll('#tbodyPageClientSales .client-sale-settle-cb'));
+  cbs.forEach(cb => {
+    if (cb.checked) selectedClientSalesForSettle.add(cb.getAttribute('data-sale-id'));
+  });
+  const selAll = document.getElementById('cbSelectAllClientUnpaidSales');
+  if (selAll && cbs.length > 0) {
+    selAll.checked = cbs.every(cb => cb.checked);
+  }
+  updateClientMultiSettleBar();
+}
+
+function toggleAllClientUnpaidSales(checked) {
+  const cbs = Array.from(document.querySelectorAll('#tbodyPageClientSales .client-sale-settle-cb'));
+  cbs.forEach(cb => { cb.checked = Boolean(checked); });
+  onClientSaleSettleCbChange();
+}
+
+function clearClientSalesSelection() {
+  toggleAllClientUnpaidSales(false);
+}
+
+function updateClientMultiSettleBar() {
+  const bar = document.getElementById('clientMultiSettleBar');
+  if (!bar) return;
+  const cbs = Array.from(document.querySelectorAll('#tbodyPageClientSales .client-sale-settle-cb:checked'));
+  if (cbs.length === 0) {
+    bar.style.display = 'none';
+    return;
+  }
+  const totalExact = cbs.reduce((sum, cb) => sum + (Number(cb.getAttribute('data-remaining')) || 0), 0);
+  const cntEl = document.getElementById('clientMultiSettleCount');
+  const totEl = document.getElementById('clientMultiSettleTotal');
+  if (cntEl) cntEl.innerText = `${cbs.length} vente${cbs.length > 1 ? 's' : ''} sélectionnée${cbs.length > 1 ? 's' : ''}`;
+  if (totEl) totEl.innerText = `${Math.round(totalExact).toLocaleString()} FCFA`;
+  bar.style.display = 'flex';
+}
+
+async function openSingleSalePaymentModal(saleId) {
+  const sale = (completedSalesList || []).find(s => s.id === saleId);
+  if (!sale) {
+    showAppToast("Vente introuvable", "Impossible de trouver cette vente.", "warning");
+    return;
+  }
+  const fin = computeSaleFinancialsClient(sale);
+  if (fin.resteClient <= 0) {
+    showAppToast("Vente déjà soldée", `La facture ${sale.invoice_number || sale.id} est déjà intégralement payée.`, "info");
+    return;
+  }
+
+  const form = await openAppFormDialog({
+    title: `Encaisser sur ${sale.invoice_number || sale.id}`,
+    message: `Client : ${sale.client ? sale.client.name : 'Client'} • Total : ${fin.totalVente.toLocaleString()} F • Déjà payé : ${fin.montantPayeClient.toLocaleString()} F • Reste dû : ${fin.resteClient.toLocaleString()} FCFA (versement partiel ou solde complet autorisé).`,
+    confirmText: 'Enregistrer ce paiement',
+    icon: 'fa-hand-holding-dollar',
+    fields: [
+      { name: 'montant', label: `Montant versé (max ${fin.resteClient.toLocaleString()} FCFA)`, type: 'number', required: true, value: String(fin.resteClient) },
+      {
+        name: 'mode_reglement',
+        label: 'Mode de règlement',
+        type: 'select',
+        value: 'especes',
+        options: [
+          { value: 'especes', label: 'Espèces (Caisse)' },
+          { value: 'momo', label: 'MTN Mobile Money' },
+          { value: 'orange_money', label: 'Orange Money' },
+          { value: 'virement', label: 'Virement Bancaire' },
+          { value: 'cheque', label: 'Chèque' }
+        ]
+      },
+      { name: 'reference_piece', label: 'Référence transaction / reçu (optionnel)', placeholder: 'Ex: Réf MoMo, N° chèque...' },
+      { name: 'motif', label: 'Motif (optionnel)', placeholder: `Complément ${sale.invoice_number || ''}` }
+    ],
+    validate: (v) => {
+      const m = Math.round(Number(v.montant) || 0);
+      if (m <= 0) return 'Veuillez saisir un montant strictement positif.';
+      if (m > fin.resteClient) return `Le montant ne peut pas dépasser le reste dû sur cette vente (${fin.resteClient.toLocaleString()} FCFA).`;
+      return null;
+    }
+  });
+  if (!form) return;
+
+  const res = await api(`/api/sales/${encodeURIComponent(sale.id)}/payment`, 'POST', {
+    montant: Math.round(Number(form.montant)),
+    mode_reglement: form.mode_reglement || 'especes',
+    reference_piece: (form.reference_piece || '').trim(),
+    motif: (form.motif || '').trim()
+  });
+
+  if (res && res.success) {
+    showAppToast("Paiement enregistré", res.message || `Versement enregistré sur ${sale.invoice_number}.`, "success", 4500);
+    await Promise.all([loadSalesHistory(), loadClientCredits(), loadClients(), loadDailyCash()]);
+    if (activeDetailClientId) openClientDetailPage(activeDetailClientId, false);
+    if (document.getElementById('tab-entrees')?.classList.contains('active')) await loadEntreesTab();
+  } else {
+    showAppToast("Erreur", (res && res.message) || "Impossible d'enregistrer ce paiement.", "error", 4500);
+  }
+}
+
+function openBatchSettleSelectedSalesModal() {
+  const cbs = Array.from(document.querySelectorAll('#tbodyPageClientSales .client-sale-settle-cb:checked'));
+  if (cbs.length === 0) return;
+  if (cbs.length === 1) {
+    // Si 1 seule vente cochée, on peut aussi ouvrir le paiement individuel (ou solde exact)
+    openSingleSalePaymentModal(cbs[0].getAttribute('data-sale-id'));
+    return;
+  }
+
+  activeBatchSettleSalesData = cbs.map(cb => {
+    const sid = cb.getAttribute('data-sale-id');
+    const s = (completedSalesList || []).find(x => x.id === sid);
+    const fin = s ? computeSaleFinancialsClient(s) : { totalVente: 0, montantPayeClient: 0, resteClient: Number(cb.getAttribute('data-remaining')) || 0 };
+    return {
+      id: sid,
+      invoice_number: (s && s.invoice_number) || sid,
+      date: s ? s.date : '',
+      remaining: fin.resteClient
+    };
+  }).filter(x => x.remaining > 0);
+
+  if (activeBatchSettleSalesData.length === 0) return;
+  const exactTotal = activeBatchSettleSalesData.reduce((sum, x) => sum + x.remaining, 0);
+
+  const listEl = document.getElementById('batchSettleSalesList');
+  if (listEl) {
+    listEl.innerHTML = activeBatchSettleSalesData.map(x => `
+      <div style="display:flex; justify-content:space-between; align-items:center; padding:5px 0; border-bottom:1px solid #e2e8f0; font-size:12.5px;">
+        <span><strong>${escapeDialogHtml(x.invoice_number)}</strong> <small style="color:#64748b;">(${x.date ? new Date(x.date).toLocaleDateString('fr-FR') : '-'})</small></span>
+        <strong style="color:#dc2626;">${x.remaining.toLocaleString()} FCFA</strong>
+      </div>
+    `).join('') + `
+      <div style="display:flex; justify-content:space-between; align-items:center; padding-top:8px; font-size:13.5px;">
+        <strong>TOTAL EXACT (${activeBatchSettleSalesData.length} paiements générés)</strong>
+        <strong style="color:#0f172a;">${exactTotal.toLocaleString()} FCFA</strong>
+      </div>
+    `;
+  }
+
+  const totDisp = document.getElementById('batchSettleExactTotalDisplay');
+  if (totDisp) totDisp.value = `${exactTotal.toLocaleString()} FCFA`;
+  const refEl = document.getElementById('batchSettleRefInput');
+  const motEl = document.getElementById('batchSettleMotifInput');
+  if (refEl) refEl.value = '';
+  if (motEl) motEl.value = '';
+
+  const modal = document.getElementById('modalBatchSettleSales');
+  if (modal) modal.style.display = 'flex';
+}
+
+function closeBatchSettleSalesModal() {
+  const modal = document.getElementById('modalBatchSettleSales');
+  if (modal) modal.style.display = 'none';
+}
+
+async function submitBatchSettleSales(e) {
+  if (e) e.preventDefault();
+  if (!activeBatchSettleSalesData || activeBatchSettleSalesData.length === 0) return;
+  const exactTotal = activeBatchSettleSalesData.reduce((sum, x) => sum + x.remaining, 0);
+  const mode = document.getElementById('batchSettleModeSelect')?.value || 'especes';
+  const ref = (document.getElementById('batchSettleRefInput')?.value || '').trim();
+  const motif = (document.getElementById('batchSettleMotifInput')?.value || '').trim();
+  const btn = document.getElementById('btnBatchSettleSubmit');
+
+  if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Validation...'; }
+  try {
+    const res = await api('/api/sales/batch-settle', 'POST', {
+      sale_ids: activeBatchSettleSalesData.map(x => x.id),
+      montant_total: exactTotal,
+      mode_reglement: mode,
+      reference_piece: ref,
+      motif: motif
+    });
+    if (res && res.success) {
+      closeBatchSettleSalesModal();
+      showAppToast("Ventes soldées", res.message || `${activeBatchSettleSalesData.length} vente(s) soldée(s) intégralement.`, "success", 5000);
+      await Promise.all([loadSalesHistory(), loadClientCredits(), loadClients(), loadDailyCash()]);
+      if (activeDetailClientId) openClientDetailPage(activeDetailClientId, false);
+      if (document.getElementById('tab-entrees')?.classList.contains('active')) await loadEntreesTab();
+    } else {
+      showAppToast("Erreur", (res && res.message) || "Impossible de solder la sélection.", "error", 5000);
+    }
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-check-double"></i> Valider le Solde Exact'; }
   }
 }
 
@@ -14535,12 +15189,29 @@ function openCreditPayForClientFromDetail() {
   if (!activeDetailClientId) return;
   const client = clientsList.find(c => c.id === activeDetailClientId);
   if (!client) return;
-  const clientCredit = clientCreditsList.find(c => (c.client_id === client.id || c.client_name === client.name) && c.statut !== 'SOLDE');
-  if (clientCredit) {
-    openCollectCreditModal(clientCredit.id);
-  } else {
-    navigateTo('credits');
+  const unpaidSales = (completedSalesList || []).filter(s => {
+    const match = (s.client_id && s.client_id === client.id) ||
+                  (s.client && s.client.id === client.id) ||
+                  (s.client && s.client.name && s.client.name.toLowerCase() === client.name.toLowerCase());
+    if (!match) return false;
+    return computeSaleFinancialsClient(s).resteClient > 0;
+  });
+  if (unpaidSales.length === 0) {
+    showAppToast("Aucun reste dû", "Toutes les ventes de ce client sont déjà soldées.", "info");
+    return;
   }
+  if (unpaidSales.length === 1) {
+    openSingleSalePaymentModal(unpaidSales[0].id);
+    return;
+  }
+  const sec = document.getElementById('cardPageClientSalesSection');
+  if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  showAppToast(
+    `${unpaidSales.length} ventes avec reste dû`,
+    "Cliquez sur « + Encaisser » sur une vente précise (paiement partiel ou total), ou cochez plusieurs ventes pour les solder exactement ensemble.",
+    "info",
+    5500
+  );
 }
 
 function openQuoteForClientFromDetail() {

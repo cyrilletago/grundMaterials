@@ -3,6 +3,12 @@
 
 const {
   SESSION_COOKIE_NAME,
+  SESSION_TTL_LONG_SECONDS,
+  SESSION_TTL_SHORT_SECONDS,
+  RESET_TOKEN_TTL_MS,
+  validateStrongPassword,
+  sha256Hex,
+  generateResetToken,
   hashPassword,
   verifyPassword,
   createSessionToken,
@@ -16,6 +22,89 @@ const { DEFAULT_ROLE_PERMISSIONS, DEFAULT_PHYSICAL_SITE, DEFAULT_REFERENTIELS, D
 
 module.exports = function registerApiRoutes(app, DB, options = {}) {
 const APP_ENV = options.environment || 'production';
+const EMAIL_CONFIGURED = Boolean(options.emailConfigured);
+
+async function dispatchTransactionalEmail(payload) {
+  if (typeof options.sendEmail === 'function') {
+    return options.sendEmail(payload);
+  }
+  return { sent: false, reason: 'provider_not_configured' };
+}
+
+function getRequestPublicOrigin(req) {
+  const hdrs = (req && req.headers) || {};
+  if (hdrs.origin && /^https?:\/\//i.test(String(hdrs.origin))) {
+    return String(hdrs.origin).replace(/\/+$/, '');
+  }
+  const proto = isRequestHttps(req) ? 'https' : 'http';
+  const host = hdrs['x-forwarded-host'] || hdrs.host || 'grundmaterials.com';
+  return `${proto}://${host}`.replace(/\/+$/, '');
+}
+
+function generateUniqueInvoiceNumber(salesListOverride = null) {
+  const year = new Date().getFullYear();
+  const prefix = `FAC-${year}-`;
+  const sales = Array.isArray(salesListOverride) ? salesListOverride : (DB.getSales() || []);
+  const credits = DB.getClientCredits ? (DB.getClientCredits() || []) : [];
+  let maxSeq = 0;
+  const scanInv = (inv) => {
+    const s = String(inv || '').trim();
+    if (!s.startsWith(prefix)) return;
+    const m = s.slice(prefix.length).match(/^(\d+)/);
+    if (m) {
+      const n = parseInt(m[1], 10);
+      if (Number.isFinite(n) && n > maxSeq) maxSeq = n;
+    }
+  };
+  sales.forEach(s => s && scanInv(s.invoice_number));
+  credits.forEach(c => c && scanInv(c.invoice_number));
+  return `${prefix}${String(maxSeq + 1).padStart(4, '0')}`;
+}
+
+function buildPasswordResetEmailContent({ compName, userName, username, resetUrl, expiresMinutes = 15 }) {
+  const safeComp = String(compName || 'GRUND MATERIALS');
+  const safeUser = String(userName || username || 'Utilisateur');
+  const subject = `[${safeComp}] Réinitialisation de votre mot de passe`;
+  const text = [
+    `Bonjour ${safeUser},`,
+    ``,
+    `Une demande de réinitialisation de mot de passe a été effectuée pour votre compte "${username}" sur ${safeComp}.`,
+    ``,
+    `Cliquez sur le lien ci-dessous pour définir un nouveau mot de passe sécurisé (valable ${expiresMinutes} minutes, usage unique) :`,
+    resetUrl,
+    ``,
+    `Si vous n'êtes pas à l'origine de cette demande, vous pouvez ignorer cet email en toute sécurité.`,
+    ``,
+    `— ${safeComp}`
+  ].join('\n');
+
+  const html = `
+    <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; background:#f5f5f7; padding:32px 16px; color:#1d1d1f;">
+      <div style="max-width:520px; margin:0 auto; background:#ffffff; border-radius:18px; padding:32px 28px; border:1px solid #e5e7eb;">
+        <div style="font-size:18px; font-weight:800; color:#0f5c64; letter-spacing:-0.01em; margin-bottom:4px;">${safeComp}</div>
+        <div style="font-size:12px; color:#6e6e73; margin-bottom:22px;">Sécurité du compte</div>
+        <p style="font-size:15px; line-height:1.55; margin:0 0 14px;">Bonjour <strong>${safeUser}</strong>,</p>
+        <p style="font-size:14.5px; line-height:1.55; color:#424245; margin:0 0 22px;">
+          Cliquez sur le bouton ci-dessous pour réinitialiser le mot de passe de votre compte <strong>${username}</strong>. Ce lien est à usage unique et expire dans <strong>${expiresMinutes} minutes</strong>.
+        </p>
+        <div style="text-align:center; margin:24px 0;">
+          <a href="${resetUrl}" style="display:inline-block; background:#0f5c64; color:#ffffff; text-decoration:none; font-weight:700; font-size:14.5px; padding:12px 26px; border-radius:980px;">
+            Réinitialiser mon mot de passe
+          </a>
+        </div>
+        <p style="font-size:12px; color:#6e6e73; line-height:1.5; word-break:break-all; margin:18px 0 0;">
+          Si le bouton ne s'affiche pas, copiez ce lien dans votre navigateur :<br>
+          <a href="${resetUrl}" style="color:#0f5c64;">${resetUrl}</a>
+        </p>
+        <hr style="border:none; border-top:1px solid #e5e7eb; margin:22px 0 14px;">
+        <p style="font-size:11.5px; color:#86868b; margin:0;">
+          Si vous n'avez pas demandé cette réinitialisation, ignorez simplement ce message.
+        </p>
+      </div>
+    </div>
+  `;
+  return { subject, text, html };
+}
 
 function getSessionSecret() {
   if (options.sessionSecret && String(options.sessionSecret).trim().length >= 16) {
@@ -371,9 +460,10 @@ function resolveUserAcronym(userOrIdOrName, allUsers = null) {
 
 function sanitizeUser(u, includePin = false) {
   if (!u) return null;
-  const { password, pin, ...rest } = u;
+  const { password, pin, password_reset, ...rest } = u;
   const roles = getUserRoles(u);
   const primaryRole = getPrimaryRole(roles) || '';
+  const hasActiveReset = Boolean(password_reset && password_reset.expires_at && new Date(password_reset.expires_at).getTime() > Date.now());
   const out = {
     ...rest,
     email: rest.email || '',
@@ -381,7 +471,13 @@ function sanitizeUser(u, includePin = false) {
     role: primaryRole,
     roles,
     roleLabel: rest.roleLabel || buildRoleLabel(roles),
-    guide_state: normalizeGuideState(rest.guide_state)
+    guide_state: normalizeGuideState(rest.guide_state),
+    session_version: Number(rest.session_version || 1),
+    must_change_password: Boolean(rest.must_change_password),
+    last_login_at: rest.last_login_at || null,
+    password_reset_requested_at: rest.password_reset_requested_at || null,
+    has_active_reset_link: hasActiveReset,
+    locked_until: (rest.locked_until && new Date(rest.locked_until).getTime() > Date.now()) ? rest.locked_until : null
   };
   return includePin ? { ...out, pin } : out;
 }
@@ -433,6 +529,9 @@ const PUBLIC_API_ROUTES = new Set([
   'GET:/api/auth/me',
   'POST:/api/auth/login',
   'POST:/api/auth/logout',
+  'POST:/api/auth/forgot-password',
+  'POST:/api/auth/reset-password/verify',
+  'POST:/api/auth/reset-password/complete',
   'GET:/api/company/public'
 ]);
 
@@ -450,7 +549,9 @@ app.use(async (req, res, next) => {
     if (payload && payload.uid) {
       const users = DB.getUsers();
       const realUser = users.find(u => u.id === payload.uid && u.active !== false && getUserRoles(u).length > 0);
-      if (realUser) {
+      const tokenSv = Number(payload.sv || 1);
+      const userSv = Number((realUser && realUser.session_version) || 1);
+      if (realUser && tokenSv === userSv) {
         let activeUser = realUser;
         let isImpersonating = false;
         if (payload.act && payload.act !== realUser.id && isPlatformAdmin(realUser)) {
@@ -464,8 +565,24 @@ app.use(async (req, res, next) => {
           realUser,
           activeUser,
           isImpersonating,
-          canSwitchProfile: isPlatformAdmin(realUser)
+          canSwitchProfile: isPlatformAdmin(realUser),
+          rememberMe: payload.rem !== 0
         };
+
+        // Session glissante : prolonger silencieusement le cookie tant que l'utilisateur reste actif
+        const nowSec = Math.floor(Date.now() / 1000);
+        const ttl = payload.rem === 0 ? SESSION_TTL_SHORT_SECONDS : SESSION_TTL_LONG_SECONDS;
+        const slideThreshold = Math.floor(ttl * 0.5);
+        if (payload.exp && (payload.exp - nowSec) < slideThreshold) {
+          try {
+            const refreshedToken = await createSessionToken(
+              { uid: realUser.id, act: isImpersonating ? activeUser.id : null, sv: userSv, rem: payload.rem !== 0 },
+              secret,
+              ttl
+            );
+            res.setHeader('Set-Cookie', buildSessionCookieHeader(refreshedToken, isRequestHttps(req), ttl));
+          } catch (_) {}
+        }
       }
     }
   }
@@ -508,9 +625,13 @@ app.get('/api/auth/me', (req, res) => {
       success: true,
       authenticated: false,
       environment: APP_ENV,
+      email_configured: EMAIL_CONFIGURED,
       company: {
         name: comp.name || 'GRUND MATERIALS',
-        slogan: comp.slogan || 'Gestion Boutique & Matériaux'
+        slogan: comp.slogan || 'Gestion Boutique & Matériaux',
+        physical_site: comp.physical_site || '',
+        email: comp.email || '',
+        phone: comp.phone || ''
       }
     });
   }
@@ -519,13 +640,17 @@ app.get('/api/auth/me', (req, res) => {
     success: true,
     authenticated: true,
     environment: APP_ENV,
+    email_configured: EMAIL_CONFIGURED,
     user: sanitizeUser(activeUser, true),
     realUser: sanitizeUser(realUser, true),
     isImpersonating,
     canSwitchProfile,
     company: {
       name: comp.name || 'GRUND MATERIALS',
-      slogan: comp.slogan || 'Gestion Boutique & Matériaux'
+      slogan: comp.slogan || 'Gestion Boutique & Matériaux',
+      physical_site: comp.physical_site || '',
+      email: comp.email || '',
+      phone: comp.phone || ''
     }
   });
 });
@@ -560,8 +685,11 @@ app.put('/api/auth/guide-state', (req, res) => {
   res.json({ success: true, guide_state: merged });
 });
 
+const MAX_FAILED_LOGIN_ATTEMPTS = 5;
+const LOGIN_LOCKOUT_MS = 5 * 60 * 1000; // 5 minutes
+
 app.post('/api/auth/login', async (req, res) => {
-  const { username, password } = req.body || {};
+  const { username, password, remember_me } = req.body || {};
   if (!username || !password) {
     return res.status(400).json({
       success: false,
@@ -574,8 +702,9 @@ app.post('/api/auth/login', async (req, res) => {
   const idx = users.findIndex(u => {
     if (!u || u.active === false) return false;
     const uName = String(u.username || '').trim().toLowerCase();
-    // Compatibilité douce : 'admin' ou 'superadmin' pour le compte Super Admin initial
+    const uEmail = String(u.email || '').trim().toLowerCase();
     if (uName === cleanUsername) return true;
+    if (uEmail && uEmail === cleanUsername) return true;
     if (u.id === 'usr_platform_admin' && (cleanUsername === 'admin' || cleanUsername === 'superadmin')) return true;
     return false;
   });
@@ -585,6 +714,17 @@ app.post('/api/auth/login', async (req, res) => {
   }
 
   const found = users[idx];
+  const nowMs = Date.now();
+  if (found.locked_until && new Date(found.locked_until).getTime() > nowMs) {
+    const waitSec = Math.max(1, Math.ceil((new Date(found.locked_until).getTime() - nowMs) / 1000));
+    const waitMin = Math.ceil(waitSec / 60);
+    return res.status(429).json({
+      success: false,
+      code: 'ACCOUNT_LOCKED',
+      message: `Trop de tentatives échouées. Compte temporairement verrouillé — réessayez dans ${waitMin} minute(s) ou utilisez « Mot de passe oublié ».`
+    });
+  }
+
   const foundRoles = getUserRoles(found);
   if (foundRoles.length === 0) {
     return res.status(403).json({
@@ -594,27 +734,271 @@ app.post('/api/auth/login', async (req, res) => {
   }
   const check = await verifyPassword(String(password), found.password);
   if (!check.valid) {
-    return res.status(401).json({ success: false, message: "Identifiant ou mot de passe incorrect." });
+    const nextFails = (Number(users[idx].failed_login_attempts) || 0) + 1;
+    users[idx].failed_login_attempts = nextFails;
+    if (nextFails >= MAX_FAILED_LOGIN_ATTEMPTS) {
+      users[idx].locked_until = new Date(nowMs + LOGIN_LOCKOUT_MS).toISOString();
+      DB.saveUsers(users);
+      DB.logAudit(found, "COMPTE_VERROUILLE_TEMPORAIRE", `Verrouillage 5 min après ${nextFails} tentatives échouées (${found.username})`, "AUTH");
+      return res.status(429).json({
+        success: false,
+        code: 'ACCOUNT_LOCKED',
+        message: "Trop de tentatives incorrectes. Compte verrouillé pendant 5 minutes par sécurité."
+      });
+    }
+    DB.saveUsers(users);
+    const remaining = MAX_FAILED_LOGIN_ATTEMPTS - nextFails;
+    return res.status(401).json({
+      success: false,
+      message: `Identifiant ou mot de passe incorrect.${remaining <= 2 ? ` (${remaining} tentative(s) restante(s) avant verrouillage temporaire)` : ''}`
+    });
   }
 
-  // Migration transparente vers PBKDF2-SHA256 dès la première connexion réussie
+  // Connexion réussie : reset tentatives, enregistrer dernière connexion, migrer hash si besoin
+  users[idx].failed_login_attempts = 0;
+  users[idx].locked_until = null;
+  users[idx].last_login_at = new Date(nowMs).toISOString();
+  if (!users[idx].session_version) users[idx].session_version = 1;
   if (check.needsRehash) {
     users[idx].password = await hashPassword(String(password));
-    DB.saveUsers(users);
   }
+  DB.saveUsers(users);
 
+  const remember = remember_me !== false;
+  const ttl = remember ? SESSION_TTL_LONG_SECONDS : SESSION_TTL_SHORT_SECONDS;
   const secret = getSessionSecret();
-  const token = await createSessionToken({ uid: found.id, act: null }, secret);
-  res.setHeader('Set-Cookie', buildSessionCookieHeader(token, isRequestHttps(req)));
+  const token = await createSessionToken(
+    { uid: found.id, act: null, sv: Number(users[idx].session_version || 1), rem: remember },
+    secret,
+    ttl
+  );
+  res.setHeader('Set-Cookie', buildSessionCookieHeader(token, isRequestHttps(req), ttl));
 
-  DB.logAudit(found, "CONNEXION", `Connexion sécurisée réussie (${found.roleLabel || found.role})`, "AUTH");
+  DB.logAudit(users[idx], "CONNEXION", `Connexion sécurisée réussie (${users[idx].roleLabel || users[idx].role}${remember ? ' • 30j glissant' : ' • 12h'})`, "AUTH");
 
   res.json({
     success: true,
-    user: sanitizeUser(found, true),
-    realUser: sanitizeUser(found, true),
+    user: sanitizeUser(users[idx], true),
+    realUser: sanitizeUser(users[idx], true),
     isImpersonating: false,
-    canSwitchProfile: isPlatformAdmin(found)
+    canSwitchProfile: isPlatformAdmin(users[idx]),
+    must_change_password: Boolean(users[idx].must_change_password)
+  });
+});
+
+// Changement de mot de passe personnel (normal ou obligatoire à la 1re connexion)
+app.post('/api/auth/change-password', async (req, res) => {
+  const realUser = getRealAuthUser(req);
+  if (!realUser) {
+    return res.status(401).json({ success: false, message: "Non authentifié." });
+  }
+  const { current_password, new_password } = req.body || {};
+  const cleanNew = String(new_password || '').trim();
+  const policy = validateStrongPassword(cleanNew);
+  if (!policy.valid) {
+    return res.status(400).json({ success: false, message: policy.message, policy });
+  }
+
+  const users = DB.getUsers();
+  const idx = users.findIndex(u => u.id === realUser.id);
+  if (idx === -1) return res.status(404).json({ success: false, message: "Utilisateur introuvable." });
+
+  const curCheck = await verifyPassword(String(current_password || ''), users[idx].password);
+  if (!curCheck.valid) {
+    return res.status(400).json({ success: false, message: "Le mot de passe actuel est incorrect." });
+  }
+  const sameCheck = await verifyPassword(cleanNew, users[idx].password);
+  if (sameCheck.valid) {
+    return res.status(400).json({ success: false, message: "Le nouveau mot de passe doit être différent de l'ancien." });
+  }
+
+  users[idx].password = await hashPassword(cleanNew);
+  users[idx].must_change_password = false;
+  users[idx].password_changed_at = new Date().toISOString();
+  users[idx].password_reset = null;
+  users[idx].password_reset_requested_at = null;
+  users[idx].failed_login_attempts = 0;
+  users[idx].locked_until = null;
+  users[idx].session_version = (Number(users[idx].session_version) || 1) + 1;
+  DB.saveUsers(users);
+
+  // Réémettre un cookie frais sur cet appareil (et déconnecter tous les autres appareils)
+  const remember = req.authSession ? req.authSession.rememberMe !== false : true;
+  const ttl = remember ? SESSION_TTL_LONG_SECONDS : SESSION_TTL_SHORT_SECONDS;
+  const secret = getSessionSecret();
+  const token = await createSessionToken(
+    { uid: users[idx].id, act: null, sv: users[idx].session_version, rem: remember },
+    secret,
+    ttl
+  );
+  res.setHeader('Set-Cookie', buildSessionCookieHeader(token, isRequestHttps(req), ttl));
+
+  DB.logAudit(users[idx], "CHANGEMENT_MOT_DE_PASSE", `Mot de passe personnel mis à jour (${users[idx].username}) — autres sessions révoquées`, "AUTH");
+  res.json({
+    success: true,
+    user: sanitizeUser(users[idx], true),
+    message: "Votre nouveau mot de passe fort est enregistré. Vos autres appareils ont été déconnectés par sécurité."
+  });
+});
+
+// Demande publique de réinitialisation (« Mot de passe oublié » — Email auto + notification Admin/WhatsApp)
+app.post('/api/auth/forgot-password', async (req, res) => {
+  const rawIdent = String((req.body && req.body.identifier) || '').trim().toLowerCase();
+  if (!rawIdent) {
+    return res.status(400).json({ success: false, message: "Veuillez saisir votre identifiant ou votre adresse email." });
+  }
+
+  const users = DB.getUsers();
+  const idx = users.findIndex(u => {
+    if (!u || u.active === false) return false;
+    const uName = String(u.username || '').trim().toLowerCase();
+    const uEmail = String(u.email || '').trim().toLowerCase();
+    if (uName === rawIdent || (uEmail && uEmail === rawIdent)) return true;
+    if (u.id === 'usr_platform_admin' && (rawIdent === 'admin' || rawIdent === 'superadmin')) return true;
+    return false;
+  });
+
+  let emailSent = false;
+  let emailAvailable = EMAIL_CONFIGURED;
+  let hasUserEmail = false;
+
+  if (idx !== -1) {
+    const target = users[idx];
+    const nowISO = new Date().toISOString();
+    users[idx].password_reset_requested_at = nowISO;
+    hasUserEmail = Boolean(target.email && String(target.email).includes('@'));
+
+    if (hasUserEmail && EMAIL_CONFIGURED) {
+      const rawToken = generateResetToken();
+      const tokenHash = await sha256Hex(rawToken);
+      const expiresAt = new Date(Date.now() + RESET_TOKEN_TTL_MS).toISOString();
+      users[idx].password_reset = {
+        token_hash: tokenHash,
+        expires_at: expiresAt,
+        created_at: nowISO,
+        created_by: 'self_email'
+      };
+      const comp = sanitizeCompany(DB.getCompany());
+      const origin = getRequestPublicOrigin(req);
+      const resetUrl = `${origin}/reset-password?token=${encodeURIComponent(rawToken)}`;
+      const mail = buildPasswordResetEmailContent({
+        compName: comp.name || 'GRUND MATERIALS',
+        userName: target.name,
+        username: target.username,
+        resetUrl,
+        expiresMinutes: 15
+      });
+      const mailRes = await dispatchTransactionalEmail({
+        to: target.email,
+        subject: mail.subject,
+        html: mail.html,
+        text: mail.text
+      });
+      emailSent = Boolean(mailRes && mailRes.sent);
+      DB.logAudit(target, "DEMANDE_RESET_MDP", `Demande mot de passe oublié pour ${target.username} (email ${emailSent ? 'envoyé via ' + mailRes.provider : 'non envoyé : ' + (mailRes.reason || 'n/a')})`, "AUTH");
+    } else {
+      DB.logAudit(target, "DEMANDE_RESET_MDP", `Demande de réinitialisation enregistrée pour ${target.username} (en attente lien Admin / WhatsApp)`, "AUTH");
+    }
+    DB.saveUsers(users);
+  }
+
+  const comp = sanitizeCompany(DB.getCompany());
+  const msg = emailSent
+    ? "Un email sécurisé contenant votre lien de réinitialisation (valable 15 minutes) vient d'être envoyé depuis no-reply@grundmaterials.com. Vérifiez votre boîte de réception et vos spams."
+    : "Votre demande a bien été transmise à l'administrateur. Contactez-le sur WhatsApp pour recevoir immédiatement votre lien sécurisé à usage unique (valable 15 minutes).";
+
+  res.json({
+    success: true,
+    email_sent: emailSent,
+    email_configured: emailAvailable,
+    support_phone: comp.phone || '+237 697 69 61 63',
+    message: msg
+  });
+});
+
+// Vérifier un lien de réinitialisation à usage unique
+app.post('/api/auth/reset-password/verify', async (req, res) => {
+  const rawToken = String((req.body && req.body.token) || '').trim();
+  if (!rawToken || rawToken.length < 16) {
+    return res.status(400).json({ success: false, message: "Lien de réinitialisation invalide." });
+  }
+  const tokenHash = await sha256Hex(rawToken);
+  const users = DB.getUsers();
+  const found = users.find(u =>
+    u &&
+    u.active !== false &&
+    u.password_reset &&
+    u.password_reset.token_hash === tokenHash &&
+    u.password_reset.expires_at &&
+    new Date(u.password_reset.expires_at).getTime() > Date.now()
+  );
+  if (!found) {
+    return res.status(400).json({ success: false, message: "Ce lien de réinitialisation est invalide ou a expiré (durée max : 15 minutes)." });
+  }
+  res.json({
+    success: true,
+    user: {
+      name: found.name,
+      username: found.username,
+      roleLabel: found.roleLabel || buildRoleLabel(getUserRoles(found))
+    },
+    expires_at: found.password_reset.expires_at
+  });
+});
+
+// Finaliser la réinitialisation du mot de passe via le lien unique
+app.post('/api/auth/reset-password/complete', async (req, res) => {
+  const rawToken = String((req.body && req.body.token) || '').trim();
+  const newPass = String((req.body && req.body.new_password) || '').trim();
+  if (!rawToken || rawToken.length < 16) {
+    return res.status(400).json({ success: false, message: "Lien de réinitialisation invalide." });
+  }
+  const policy = validateStrongPassword(newPass);
+  if (!policy.valid) {
+    return res.status(400).json({ success: false, message: policy.message, policy });
+  }
+
+  const tokenHash = await sha256Hex(rawToken);
+  const users = DB.getUsers();
+  const idx = users.findIndex(u =>
+    u &&
+    u.active !== false &&
+    u.password_reset &&
+    u.password_reset.token_hash === tokenHash &&
+    u.password_reset.expires_at &&
+    new Date(u.password_reset.expires_at).getTime() > Date.now()
+  );
+  if (idx === -1) {
+    return res.status(400).json({ success: false, message: "Ce lien de réinitialisation est invalide ou a expiré." });
+  }
+
+  users[idx].password = await hashPassword(newPass);
+  users[idx].password_reset = null;
+  users[idx].password_reset_requested_at = null;
+  users[idx].must_change_password = false;
+  users[idx].failed_login_attempts = 0;
+  users[idx].locked_until = null;
+  users[idx].password_changed_at = new Date().toISOString();
+  users[idx].last_login_at = new Date().toISOString();
+  users[idx].session_version = (Number(users[idx].session_version) || 1) + 1;
+  DB.saveUsers(users);
+
+  const secret = getSessionSecret();
+  const token = await createSessionToken(
+    { uid: users[idx].id, act: null, sv: users[idx].session_version, rem: true },
+    secret,
+    SESSION_TTL_LONG_SECONDS
+  );
+  res.setHeader('Set-Cookie', buildSessionCookieHeader(token, isRequestHttps(req), SESSION_TTL_LONG_SECONDS));
+
+  DB.logAudit(users[idx], "REINITIALISATION_MDP_LIEN", `Mot de passe réinitialisé via lien unique (${users[idx].username})`, "AUTH");
+  res.json({
+    success: true,
+    user: sanitizeUser(users[idx], true),
+    realUser: sanitizeUser(users[idx], true),
+    isImpersonating: false,
+    canSwitchProfile: isPlatformAdmin(users[idx]),
+    message: "Votre nouveau mot de passe sécurisé est actif. Vous êtes connecté !"
   });
 });
 
@@ -641,9 +1025,10 @@ app.post('/api/auth/impersonate', async (req, res) => {
   const secret = getSessionSecret();
 
   // Retour au profil Super Admin d'origine
+  const sv = Number(realUser.session_version || 1);
   if (!targetUserId || targetUserId === realUser.id) {
-    const token = await createSessionToken({ uid: realUser.id, act: null }, secret);
-    res.setHeader('Set-Cookie', buildSessionCookieHeader(token, isRequestHttps(req)));
+    const token = await createSessionToken({ uid: realUser.id, act: null, sv, rem: true }, secret, SESSION_TTL_LONG_SECONDS);
+    res.setHeader('Set-Cookie', buildSessionCookieHeader(token, isRequestHttps(req), SESSION_TTL_LONG_SECONDS));
     DB.logAudit(realUser, "FIN_SWITCH_PROFIL", `Retour au profil Super Admin (${realUser.name})`, "AUTH");
     return res.json({
       success: true,
@@ -661,8 +1046,8 @@ app.post('/api/auth/impersonate', async (req, res) => {
     return res.status(404).json({ success: false, message: "Profil cible introuvable ou désactivé." });
   }
 
-  const token = await createSessionToken({ uid: realUser.id, act: target.id }, secret);
-  res.setHeader('Set-Cookie', buildSessionCookieHeader(token, isRequestHttps(req)));
+  const token = await createSessionToken({ uid: realUser.id, act: target.id, sv, rem: true }, secret, SESSION_TTL_LONG_SECONDS);
+  res.setHeader('Set-Cookie', buildSessionCookieHeader(token, isRequestHttps(req), SESSION_TTL_LONG_SECONDS));
   DB.logAudit(realUser, "SWITCH_PROFIL_ADMIN", `Bascule temporaire vers le profil ${target.name} (${target.role})`, "AUTH");
 
   res.json({
@@ -699,7 +1084,7 @@ app.post('/api/users', async (req, res) => {
     });
   }
 
-  const { name, username, email, acronym, password, role, roles, roleLabel, phone, pin, partner_id } = req.body || {};
+  const { name, username, email, acronym, password, role, roles, roleLabel, phone, pin, partner_id, must_change_password } = req.body || {};
   const cleanRoles = normalizeUserRoles(roles, role);
   if (!name || !username || cleanRoles.length === 0) {
     return res.status(400).json({ success: false, message: "Le nom, l'identifiant et au moins un rôle valide sont obligatoires." });
@@ -711,10 +1096,12 @@ app.post('/api/users', async (req, res) => {
   }
 
   const cleanPassword = password ? String(password).trim() : '';
-  if (cleanPassword.length < 6) {
+  const policy = validateStrongPassword(cleanPassword);
+  if (!policy.valid) {
     return res.status(400).json({
       success: false,
-      message: "Un mot de passe sécurisé d'au moins 6 caractères est obligatoire pour créer un compte."
+      message: policy.message,
+      policy
     });
   }
 
@@ -763,6 +1150,8 @@ app.post('/api/users', async (req, res) => {
     pin: (pin && String(pin).trim()) ? String(pin).trim() : String(Math.floor(1000 + Math.random() * 8999)),
     partner_id: (isPlatformAdmin(authUser) && partner_id) ? String(partner_id).trim() : null,
     active: true,
+    session_version: 1,
+    must_change_password: must_change_password !== false,
     created_at: new Date().toISOString()
   };
 
@@ -796,8 +1185,9 @@ app.put('/api/users/:id/password', async (req, res) => {
     return res.status(403).json({ success: false, message: "Action réservée à l'Administrateur de Plateforme ou aux Partenaires." });
   }
   const newPass = req.body && req.body.new_password ? String(req.body.new_password).trim() : '';
-  if (newPass.length < 6) {
-    return res.status(400).json({ success: false, message: "Le nouveau mot de passe doit contenir au moins 6 caractères." });
+  const policy = validateStrongPassword(newPass);
+  if (!policy.valid) {
+    return res.status(400).json({ success: false, message: policy.message, policy });
   }
 
   const users = DB.getUsers();
@@ -813,9 +1203,150 @@ app.put('/api/users/:id/password', async (req, res) => {
   }
 
   users[idx].password = await hashPassword(newPass);
+  users[idx].must_change_password = req.body.must_change_password !== false;
+  users[idx].password_reset = null;
+  users[idx].password_reset_requested_at = null;
+  users[idx].failed_login_attempts = 0;
+  users[idx].locked_until = null;
+  users[idx].session_version = (Number(users[idx].session_version) || 1) + 1;
   DB.saveUsers(users);
-  DB.logAudit(authUser, "REINITIALISATION_MOT_DE_PASSE", `Réinitialisation du mot de passe de ${target.name} (${target.username})`, "ADMIN");
-  res.json({ success: true, message: `Mot de passe de ${target.name} mis à jour avec succès.` });
+  DB.logAudit(authUser, "REINITIALISATION_MOT_DE_PASSE", `Réinitialisation du mot de passe de ${target.name} (${target.username}) — sessions révoquées`, "ADMIN");
+  res.json({ success: true, message: `Mot de passe de ${target.name} mis à jour (ses anciennes sessions ont été déconnectées).` });
+});
+
+// Générer un lien de réinitialisation sécurisé (15 min, usage unique) + envoi Email auto & prêt WhatsApp
+app.post('/api/users/:id/reset-link', async (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!isPartnerOrHigher(authUser)) {
+    return res.status(403).json({ success: false, message: "Action réservée à l'Administrateur de Plateforme ou aux Partenaires." });
+  }
+  const users = DB.getUsers();
+  const idx = users.findIndex(u => u.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ success: false, message: "Utilisateur introuvable." });
+
+  const target = users[idx];
+  if (!isPlatformAdmin(authUser) && !['directeur', 'employe', 'commercial'].includes(target.role)) {
+    return res.status(403).json({
+      success: false,
+      message: "Seul l'Administrateur de Plateforme peut réinitialiser ce compte."
+    });
+  }
+
+  const rawToken = generateResetToken();
+  const tokenHash = await sha256Hex(rawToken);
+  const nowISO = new Date().toISOString();
+  const expiresAt = new Date(Date.now() + RESET_TOKEN_TTL_MS).toISOString();
+
+  users[idx].password_reset = {
+    token_hash: tokenHash,
+    expires_at: expiresAt,
+    created_at: nowISO,
+    created_by: authUser.id
+  };
+  users[idx].failed_login_attempts = 0;
+  users[idx].locked_until = null;
+  DB.saveUsers(users);
+
+  const comp = sanitizeCompany(DB.getCompany());
+  const compName = comp.name || 'GRUND MATERIALS';
+  const origin = getRequestPublicOrigin(req);
+  const resetUrl = `${origin}/reset-password?token=${encodeURIComponent(rawToken)}`;
+
+  let emailSent = false;
+  let emailReason = '';
+  const shouldSendEmail = req.body && req.body.send_email !== false;
+  if (shouldSendEmail && target.email && String(target.email).includes('@')) {
+    const mail = buildPasswordResetEmailContent({
+      compName,
+      userName: target.name,
+      username: target.username,
+      resetUrl,
+      expiresMinutes: 15
+    });
+    const mailRes = await dispatchTransactionalEmail({
+      to: target.email,
+      subject: mail.subject,
+      html: mail.html,
+      text: mail.text
+    });
+    emailSent = Boolean(mailRes && mailRes.sent);
+    emailReason = mailRes ? (mailRes.reason || '') : '';
+  }
+
+  const whatsappText = [
+    `Bonjour ${target.name},`,
+    `Voici votre lien sécurisé pour définir un nouveau mot de passe sur *${compName}* (identifiant : \`${target.username}\`) :`,
+    resetUrl,
+    `⚠️ Ce lien est à usage unique et expire dans 15 minutes.`
+  ].join('\n\n');
+
+  DB.logAudit(authUser, "GENERATION_LIEN_RESET", `Lien reset 15 min généré pour ${target.name} (${target.username})${emailSent ? ' + email envoyé' : ''}`, "ADMIN");
+  res.json({
+    success: true,
+    reset_url: resetUrl,
+    expires_at: expiresAt,
+    expires_in_minutes: 15,
+    email_sent: emailSent,
+    email_configured: EMAIL_CONFIGURED,
+    email_reason: emailReason,
+    user_name: target.name,
+    user_username: target.username,
+    user_email: target.email || '',
+    user_phone: target.phone || '',
+    whatsapp_text: whatsappText
+  });
+});
+
+// Révoquer instantanément toutes les sessions d'un utilisateur (et déverrouiller si besoin)
+app.post('/api/users/:id/revoke-sessions', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!isPartnerOrHigher(authUser)) {
+    return res.status(403).json({ success: false, message: "Action réservée à l'Administrateur de Plateforme ou aux Partenaires." });
+  }
+  const users = DB.getUsers();
+  const idx = users.findIndex(u => u.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ success: false, message: "Utilisateur introuvable." });
+
+  const target = users[idx];
+  if (!isPlatformAdmin(authUser) && !['directeur', 'employe', 'commercial'].includes(target.role)) {
+    return res.status(403).json({ success: false, message: "Droits insuffisants pour révoquer les sessions de ce compte." });
+  }
+
+  users[idx].session_version = (Number(users[idx].session_version) || 1) + 1;
+  users[idx].failed_login_attempts = 0;
+  users[idx].locked_until = null;
+  DB.saveUsers(users);
+  DB.logAudit(authUser, "REVOCATION_SESSIONS", `Toutes les sessions de ${target.name} (${target.username}) ont été révoquées`, "ADMIN");
+  res.json({
+    success: true,
+    user: sanitizeUser(users[idx], isPlatformAdmin(authUser)),
+    message: `Toutes les sessions actives de ${target.name} ont été déconnectées immédiatement.`
+  });
+});
+
+// Forcer le changement de mot de passe à la prochaine connexion
+app.post('/api/users/:id/force-password-change', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!isPartnerOrHigher(authUser)) {
+    return res.status(403).json({ success: false, message: "Action réservée à l'Administrateur de Plateforme ou aux Partenaires." });
+  }
+  const users = DB.getUsers();
+  const idx = users.findIndex(u => u.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ success: false, message: "Utilisateur introuvable." });
+  const target = users[idx];
+  if (!isPlatformAdmin(authUser) && !['directeur', 'employe', 'commercial'].includes(target.role)) {
+    return res.status(403).json({ success: false, message: "Droits insuffisants pour modifier ce compte." });
+  }
+  users[idx].must_change_password = req.body && req.body.required !== undefined ? Boolean(req.body.required) : true;
+  DB.saveUsers(users);
+  DB.logAudit(authUser, "FORCER_CHANGEMENT_MDP", `Changement de mot de passe ${users[idx].must_change_password ? 'imposé' : 'levé'} pour ${target.name}`, "ADMIN");
+  res.json({
+    success: true,
+    user: sanitizeUser(users[idx], isPlatformAdmin(authUser)),
+    message: users[idx].must_change_password
+      ? `${target.name} devra choisir un nouveau mot de passe fort à sa prochaine connexion.`
+      : `Obligation de changement levée pour ${target.name}.`
+  });
 });
 
 app.put('/api/users/:id/status', (req, res) => {
@@ -839,8 +1370,14 @@ app.put('/api/users/:id/status', (req, res) => {
   }
 
   users[idx].active = Boolean(req.body.active);
+  if (!users[idx].active) {
+    users[idx].session_version = (Number(users[idx].session_version) || 1) + 1;
+  } else {
+    users[idx].failed_login_attempts = 0;
+    users[idx].locked_until = null;
+  }
   DB.saveUsers(users);
-  DB.logAudit(authUser, "STATUT_UTILISATEUR", `${users[idx].active ? 'Activation' : 'Désactivation'} du compte ${target.name} (${target.role})`, "ADMIN");
+  DB.logAudit(authUser, "STATUT_UTILISATEUR", `${users[idx].active ? 'Activation' : 'Désactivation (+ révocation sessions)'} du compte ${target.name} (${target.role})`, "ADMIN");
   res.json({ success: true, user: sanitizeUser(users[idx], isPlatformAdmin(authUser)), message: `Compte ${target.name} ${users[idx].active ? 'activé' : 'désactivé'}.` });
 });
 
@@ -865,17 +1402,30 @@ app.put('/api/users/profile', async (req, res) => {
     users[idx].email = emailCheck.value;
   }
 
-  // Changement de mot de passe personnel optionnel
+  // Changement de mot de passe personnel optionnel (politique forte + révocation autres appareils)
   if (new_password && String(new_password).trim()) {
     const cleanNew = String(new_password).trim();
-    if (cleanNew.length < 6) {
-      return res.status(400).json({ success: false, message: "Le nouveau mot de passe doit contenir au moins 6 caractères." });
+    const policy = validateStrongPassword(cleanNew);
+    if (!policy.valid) {
+      return res.status(400).json({ success: false, message: policy.message, policy });
     }
     const checkCur = await verifyPassword(String(current_password || ''), users[idx].password);
     if (!checkCur.valid) {
       return res.status(400).json({ success: false, message: "Le mot de passe actuel saisi est incorrect." });
     }
     users[idx].password = await hashPassword(cleanNew);
+    users[idx].must_change_password = false;
+    users[idx].password_changed_at = new Date().toISOString();
+    users[idx].session_version = (Number(users[idx].session_version) || 1) + 1;
+    const remember = req.authSession ? req.authSession.rememberMe !== false : true;
+    const ttl = remember ? SESSION_TTL_LONG_SECONDS : SESSION_TTL_SHORT_SECONDS;
+    const secret = getSessionSecret();
+    const freshToken = await createSessionToken(
+      { uid: users[idx].id, act: null, sv: users[idx].session_version, rem: remember },
+      secret,
+      ttl
+    );
+    res.setHeader('Set-Cookie', buildSessionCookieHeader(freshToken, isRequestHttps(req), ttl));
   }
 
   if (name && name.trim()) users[idx].name = name.trim();
@@ -1004,10 +1554,17 @@ app.put('/api/users/:id', async (req, res) => {
 
   if (password && String(password).trim()) {
     const cleanPass = String(password).trim();
-    if (cleanPass.length < 6) {
-      return res.status(400).json({ success: false, message: "Le mot de passe doit contenir au moins 6 caractères." });
+    const policy = validateStrongPassword(cleanPass);
+    if (!policy.valid) {
+      return res.status(400).json({ success: false, message: policy.message, policy });
     }
     users[idx].password = await hashPassword(cleanPass);
+    users[idx].session_version = (Number(users[idx].session_version) || 1) + 1;
+    users[idx].failed_login_attempts = 0;
+    users[idx].locked_until = null;
+    if (req.body.must_change_password !== undefined) {
+      users[idx].must_change_password = Boolean(req.body.must_change_password);
+    }
   }
 
   // Mise à jour du lien optionnel actionnaire (Super Admin uniquement)
@@ -2578,7 +3135,7 @@ app.post('/api/sales/checkout', (req, res) => {
 
   // Invoice numbering
   const year = new Date().getFullYear();
-  const invoiceNumber = `FAC-${year}-${String(sales.length + 1).padStart(4, '0')}`;
+  const invoiceNumber = generateUniqueInvoiceNumber(sales);
   const exitNumber = `BS-${year}-${String(exitOrders.length + 1).padStart(4, '0')}`;
   
   // Security code for warehouse pickup (anti-fraud: 6 digits)
@@ -2930,7 +3487,7 @@ app.post('/api/sales/direct', (req, res) => {
 
   // 6. Generate invoice & exit order
   const year = new Date().getFullYear();
-  const invoiceNumber = `FAC-${year}-${String(sales.length + 1).padStart(4, '0')}`;
+  const invoiceNumber = generateUniqueInvoiceNumber(sales);
   const exitNumber = `BS-${year}-${String(exitOrders.length + 1).padStart(4, '0')}`;
   const pickupSecurityCode = Math.floor(100000 + Math.random() * 900000).toString();
 
@@ -3439,7 +3996,7 @@ app.post('/api/orders/:id/deliver-client', (req, res) => {
   });
 
   const year = new Date().getFullYear();
-  const invoiceNumber = `FAC-${year}-${String(sales.length + 1).padStart(4, '0')}`;
+  const invoiceNumber = generateUniqueInvoiceNumber(sales);
   const exitNumber = `BS-${year}-${String(exitOrders.length + 1).padStart(4, '0')}`;
 
   // Record Sale
@@ -3906,6 +4463,161 @@ app.put('/api/sales/:id/delivery', (req, res) => {
   });
 });
 
+// Règlement groupé EXACT de plusieurs ventes sélectionnées (subdivisé automatiquement en 1 paiement exact par vente — AUCUN paiement partiel autorisé en mode groupé)
+app.post('/api/sales/batch-settle', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!userHasPermission(authUser, 'credits.collect') && !userHasPermission(authUser, 'pos.sell')) {
+    return res.status(403).json({ success: false, message: "Accès non autorisé pour encaisser un règlement client." });
+  }
+  const { sale_ids, montant_total, mode_reglement = 'especes', reference_piece = '', motif = '' } = req.body || {};
+  const uniqueIds = Array.isArray(sale_ids) ? [...new Set(sale_ids.map(x => String(x || '').trim()).filter(Boolean))] : [];
+  if (uniqueIds.length === 0) {
+    return res.status(400).json({ success: false, message: "Veuillez sélectionner au moins une vente à solder." });
+  }
+
+  const sales = DB.getSales();
+  const targetSales = [];
+  for (const sid of uniqueIds) {
+    const idx = sales.findIndex(s => s.id === sid);
+    if (idx === -1) {
+      return res.status(404).json({ success: false, message: `Vente introuvable (${sid}).` });
+    }
+    const s = sales[idx];
+    const totalTtc = Math.round(Number(s.total_ttc) || 0);
+    const prevPaid = Math.round(Number(s.reglement && s.reglement.montant_paye !== undefined ? s.reglement.montant_paye : totalTtc) || 0);
+    const rem = Math.max(0, totalTtc - prevPaid);
+    if (rem <= 0) {
+      return res.status(400).json({ success: false, message: `La vente ${s.invoice_number || s.id} est déjà soldée.` });
+    }
+    targetSales.push({ idx, sale: s, totalTtc, prevPaid, remaining: rem });
+  }
+
+  const requiredExactTotal = targetSales.reduce((sum, x) => sum + x.remaining, 0);
+  const submittedTotal = Math.round(Number(montant_total) || 0);
+  if (submittedTotal !== requiredExactTotal) {
+    return res.status(400).json({
+      success: false,
+      message: `En règlement groupé, le montant doit solder exactement le total dû des ventes sélectionnées (${requiredExactTotal.toLocaleString()} FCFA). Pour un paiement partiel, encaissez individuellement sur la vente concernée.`
+    });
+  }
+
+  const nowISO = new Date().toISOString();
+  const batchRef = `LOT-${Date.now()}`;
+  const cleanRef = String(reference_piece || '').trim();
+  const cleanMotif = String(motif || '').trim();
+  const credits = DB.getClientCredits();
+  const clients = DB.getClients();
+  let creditsChanged = false;
+  let clientsChanged = false;
+  const createdPayments = [];
+
+  targetSales.forEach(({ idx, sale, totalTtc, prevPaid, remaining }) => {
+    sale.reglement = sale.reglement || { mode: mode_reglement, montant_paye: prevPaid, montant_credit: remaining };
+    sale.reglement.montant_paye = totalTtc;
+    sale.reglement.montant_credit = 0;
+    sale.statut_paiement = 'PAYE';
+    sale.date_solde = nowISO;
+
+    sale.paiements_client = Array.isArray(sale.paiements_client) ? sale.paiements_client : [];
+    if (sale.paiements_client.length === 0 && prevPaid > 0) {
+      sale.paiements_client.push({
+        numero: 1,
+        date: sale.date || nowISO,
+        montant: prevPaid,
+        mode: sale.reglement.mode || 'especes',
+        motif: 'Avance initiale client',
+        user_id: sale.vendeur_id || null,
+        user_name: sale.vendeur_name || 'Boutique',
+        user_code: sale.vendeur_code || resolveUserAcronym(sale.vendeur_name)
+      });
+    }
+
+    const payEntry = {
+      numero: sale.paiements_client.length + 1,
+      date: nowISO,
+      montant: remaining,
+      mode: mode_reglement,
+      reference_piece: cleanRef,
+      batch_ref: batchRef,
+      motif: cleanMotif || `Solde groupé (${targetSales.length} ventes) — ${sale.invoice_number || sale.id}`,
+      user_id: authUser ? authUser.id : null,
+      user_name: authUser ? authUser.name : 'Boutique',
+      user_code: resolveUserAcronym(authUser)
+    };
+    sale.paiements_client.push(payEntry);
+    sales[idx] = sale;
+
+    createdPayments.push({
+      sale_id: sale.id,
+      invoice_number: sale.invoice_number || sale.id,
+      montant: remaining,
+      batch_ref: batchRef
+    });
+
+    // Synchroniser client_credits STRICTEMENT par sale_id en priorité
+    const credit = credits.find(c => c.sale_id && c.sale_id === sale.id)
+      || credits.find(c => !c.sale_id && c.invoice_number === sale.invoice_number && (!sale.client || !c.client_id || c.client_id === sale.client.id));
+    if (credit) {
+      credit.sale_id = sale.id;
+      credit.versements = credit.versements || [];
+      credit.versements.push({
+        numero: credit.versements.length + 1,
+        date: nowISO,
+        montant: remaining,
+        mode: mode_reglement,
+        motif: payEntry.motif,
+        reference_piece: cleanRef,
+        batch_ref: batchRef
+      });
+      credit.montant_solde = totalTtc;
+      credit.solde_restant_du = 0;
+      credit.statut = 'SOLDE';
+      credit.date_solde = nowISO;
+      creditsChanged = true;
+    }
+
+    if (sale.client && sale.client.id) {
+      const cli = clients.find(c => c.id === sale.client.id);
+      if (cli && Number(cli.encours_credit_fcfa) > 0) {
+        cli.encours_credit_fcfa = Math.max(0, Number(cli.encours_credit_fcfa) - remaining);
+        clientsChanged = true;
+      }
+    }
+  });
+
+  DB.saveSales(sales);
+  if (creditsChanged) DB.saveClientCredits(credits);
+  if (clientsChanged) DB.saveClients(clients);
+
+  const cashSessions = DB.getCashSessions();
+  const activeSession = cashSessions.find(s => s.statut === 'OUVERTE');
+  if (activeSession) {
+    if (!activeSession.encaissements_par_mode[mode_reglement]) {
+      activeSession.encaissements_par_mode[mode_reglement] = 0;
+    }
+    activeSession.encaissements_par_mode[mode_reglement] += requiredExactTotal;
+    DB.saveCashSessions(cashSessions);
+  }
+
+  const invListTxt = targetSales.map(x => `${x.sale.invoice_number || x.sale.id} (${x.remaining.toLocaleString()} F)`).join(', ');
+  const clientLabel = (targetSales[0].sale.client && targetSales[0].sale.client.name) || 'Client';
+  DB.logAudit(
+    authUser,
+    "SOLDE_GROUPE_VENTES",
+    `Solde groupé ${batchRef} de ${requiredExactTotal.toLocaleString()} FCFA (${mode_reglement}) pour ${clientLabel} réparti sur ${targetSales.length} vente(s) : ${invListTxt}`,
+    "CAISSE"
+  );
+
+  res.json({
+    success: true,
+    batch_ref: batchRef,
+    settled_count: targetSales.length,
+    total_settled: requiredExactTotal,
+    payments: createdPayments,
+    message: `${targetSales.length} vente(s) soldée(s) intégralement (${requiredExactTotal.toLocaleString()} FCFA subdivisés en ${targetSales.length} paiement(s)).`
+  });
+});
+
 // Enregistrer un complément / versement client directement sur une vente (synchronisé avec client_credits & caisse)
 app.post('/api/sales/:id/payment', (req, res) => {
   const authUser = getAuthUser(req);
@@ -3913,7 +4625,11 @@ app.post('/api/sales/:id/payment', (req, res) => {
     return res.status(403).json({ success: false, message: "Accès non autorisé pour encaisser un règlement client." });
   }
   const sales = DB.getSales();
-  const saleIdx = sales.findIndex(s => s.id === req.params.id || s.invoice_number === req.params.id);
+  let saleIdx = sales.findIndex(s => s.id === req.params.id);
+  if (saleIdx === -1) {
+    const invMatches = sales.map((s, idx) => (s.invoice_number === req.params.id ? idx : -1)).filter(idx => idx !== -1);
+    if (invMatches.length === 1) saleIdx = invMatches[0];
+  }
   if (saleIdx === -1) return res.status(404).json({ success: false, message: "Vente introuvable." });
 
   const sale = sales[saleIdx];
@@ -3925,8 +4641,19 @@ app.post('/api/sales/:id/payment', (req, res) => {
 
   const nowISO = new Date().toISOString();
   sale.reglement = sale.reglement || { mode: mode_reglement, montant_paye: 0, montant_credit: Number(sale.total_ttc) || 0 };
-  const totalTtc = Number(sale.total_ttc) || 0;
-  const prevPaid = Number(sale.reglement.montant_paye) || 0;
+  const totalTtc = Math.round(Number(sale.total_ttc) || 0);
+  const prevPaid = Math.round(Number(sale.reglement.montant_paye) || 0);
+  const currentRemaining = Math.max(0, totalTtc - prevPaid);
+  if (currentRemaining <= 0) {
+    return res.status(400).json({ success: false, message: `La vente ${sale.invoice_number || sale.id} est déjà intégralement soldée.` });
+  }
+  if (amount > currentRemaining) {
+    return res.status(400).json({
+      success: false,
+      message: `Le montant saisi (${amount.toLocaleString()} FCFA) dépasse le reste à payer sur cette vente (${currentRemaining.toLocaleString()} FCFA).`
+    });
+  }
+
   const nextPaid = Math.min(totalTtc, prevPaid + amount);
   const actualApplied = Math.max(0, nextPaid - prevPaid);
   const nextRemaining = Math.max(0, totalTtc - nextPaid);
@@ -3952,10 +4679,10 @@ app.post('/api/sales/:id/payment', (req, res) => {
   sale.paiements_client.push({
     numero: sale.paiements_client.length + 1,
     date: nowISO,
-    montant: actualApplied || amount,
+    montant: actualApplied,
     mode: mode_reglement,
     reference_piece: String(reference_piece || '').trim(),
-    motif: String(motif || '').trim() || (nextRemaining === 0 ? 'Solde final client' : 'Versement complémentaire client'),
+    motif: String(motif || '').trim() || (nextRemaining === 0 ? `Solde final ${sale.invoice_number || ''}`.trim() : `Versement complémentaire ${sale.invoice_number || ''}`.trim()),
     user_id: authUser ? authUser.id : null,
     user_name: authUser ? authUser.name : 'Boutique',
     user_code: resolveUserAcronym(authUser)
@@ -3964,20 +4691,22 @@ app.post('/api/sales/:id/payment', (req, res) => {
   sales[saleIdx] = sale;
   DB.saveSales(sales);
 
-  // Synchroniser le dossier crédit client correspondant s'il existe
+  // Synchroniser le dossier crédit client correspondant STRICTEMENT par sale_id en priorité
   const credits = DB.getClientCredits();
-  const credit = credits.find(c => c.sale_id === sale.id || c.invoice_number === sale.invoice_number);
+  const credit = credits.find(c => c.sale_id && c.sale_id === sale.id)
+    || credits.find(c => !c.sale_id && c.invoice_number === sale.invoice_number && (!sale.client || !c.client_id || c.client_id === sale.client.id));
   if (credit) {
+    credit.sale_id = sale.id;
     credit.versements = credit.versements || [];
     credit.versements.push({
       numero: credit.versements.length + 1,
       date: nowISO,
-      montant: actualApplied || amount,
+      montant: actualApplied,
       mode: mode_reglement,
       motif: String(motif || '').trim() || 'Complément règlement vente',
       reference_piece: String(reference_piece || '').trim()
     });
-    credit.montant_solde = (Number(credit.montant_solde) || 0) + (actualApplied || amount);
+    credit.montant_solde = Math.min(totalTtc, (Number(credit.montant_solde) || 0) + actualApplied);
     credit.solde_restant_du = nextRemaining;
     if (nextRemaining === 0) {
       credit.statut = 'SOLDE';
@@ -8266,10 +8995,14 @@ app.post('/api/client-credits/:id/payment', (req, res) => {
 
     DB.saveClientCredits(credits);
 
-    // Synchroniser aussi la vente liée (reglement.montant_paye / montant_credit / paiements_client)
+    // Synchroniser aussi la vente liée STRICTEMENT par sale_id en priorité (évite tout télescopage de N° facture)
     if (credit.sale_id || credit.invoice_number) {
       const sales = DB.getSales();
-      const linkedSale = sales.find(s => s.id === credit.sale_id || s.invoice_number === credit.invoice_number);
+      let linkedSale = credit.sale_id ? sales.find(s => s.id === credit.sale_id) : null;
+      if (!linkedSale && credit.invoice_number) {
+        const matches = sales.filter(s => s.invoice_number === credit.invoice_number && (!credit.client_id || !s.client || s.client.id === credit.client_id));
+        if (matches.length === 1) linkedSale = matches[0];
+      }
       if (linkedSale) {
         linkedSale.reglement = linkedSale.reglement || {};
         const prevPaid = Number(linkedSale.reglement.montant_paye) || 0;

@@ -299,7 +299,7 @@
           </div>
         </div>
 
-        <div class="form-group" style="margin-bottom:18px;">
+        <div class="form-group" style="margin-bottom:12px;">
           <label class="form-label" for="loginPasswordInput">Mot de passe</label>
           <div class="auth-input-wrap">
             <i class="fa-solid fa-lock"></i>
@@ -310,10 +310,79 @@
           </div>
         </div>
 
+        <div class="auth-login-options-row">
+          <label class="auth-remember-label">
+            <input type="checkbox" id="loginRememberMeCheckbox" checked>
+            <span>Rester connecté (30 jours)</span>
+          </label>
+          <button type="button" class="auth-forgot-link" onclick="openForgotPasswordView()">Mot de passe oublié ?</button>
+        </div>
+
         <button type="submit" id="btnLoginSubmit" class="btn btn-primary btn-lg btn-block" style="border-radius:12px; padding:12px 20px; font-size:15px;">
           <i class="fa-solid fa-right-to-bracket"></i> Se connecter
         </button>
       </form>
+
+      <!-- VUE : MOT DE PASSE OUBLIÉ -->
+      <div id="forgotPasswordBox" style="display:none;">
+        <h2 style="font-size:18px; font-weight:800; color:#0f172a; margin:0 0 6px;">Mot de passe oublié ?</h2>
+        <p style="font-size:12.5px; color:#64748b; margin:0 0 14px; line-height:1.5;">
+          Saisissez votre <strong>identifiant</strong> ou votre <strong>adresse e-mail</strong> pour recevoir un lien sécurisé à usage unique (15 min) par e-mail ou via l’administrateur.
+        </p>
+        <form id="forgotPasswordForm" onsubmit="submitForgotPasswordForm(event)">
+          <div class="form-group" style="margin-bottom:14px;">
+            <label class="form-label" for="forgotIdentifierInput">Identifiant ou adresse e-mail</label>
+            <div class="auth-input-wrap">
+              <i class="fa-solid fa-envelope-open-text"></i>
+              <input type="text" id="forgotIdentifierInput" class="form-control" placeholder="Ex: employe ou nom@grundmaterials.com" required>
+            </div>
+          </div>
+          <button type="submit" id="btnForgotSubmit" class="btn btn-primary btn-lg btn-block" style="border-radius:12px; padding:11px 18px; font-size:14.5px;">
+            <i class="fa-solid fa-paper-plane"></i> Demander un lien de réinitialisation
+          </button>
+        </form>
+        <div id="forgotResultBox" style="display:none; margin-top:14px;"></div>
+        <div style="margin-top:14px; text-align:center;">
+          <button type="button" class="auth-forgot-link" onclick="showLoginFormBox()">
+            <i class="fa-solid fa-arrow-left"></i> Retour à la connexion
+          </button>
+        </div>
+      </div>
+
+      <!-- VUE : RÉINITIALISATION PAR LIEN UNIQUE (/reset-password?token=...) -->
+      <div id="resetPasswordBox" style="display:none;">
+        <h2 style="font-size:18px; font-weight:800; color:#0f172a; margin:0 0 6px;">Nouveau mot de passe</h2>
+        <div id="resetAccountInfo" style="font-size:12.5px; color:#475569; margin-bottom:14px;">Vérification du lien sécurisé...</div>
+        <div id="resetErrorAlert" class="auth-login-error" style="display:none; margin-bottom:12px;">
+          <i class="fa-solid fa-circle-exclamation"></i>
+          <span id="resetErrorText">Lien invalide ou expiré.</span>
+        </div>
+        <form id="resetPasswordForm" onsubmit="submitResetPasswordForm(event)" style="display:none;">
+          <div class="form-group" style="margin-bottom:10px;">
+            <label class="form-label" for="resetNewPassInput">Nouveau mot de passe fort</label>
+            <div class="auth-input-wrap">
+              <i class="fa-solid fa-shield-halved"></i>
+              <input type="password" id="resetNewPassInput" class="form-control" placeholder="Min. 8 car., Maj, min, chiffre, spécial" required autocomplete="new-password" oninput="updatePasswordStrengthMeter('resetNewPassInput', 'resetPassMeter')">
+            </div>
+            <div id="resetPassMeter" class="pwd-strength-box"></div>
+          </div>
+          <div class="form-group" style="margin-bottom:16px;">
+            <label class="form-label" for="resetConfirmPassInput">Confirmer le mot de passe</label>
+            <div class="auth-input-wrap">
+              <i class="fa-solid fa-lock"></i>
+              <input type="password" id="resetConfirmPassInput" class="form-control" placeholder="Ressaisir le nouveau mot de passe" required autocomplete="new-password">
+            </div>
+          </div>
+          <button type="submit" id="btnResetPassSubmit" class="btn btn-primary btn-lg btn-block" style="border-radius:12px; padding:11px 18px; font-size:14.5px;">
+            <i class="fa-solid fa-check-circle"></i> Enregistrer et me connecter
+          </button>
+        </form>
+        <div style="margin-top:14px; text-align:center;">
+          <button type="button" class="auth-forgot-link" onclick="showLoginFormBox()">
+            <i class="fa-solid fa-arrow-left"></i> Retour à la connexion
+          </button>
+        </div>
+      </div>
 
       <div class="auth-login-footer">
         <i class="fa-solid fa-shield-halved"></i> Accès protégé par session chiffrée • Chaque utilisateur dispose de ses droits propres
@@ -2279,100 +2348,115 @@
               <i class="fa-solid fa-arrow-left"></i> Retour aux Clients
             </button>
             <div>
-              <div style="display:flex; align-items:center; gap:8px;">
-                <h2 style="margin:0; font-size:20px; color:#0f172a;" id="pageClientDetailName">Nom Client</h2>
-                <span class="badge" style="background:#e0f2fe; color:#0369a1; font-weight:700; padding:3px 8px;" id="pageClientDetailType">Client Comptoir</span>
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <h2 style="margin:0; font-size:19px; color:#0f172a;" id="pageClientDetailName">Nom Client</h2>
+                <span class="badge" style="background:#f1f5f9; color:#334155; font-weight:600; padding:2px 8px; font-size:11px;" id="pageClientDetailType">Client</span>
               </div>
-              <div style="font-size:12px; color:#64748b; margin-top:2px;">
-                ID Client : <strong id="pageClientDetailId">CLI-...</strong> | Téléphone : <span id="pageClientDetailPhone">---</span>
+              <div style="font-size:11.5px; color:#64748b; margin-top:2px; display:flex; flex-wrap:wrap; gap:4px 10px; align-items:center;">
+                <span>ID : <strong id="pageClientDetailId">CLI-...</strong></span>
+                <span>• Tél : <strong id="pageClientDetailPhone">---</strong><span id="pageClientPhoneDisplay" style="display:none;"></span></span>
+                <span id="pageClientEmailDisplay" style="color:#2563eb;"></span>
+                <span>• <span id="pageClientCityDisplay">Douala</span></span>
+                <span>• <span id="pageClientNiuDisplay">Particulier</span></span>
               </div>
             </div>
           </div>
-          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
             <button class="btn btn-primary btn-sm" onclick="openSaleForClientFromDetail()">
-              <i class="fa-solid fa-cart-plus"></i> 🛒 Nouvelle Vente
+              <i class="fa-solid fa-cart-plus"></i> Nouvelle Vente
             </button>
             <button class="btn btn-success btn-sm" id="btnPageClientPromoteCommercial" onclick="promoteActiveClientToCommercial()" title="Créer l'espace commercial dédié (compte PIN + suivi) pour ce client">
-              <i class="fa-solid fa-star"></i> ⭐ Activer l'Espace Commercial
+              <i class="fa-solid fa-star"></i> Activer Commercial
             </button>
             <button class="btn btn-warning btn-sm" id="btnPageClientPayCredit" onclick="openCreditPayForClientFromDetail()">
-              <i class="fa-solid fa-hand-holding-dollar"></i> Encaisser Reliquat Crédit
+              <i class="fa-solid fa-hand-holding-dollar"></i> Encaisser
             </button>
             <button class="btn btn-purple btn-sm" onclick="openQuoteForClientFromDetail()">
-              <i class="fa-solid fa-file-invoice"></i> Nouveau Devis
+              <i class="fa-solid fa-file-invoice"></i> Devis
             </button>
           </div>
         </div>
 
-        <!-- Bandeau Statut Client Parrain / Commercial (Affiché pour tout client nominatif avec code promo) -->
-        <div id="pageClientReferralBanner" class="card" style="display:none; background:#f0fdf4; border:1.5px solid #86efac; padding:12px 16px;">
-          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-            <div>
-              <div style="font-size:11px; font-weight:800; color:#166534; text-transform:uppercase; letter-spacing:0.5px;">
-                <i class="fa-solid fa-award"></i> <span id="pageClientReferralBannerTitle">Code Promo Personnel & Parrainage Actif</span>
-              </div>
-              <div style="font-size:13px; color:#0f172a; margin-top:3px;">
-                Code Promo : <strong id="pageClientPromoCodeDisplay" style="background:#fef3c7; border:1px solid #f59e0b; color:#b45309; padding:2px 8px; border-radius:4px; font-family:monospace;">---</strong>
-                &nbsp;•&nbsp; Commission : <strong id="pageClientPromoRateDisplay">Par article (FCFA / unité)</strong>
-                &nbsp;•&nbsp; Avoir Boutique : <strong id="pageClientAvoirDisplay" style="color:#059669;">0 FCFA</strong>
-              </div>
+        <!-- En-tête synthétique ultra-compact et neutre (seul le reste > 0 passe en rouge) -->
+        <div class="client-compact-summary-strip" id="pageClientCompactSummary">
+          <div class="ccs-item">
+            <span class="ccs-label">Total acheté</span>
+            <strong class="ccs-val" id="pageClientTotalPurchasesDisplay">0 FCFA</strong>
+          </div>
+          <span class="ccs-sep" aria-hidden="true"></span>
+          <div class="ccs-item">
+            <span class="ccs-label">Total versé</span>
+            <strong class="ccs-val" id="pageClientTotalPaidDisplay">0 FCFA</strong>
+          </div>
+          <span class="ccs-sep" aria-hidden="true"></span>
+          <div class="ccs-item" id="pageClientRemainingWrap">
+            <span class="ccs-label">Reste total dû</span>
+            <strong class="ccs-val" id="pageClientOutstandingCreditDisplay">0 FCFA</strong>
+            <span class="ccs-sub" id="pageClientUnpaidCountDisplay"></span>
+          </div>
+        </div>
+
+        <!-- Bandeau Statut Client Parrain / Commercial (compact) -->
+        <div id="pageClientReferralBanner" class="card" style="display:none; background:#f8fafc; border:1px solid #e2e8f0; padding:10px 14px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <div style="font-size:12.5px; color:#334155;">
+              <strong id="pageClientReferralBannerTitle" style="color:#0f172a;">Code Promo Personnel</strong>
+              &nbsp;•&nbsp; Code : <strong id="pageClientPromoCodeDisplay" style="background:#f1f5f9; border:1px solid #cbd5e1; color:#0f172a; padding:1px 7px; border-radius:4px; font-family:monospace;">---</strong>
+              &nbsp;•&nbsp; <span id="pageClientPromoRateDisplay">Par article (FCFA / unité)</span>
+              &nbsp;•&nbsp; Avoir : <strong id="pageClientAvoirDisplay">0 FCFA</strong>
             </div>
-            <div style="display:flex; gap:8px; flex-wrap:wrap;">
-              <button type="button" class="btn btn-sm btn-primary" onclick="openClientCommercialCardFromDetail()">
-                <i class="fa-solid fa-id-card"></i> 📇 Carte Parrain & QR Code
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button type="button" class="btn btn-sm btn-outline-primary" onclick="openClientCommercialCardFromDetail()">
+                <i class="fa-solid fa-id-card"></i> Carte & QR
               </button>
               <button type="button" class="btn btn-sm btn-secondary" id="btnPageClientOpenCommPage" onclick="openClientCommercialPageFromDetail()">
-                <i class="fa-solid fa-chart-line"></i> Voir Commissions & Ventes Référées
+                <i class="fa-solid fa-chart-line"></i> Commissions
               </button>
             </div>
           </div>
         </div>
 
-        <!-- Meta KPIs du Client -->
-        <div class="detail-meta-grid">
-          <div class="detail-meta-card">
-            <div class="detail-meta-label">Numéro Téléphone / WhatsApp</div>
-            <div class="detail-meta-value" id="pageClientPhoneDisplay">---</div>
-            <div style="font-size:11.5px; color:#2563eb; margin-top:3px;" id="pageClientEmailDisplay"></div>
-          </div>
-          <div class="detail-meta-card">
-            <div class="detail-meta-label">Ville & Localisation</div>
-            <div class="detail-meta-value" id="pageClientCityDisplay">Douala</div>
-          </div>
-          <div class="detail-meta-card">
-            <div class="detail-meta-label">N° Contribuable (NIU)</div>
-            <div class="detail-meta-value" id="pageClientNiuDisplay">---</div>
-          </div>
-          <div class="detail-meta-card" style="border-left:4px solid #10b981;">
-            <div class="detail-meta-label">Total Cumul Achats</div>
-            <div class="detail-meta-value" style="color:#059669;" id="pageClientTotalPurchasesDisplay">0 FCFA</div>
-          </div>
-          <div class="detail-meta-card" style="border-left:4px solid #ef4444; background:#fef2f2;">
-            <div class="detail-meta-label" style="color:#b91c1c;">Encours Crédit Restant Dû</div>
-            <div class="detail-meta-value" style="color:#dc2626;" id="pageClientOutstandingCreditDisplay">0 FCFA</div>
-          </div>
-        </div>
-
-        <!-- Tableau des Achats / Factures du Client -->
-        <div class="card">
-          <div class="card-header" style="display:flex; justify-content:space-between; align-items:center;">
+        <!-- SECTION 1 : VENTES SPÉCIFIQUES DU CLIENT (ENCAISSEMENT INDIVIDUEL OU SOLDE GROUPÉ EXACT) -->
+        <div class="card" id="cardPageClientSalesSection">
+          <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
             <div class="card-title">
-              <i class="fa-solid fa-receipt text-primary"></i> Historique des Factures & Achats Réalisés
+              <i class="fa-solid fa-receipt text-primary"></i> Ventes du Client
             </div>
-            <span style="font-size:11px; color:#64748b;" id="pageClientSalesCounter">0 facture(s)</span>
+            <span style="font-size:11.5px; color:#64748b;" id="pageClientSalesCounter">0 vente(s)</span>
           </div>
-          <div class="table-responsive" style="max-height:300px; overflow-y:auto;">
+
+          <!-- Barre de règlement groupé (apparaît dès qu'une ou plusieurs ventes impayées sont cochées) -->
+          <div id="clientMultiSettleBar" class="client-multi-settle-bar" style="display:none;">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <strong id="clientMultiSettleCount" style="color:#0f172a;">0 vente(s) sélectionnée(s)</strong>
+              <span style="color:#64748b;">•</span>
+              <span>Montant exact à solder : <strong id="clientMultiSettleTotal" style="color:#dc2626;">0 FCFA</strong></span>
+            </div>
+            <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+              <button type="button" class="btn btn-sm btn-success" onclick="openBatchSettleSelectedSalesModal()">
+                <i class="fa-solid fa-check-double"></i> Solder exactement la sélection
+              </button>
+              <button type="button" class="btn btn-sm btn-outline-secondary" onclick="clearClientSalesSelection()">
+                Annuler
+              </button>
+            </div>
+          </div>
+
+          <div class="table-responsive" style="max-height:360px; overflow-y:auto;">
             <table class="data-table">
               <thead>
                 <tr>
+                  <th style="width:34px; text-align:center;" title="Cocher plusieurs ventes pour les solder intégralement ensemble">
+                    <input type="checkbox" id="cbSelectAllClientUnpaidSales" onchange="toggleAllClientUnpaidSales(this.checked)">
+                  </th>
                   <th>N° Facture</th>
-                  <th>Date & Heure</th>
-                  <th style="text-align:right;">Montant Total</th>
-                  <th style="text-align:right;">Payé Immédiat</th>
-                  <th style="text-align:right; color:#dc2626;">Reste Dû</th>
-                  <th>Mode Règlement</th>
+                  <th>Date</th>
+                  <th>Articles</th>
+                  <th style="text-align:right;">Total</th>
+                  <th style="text-align:right;">Déjà Payé</th>
+                  <th style="text-align:right;">Reste Dû</th>
                   <th style="text-align:center;">Statut</th>
-                  <th style="text-align:center;">Action</th>
+                  <th style="text-align:center;">Actions</th>
                 </tr>
               </thead>
               <tbody id="tbodyPageClientSales"></tbody>
@@ -2380,28 +2464,27 @@
           </div>
         </div>
 
-        <!-- Tableau des Échéances et Versements Crédit -->
-        <div class="card" id="cardPageClientCreditsSection">
-          <div class="card-header" style="display:flex; justify-content:space-between; align-items:center;">
+        <!-- SECTION 2 : HISTORIQUE EXACT DES PAIEMENTS REÇUS DU CLIENT -->
+        <div class="card" id="cardPageClientPaymentsSection">
+          <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
             <div class="card-title">
-              <i class="fa-solid fa-hand-holding-dollar text-warning"></i> Suivi des Crédits & Règlements d'Échéances
+              <i class="fa-solid fa-money-bill-wave" style="color:#475569;"></i> Historique Exact des Paiements
             </div>
+            <span style="font-size:11.5px; color:#64748b;" id="pageClientPaymentsCounter">0 versement(s)</span>
           </div>
-          <div class="table-responsive" style="max-height:240px; overflow-y:auto;">
+          <div class="table-responsive" style="max-height:320px; overflow-y:auto;">
             <table class="data-table">
               <thead>
                 <tr>
-                  <th>N° Facture Vente</th>
-                  <th>Date Crédit</th>
-                  <th>Échéance Limite</th>
-                  <th style="text-align:right;">Montant Initial</th>
-                  <th style="text-align:right; color:#059669;">Total Réglé</th>
-                  <th style="text-align:right; color:#dc2626;">Solde Dû</th>
-                  <th style="text-align:center;">Statut</th>
-                  <th style="text-align:center;">Action</th>
+                  <th>Date &amp; Heure</th>
+                  <th>Vente / Facture</th>
+                  <th>Motif / Référence</th>
+                  <th>Mode</th>
+                  <th>Encaissé par</th>
+                  <th style="text-align:right;">Montant Versé</th>
                 </tr>
               </thead>
-              <tbody id="tbodyPageClientCredits"></tbody>
+              <tbody id="tbodyPageClientPayments"></tbody>
             </table>
           </div>
         </div>
@@ -4049,8 +4132,13 @@
             <input type="email" id="newUserEmailInput" class="form-control" placeholder="Ex: paul@grundmaterials.com">
           </div>
           <div>
-            <label class="form-label" id="newUserPasswordLabel">Mot de passe * (min. 6 car.)</label>
-            <input type="password" id="newUserPasswordInput" class="form-control" placeholder="Mot de passe initial">
+            <label class="form-label" id="newUserPasswordLabel">Mot de passe fort * (8+ car., Maj, min, chiffre, spécial)</label>
+            <input type="password" id="newUserPasswordInput" class="form-control" placeholder="Ex: Grund@2026" oninput="updatePasswordStrengthMeter('newUserPasswordInput', 'newUserPassMeter')">
+            <div id="newUserPassMeter" class="pwd-strength-box"></div>
+            <label style="display:flex; align-items:center; gap:6px; font-size:11px; color:#475569; margin-top:5px; cursor:pointer;">
+              <input type="checkbox" id="newUserMustChangePassCheckbox" checked>
+              <span>Demander de changer ce mot de passe à la 1re connexion</span>
+            </label>
           </div>
           <div id="newUserPartnerWrap" style="display:none;">
             <label class="form-label">Lier à un actionnaire (optionnel)</label>
@@ -6399,8 +6487,9 @@
               <input type="password" id="inputProfileCurPass" class="form-control" placeholder="Saisir le mot de passe actuel">
             </div>
             <div class="form-group" style="margin-bottom:0;">
-              <label style="font-size:11px; font-weight:600;">Nouveau mot de passe (min. 6 caractères) :</label>
-              <input type="password" id="inputProfileNewPass" class="form-control" placeholder="Nouveau mot de passe">
+              <label style="font-size:11px; font-weight:600;">Nouveau mot de passe fort (8+ car., Maj, min, chiffre, spécial) :</label>
+              <input type="password" id="inputProfileNewPass" class="form-control" placeholder="Nouveau mot de passe fort" oninput="updatePasswordStrengthMeter('inputProfileNewPass', 'profileNewPassMeter')">
+              <div id="profileNewPassMeter" class="pwd-strength-box"></div>
             </div>
           </div>
           <div id="commercialProfileDetails" style="display:none; background:#f0f9ff; border:1px solid #bae6fd; border-radius:8px; padding:10px; margin-bottom:6px;">
@@ -6412,6 +6501,124 @@
       <div class="modal-footer">
         <button type="button" class="btn btn-secondary" onclick="closeProfileEditModal()">Annuler</button>
         <button type="submit" form="formEditProfile" class="btn btn-primary"><i class="fa-solid fa-check"></i> Enregistrer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ====================================================================
+       MODAL : CHANGEMENT DE MOT DE PASSE OBLIGATOIRE (1RE CONNEXION / RESET)
+       ==================================================================== -->
+  <div id="modalForcePasswordChange" class="modal-backdrop" style="display:none; z-index:5200;">
+    <div class="modal-content" style="max-width:460px;">
+      <div class="modal-header" style="background:linear-gradient(135deg,#0f5c64,#146e77); color:#fff;">
+        <div class="modal-title" style="color:#fff;">
+          <i class="fa-solid fa-shield-halved"></i> Définissez votre mot de passe personnel
+        </div>
+      </div>
+      <div class="modal-body">
+        <p style="font-size:12.5px; color:#475569; margin:0 0 14px; line-height:1.5;">
+          Pour sécuriser votre compte, vous devez remplacer votre mot de passe temporaire par un <strong>mot de passe fort</strong> que vous seul(e) connaissez.
+        </p>
+        <form id="formForcePasswordChange" onsubmit="submitForcePasswordChange(event)">
+          <div class="form-group" style="margin-bottom:10px;">
+            <label class="form-label">Mot de passe temporaire actuel *</label>
+            <input type="password" id="forceCurPassInput" class="form-control" required autocomplete="current-password" placeholder="Saisir le mot de passe utilisé à la connexion">
+          </div>
+          <div class="form-group" style="margin-bottom:10px;">
+            <label class="form-label">Nouveau mot de passe fort *</label>
+            <input type="password" id="forceNewPassInput" class="form-control" required autocomplete="new-password" placeholder="Min. 8 car., Maj, min, chiffre, spécial" oninput="updatePasswordStrengthMeter('forceNewPassInput', 'forcePassMeter')">
+            <div id="forcePassMeter" class="pwd-strength-box"></div>
+          </div>
+          <div class="form-group" style="margin-bottom:14px;">
+            <label class="form-label">Confirmer le nouveau mot de passe *</label>
+            <input type="password" id="forceConfirmPassInput" class="form-control" required autocomplete="new-password" placeholder="Ressaisir le nouveau mot de passe">
+          </div>
+          <button type="submit" id="btnForceChangePassSubmit" class="btn btn-primary btn-block" style="padding:11px; border-radius:10px; font-weight:700;">
+            <i class="fa-solid fa-check-circle"></i> Activer mon mot de passe sécurisé
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- ====================================================================
+       MODAL : RÈGLEMENT GROUPÉ EXACT DE PLUSIEURS VENTES SÉLECTIONNÉES
+       ==================================================================== -->
+  <div id="modalBatchSettleSales" class="modal-backdrop" style="display:none; z-index:1290;">
+    <div class="modal-content" style="max-width:560px;">
+      <div class="modal-header">
+        <div class="modal-title"><i class="fa-solid fa-check-double text-success"></i> Solder les Ventes Sélectionnées</div>
+        <button type="button" class="btn-close" onclick="closeBatchSettleSalesModal()">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p style="font-size:12px; color:#475569; margin:0 0 10px; line-height:1.45;">
+          Le montant ci-dessous <strong>solde intégralement et exactement</strong> les ventes cochées, et sera subdivisé automatiquement en un paiement distinct pour chaque facture. <em>(Pour un versement partiel, encaissez individuellement sur la vente concernée.)</em>
+        </p>
+        <div id="batchSettleSalesList" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:10px 12px; margin-bottom:12px; max-height:190px; overflow-y:auto;"></div>
+        <form id="formBatchSettleSales" onsubmit="submitBatchSettleSales(event)">
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:10px;">
+            <div class="form-group" style="margin:0;">
+              <label class="form-label">Montant exact à encaisser (FCFA)</label>
+              <input type="text" id="batchSettleExactTotalDisplay" class="form-control" readonly style="font-weight:800; color:#0f172a; background:#f1f5f9;">
+            </div>
+            <div class="form-group" style="margin:0;">
+              <label class="form-label">Mode de règlement *</label>
+              <select id="batchSettleModeSelect" class="form-control">
+                <option value="especes">Espèces (Caisse)</option>
+                <option value="momo">MTN Mobile Money</option>
+                <option value="orange_money">Orange Money</option>
+                <option value="virement">Virement Bancaire</option>
+                <option value="cheque">Chèque</option>
+              </select>
+            </div>
+          </div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:14px;">
+            <div class="form-group" style="margin:0;">
+              <label class="form-label">Référence pièce / transaction</label>
+              <input type="text" id="batchSettleRefInput" class="form-control" placeholder="Ex: Réf MoMo, reçu...">
+            </div>
+            <div class="form-group" style="margin:0;">
+              <label class="form-label">Motif / Observation (optionnel)</label>
+              <input type="text" id="batchSettleMotifInput" class="form-control" placeholder="Ex: Solde groupé client">
+            </div>
+          </div>
+          <div style="display:flex; justify-content:flex-end; gap:8px;">
+            <button type="button" class="btn btn-secondary" onclick="closeBatchSettleSalesModal()">Annuler</button>
+            <button type="submit" id="btnBatchSettleSubmit" class="btn btn-success">
+              <i class="fa-solid fa-check-double"></i> Valider le Solde Exact
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- ====================================================================
+       MODAL : PARTAGE DU LIEN DE RÉINITIALISATION (EMAIL + WHATSAPP 1 CLIC)
+       ==================================================================== -->
+  <div id="modalUserResetLinkShare" class="modal-backdrop" style="display:none; z-index:1280;">
+    <div class="modal-content" style="max-width:520px;">
+      <div class="modal-header">
+        <div class="modal-title"><i class="fa-solid fa-link text-primary"></i> Lien de Réinitialisation Sécurisé (15 min)</div>
+        <button type="button" class="btn-close" onclick="closeUserResetLinkModal()">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div id="resetShareStatusBanner" style="margin-bottom:12px;"></div>
+        <div class="form-group" style="margin-bottom:12px;">
+          <label class="form-label" style="font-size:12px;">Lien à usage unique (expire dans 15 minutes) :</label>
+          <div style="display:flex; gap:6px;">
+            <input type="text" id="resetShareUrlInput" class="form-control" readonly style="font-family:monospace; font-size:11.5px; background:#f8fafc;">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="copyResetShareUrl()" title="Copier le lien">
+              <i class="fa-solid fa-copy"></i> Copier
+            </button>
+          </div>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:14px;">
+          <button type="button" id="btnShareResetWhatsapp" class="btn btn-success" onclick="sendResetLinkViaWhatsApp()" style="flex:1; min-width:190px;">
+            <i class="fa-brands fa-whatsapp"></i> Envoyer sur WhatsApp
+          </button>
+          <button type="button" class="btn btn-outline-secondary" onclick="closeUserResetLinkModal()">Fermer</button>
+        </div>
       </div>
     </div>
   </div>

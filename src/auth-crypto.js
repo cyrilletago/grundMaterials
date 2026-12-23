@@ -3,8 +3,48 @@
 // - Tokens de session signés : HMAC-SHA256 avec comparaison temps constant
 
 const SESSION_COOKIE_NAME = 'gm_session';
-const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 jours
+const SESSION_TTL_LONG_SECONDS = 60 * 60 * 24 * 30; // 30 jours (Rester connecté, glissant)
+const SESSION_TTL_SHORT_SECONDS = 60 * 60 * 12;     // 12 heures (Appareil partagé)
+const SESSION_TTL_SECONDS = SESSION_TTL_LONG_SECONDS;
 const PBKDF2_ITERATIONS = 100000;
+const RESET_TOKEN_TTL_MS = 15 * 60 * 1000;          // 15 minutes (usage unique)
+
+function validateStrongPassword(password) {
+  const pwd = String(password || '');
+  const checks = {
+    length: pwd.length >= 8,
+    upper: /[A-Z]/.test(pwd),
+    lower: /[a-z]/.test(pwd),
+    digit: /[0-9]/.test(pwd),
+    special: /[^A-Za-z0-9]/.test(pwd)
+  };
+  const missing = [];
+  if (!checks.length) missing.push('au moins 8 caractères');
+  if (!checks.upper) missing.push('une majuscule');
+  if (!checks.lower) missing.push('une minuscule');
+  if (!checks.digit) missing.push('un chiffre');
+  if (!checks.special) missing.push('un caractère spécial (!@#$...)');
+  const score = Object.values(checks).filter(Boolean).length;
+  return {
+    valid: missing.length === 0,
+    score,
+    checks,
+    message: missing.length === 0
+      ? 'Mot de passe fort.'
+      : `Le mot de passe doit contenir : ${missing.join(', ')}.`
+  };
+}
+
+async function sha256Hex(value) {
+  const subtle = getSubtle();
+  const enc = new TextEncoder();
+  const buf = await subtle.digest('SHA-256', enc.encode(String(value || '')));
+  return bytesToHex(new Uint8Array(buf));
+}
+
+function generateResetToken() {
+  return toBase64Url(getRandomBytes(32));
+}
 
 function getSubtle() {
   if (typeof globalThis !== 'undefined' && globalThis.crypto && globalThis.crypto.subtle) {
@@ -136,13 +176,16 @@ async function importHmacKey(secret) {
   );
 }
 
-async function createSessionToken(payload, secret) {
+async function createSessionToken(payload, secret, ttlSeconds = SESSION_TTL_LONG_SECONDS) {
   const nowSec = Math.floor(Date.now() / 1000);
+  const safeTtl = Number(ttlSeconds) > 0 ? Number(ttlSeconds) : SESSION_TTL_LONG_SECONDS;
   const fullPayload = {
     uid: payload.uid,
     act: payload.act || null,
+    sv: Number(payload.sv || 1),
+    rem: payload.rem === false ? 0 : 1,
     iat: nowSec,
-    exp: nowSec + SESSION_TTL_SECONDS
+    exp: nowSec + safeTtl
   };
   const enc = new TextEncoder();
   const payloadB64 = toBase64Url(enc.encode(JSON.stringify(fullPayload)));
@@ -196,13 +239,14 @@ function parseCookies(cookieHeader) {
   return out;
 }
 
-function buildSessionCookieHeader(token, isHttps) {
+function buildSessionCookieHeader(token, isHttps, maxAgeSeconds = SESSION_TTL_LONG_SECONDS) {
+  const safeAge = Number(maxAgeSeconds) > 0 ? Number(maxAgeSeconds) : SESSION_TTL_LONG_SECONDS;
   const parts = [
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
     'Path=/',
     'HttpOnly',
     'SameSite=Lax',
-    `Max-Age=${SESSION_TTL_SECONDS}`
+    `Max-Age=${safeAge}`
   ];
   if (isHttps) parts.push('Secure');
   return parts.join('; ');
@@ -226,6 +270,12 @@ function generateRandomSecretHex() {
 
 module.exports = {
   SESSION_COOKIE_NAME,
+  SESSION_TTL_LONG_SECONDS,
+  SESSION_TTL_SHORT_SECONDS,
+  RESET_TOKEN_TTL_MS,
+  validateStrongPassword,
+  sha256Hex,
+  generateResetToken,
   hashPassword,
   verifyPassword,
   isHashedPassword,
