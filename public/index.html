@@ -2222,7 +2222,7 @@
          ÉCRAN 5 : CLIENTS, CRÉDITS & MENSUALITÉS
          ==================================================================== -->
     <section id="tab-partners" class="tab-pane">
-      <div class="screen-header">
+      <div class="screen-header" id="partnersListScreenHeader">
         <div>
           <h2>👥 Clients, Crédits & Mensualités</h2>
           <p>Répertoire complet des clients, historique des achats, suivi des crédits et plans d'épargne mensualités.</p>
@@ -2237,8 +2237,8 @@
         </div>
       </div>
 
-      <!-- Sous-onglets de navigation interne Clients -->
-      <div style="display:flex; gap:8px; margin-bottom:14px; border-bottom:2px solid #e2e8f0; padding-bottom:8px; flex-wrap:wrap;">
+      <!-- Sous-onglets de navigation interne Clients (masqués sur la fiche individuelle d'un client) -->
+      <div id="partnersSubtabsBar" style="display:flex; gap:8px; margin-bottom:14px; border-bottom:2px solid #e2e8f0; padding-bottom:8px; flex-wrap:wrap;">
         <button type="button" class="btn btn-sm btn-primary" id="btnSubtabClients" onclick="switchPartnersSubtab('clients')">
           <i class="fa-solid fa-users"></i> Répertoire Clients
         </button>
@@ -2340,41 +2340,18 @@
         </div>
       </div>
 
-      <!-- VUE DÉDIÉE : PAGE FICHE CLIENT DÉTAILLÉE (SANS MODALE) -->
+      <!-- VUE DÉDIÉE : PAGE FICHE CLIENT DÉTAILLÉE (ÉPURÉE & SIMPLE) -->
       <div id="viewPartnersClientDetail" class="detail-view-container" style="display:none;">
-        <div class="detail-view-header">
-          <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+        <!-- En-tête minimaliste : Retour + Nom complet + Type -->
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
             <button type="button" class="btn btn-secondary btn-sm" onclick="navigateTo('clients')">
-              <i class="fa-solid fa-arrow-left"></i> Retour aux Clients
+              <i class="fa-solid fa-arrow-left"></i> Retour
             </button>
-            <div>
-              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                <h2 style="margin:0; font-size:19px; color:#0f172a;" id="pageClientDetailName">Nom Client</h2>
-                <span class="badge" style="background:#f1f5f9; color:#334155; font-weight:600; padding:2px 8px; font-size:11px;" id="pageClientDetailType">Client</span>
-              </div>
-              <div style="font-size:11.5px; color:#64748b; margin-top:2px; display:flex; flex-wrap:wrap; gap:4px 10px; align-items:center;">
-                <span>ID : <strong id="pageClientDetailId">CLI-...</strong></span>
-                <span>• Tél : <strong id="pageClientDetailPhone">---</strong><span id="pageClientPhoneDisplay" style="display:none;"></span></span>
-                <span id="pageClientEmailDisplay" style="color:#2563eb;"></span>
-                <span>• <span id="pageClientCityDisplay">Douala</span></span>
-                <span>• <span id="pageClientNiuDisplay">Particulier</span></span>
-              </div>
-            </div>
+            <h2 style="margin:0; font-size:19px; color:#0f172a; font-weight:700;" id="pageClientDetailName">Nom Client</h2>
+            <span class="badge" style="background:#f1f5f9; color:#334155; font-weight:600; padding:2px 8px; font-size:11px;" id="pageClientDetailType">Particulier</span>
           </div>
-          <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
-            <button class="btn btn-primary btn-sm" onclick="openSaleForClientFromDetail()">
-              <i class="fa-solid fa-cart-plus"></i> Nouvelle Vente
-            </button>
-            <button class="btn btn-success btn-sm" id="btnPageClientPromoteCommercial" onclick="promoteActiveClientToCommercial()" title="Créer l'espace commercial dédié (compte PIN + suivi) pour ce client">
-              <i class="fa-solid fa-star"></i> Activer Commercial
-            </button>
-            <button class="btn btn-warning btn-sm" id="btnPageClientPayCredit" onclick="openCreditPayForClientFromDetail()">
-              <i class="fa-solid fa-hand-holding-dollar"></i> Encaisser
-            </button>
-            <button class="btn btn-purple btn-sm" onclick="openQuoteForClientFromDetail()">
-              <i class="fa-solid fa-file-invoice"></i> Devis
-            </button>
-          </div>
+          <span style="font-size:11.5px; color:#64748b; font-family:monospace;" id="pageClientDetailId">CLI-...</span>
         </div>
 
         <!-- En-tête synthétique ultra-compact et neutre (seul le reste > 0 passe en rouge) -->
@@ -2396,27 +2373,52 @@
           </div>
         </div>
 
-        <!-- Bandeau Statut Client Parrain / Commercial (compact) -->
-        <div id="pageClientReferralBanner" class="card" style="display:none; background:#f8fafc; border:1px solid #e2e8f0; padding:10px 14px;">
-          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-            <div style="font-size:12.5px; color:#334155;">
-              <strong id="pageClientReferralBannerTitle" style="color:#0f172a;">Code Promo Personnel</strong>
-              &nbsp;•&nbsp; Code : <strong id="pageClientPromoCodeDisplay" style="background:#f1f5f9; border:1px solid #cbd5e1; color:#0f172a; padding:1px 7px; border-radius:4px; font-family:monospace;">---</strong>
-              &nbsp;•&nbsp; <span id="pageClientPromoRateDisplay">Par article (FCFA / unité)</span>
-              &nbsp;•&nbsp; Avoir : <strong id="pageClientAvoirDisplay">0 FCFA</strong>
+        <!-- BLOC 1 : INFORMATIONS PERSONNELLES (TABLEAU PROPRE & SIMPLE) -->
+        <div class="card" style="padding:0; overflow:hidden;">
+          <div class="card-header" style="padding:10px 14px; display:flex; justify-content:space-between; align-items:center;">
+            <div class="card-title" style="font-size:13.5px; margin:0;">
+              <i class="fa-regular fa-id-card" style="color:#475569;"></i> Informations du Client
             </div>
-            <div style="display:flex; gap:6px; flex-wrap:wrap;">
-              <button type="button" class="btn btn-sm btn-outline-primary" onclick="openClientCommercialCardFromDetail()">
-                <i class="fa-solid fa-id-card"></i> Carte & QR
-              </button>
-              <button type="button" class="btn btn-sm btn-secondary" id="btnPageClientOpenCommPage" onclick="openClientCommercialPageFromDetail()">
-                <i class="fa-solid fa-chart-line"></i> Commissions
-              </button>
-            </div>
+            <button type="button" class="btn btn-sm btn-outline-secondary" style="padding:2px 8px; font-size:11px;" onclick="editActiveClientFromDetail()" title="Modifier les coordonnées">
+              <i class="fa-solid fa-pen"></i> Modifier
+            </button>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table client-info-table">
+              <tbody>
+                <tr>
+                  <th>Nom complet</th>
+                  <td id="pageClientInfoFullName">---</td>
+                  <th>Type</th>
+                  <td id="pageClientInfoType">Particulier</td>
+                </tr>
+                <tr>
+                  <th>Identifiant</th>
+                  <td><code id="pageClientInfoId">CLI-...</code></td>
+                  <th>Téléphone / WhatsApp</th>
+                  <td id="pageClientDetailPhone">---</td>
+                </tr>
+                <tr>
+                  <th>Ville &amp; Adresse</th>
+                  <td id="pageClientCityDisplay">Douala</td>
+                  <th>N° Contribuable (NIU)</th>
+                  <td id="pageClientNiuDisplay">Particulier</td>
+                </tr>
+                <tr>
+                  <th>E-mail</th>
+                  <td id="pageClientEmailDisplay">—</td>
+                  <th>Code Parrainage</th>
+                  <td>
+                    <code id="pageClientPromoCodeDisplay" style="background:#f1f5f9; padding:1px 6px; border-radius:4px; color:#0f172a;">—</code>
+                    <span id="pageClientAvoirInline" style="font-size:11.5px; color:#475569; margin-left:8px;"></span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
           </div>
         </div>
 
-        <!-- SECTION 1 : VENTES SPÉCIFIQUES DU CLIENT (ENCAISSEMENT INDIVIDUEL OU SOLDE GROUPÉ EXACT) -->
+        <!-- BLOC 2 : VENTES SPÉCIFIQUES DU CLIENT (INCHANGÉ) -->
         <div class="card" id="cardPageClientSalesSection">
           <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
             <div class="card-title">
@@ -2464,7 +2466,7 @@
           </div>
         </div>
 
-        <!-- SECTION 2 : HISTORIQUE EXACT DES PAIEMENTS REÇUS DU CLIENT -->
+        <!-- BLOC 3 : HISTORIQUE EXACT DES PAIEMENTS REÇUS DU CLIENT (INCHANGÉ) -->
         <div class="card" id="cardPageClientPaymentsSection">
           <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
             <div class="card-title">
@@ -2487,6 +2489,25 @@
               <tbody id="tbodyPageClientPayments"></tbody>
             </table>
           </div>
+        </div>
+
+        <!-- RACCOURCIS DISCRETS EN BAS DE PAGE -->
+        <div class="client-bottom-shortcuts">
+          <button type="button" class="btn btn-sm btn-outline-primary" onclick="openSaleForClientFromDetail()">
+            <i class="fa-solid fa-cart-plus"></i> Nouvelle Vente
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="btnPageClientPayCredit" onclick="openCreditPayForClientFromDetail()">
+            <i class="fa-solid fa-hand-holding-dollar"></i> Encaisser
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" onclick="openQuoteForClientFromDetail()">
+            <i class="fa-solid fa-file-invoice"></i> Nouveau Devis
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="btnPageClientCardShortcut" onclick="openClientCommercialCardFromDetail()">
+            <i class="fa-solid fa-id-card"></i> Carte &amp; QR Parrain
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" data-perm="clients.manage" onclick="openQuickClientModal()">
+            <i class="fa-solid fa-user-plus"></i> Nouveau Client
+          </button>
         </div>
       </div>
     </section>

@@ -14756,6 +14756,12 @@ function openClientDetailPage(clientId, pushHash = true) {
   // Basculer sur l'écran tab-partners
   switchTab('tab-partners');
 
+  // Masquer l'en-tête et les sous-onglets génériques (Crédits Clients / Mensualités) pour garder la fiche individuelle 100% épurée
+  const listHeader = document.getElementById('partnersListScreenHeader');
+  const subtabsBar = document.getElementById('partnersSubtabsBar');
+  if (listHeader) listHeader.style.display = 'none';
+  if (subtabsBar) subtabsBar.style.display = 'none';
+
   // Masquer les autres sous-vues partenaires
   const subViews = ['viewPartnersClients', 'viewPartnersCredits', 'viewPartnersLayaways', 'viewPartnersSuppliers', 'viewPartnersSupplierDetail'];
   subViews.forEach(v => {
@@ -14766,20 +14772,23 @@ function openClientDetailPage(clientId, pushHash = true) {
   const detailView = document.getElementById('viewPartnersClientDetail');
   if (detailView) detailView.style.display = 'flex';
 
-  // Remplir l'en-tête
-  document.getElementById('pageClientDetailName').innerText = client.name;
-  document.getElementById('pageClientDetailType').innerText = client.category_name || (client.niu ? 'Professionnel BTP' : 'Client Particulier');
-  document.getElementById('pageClientDetailId').innerText = client.id;
-  document.getElementById('pageClientDetailPhone').innerText = client.phone || 'Non renseigné';
+  // Remplir l'en-tête & le tableau d'informations personnelles
+  const clientTypeLabel = client.category_name || (client.niu ? 'Entreprise' : 'Particulier');
+  const setT = (id, v) => { const el = document.getElementById(id); if (el) el.innerText = v; };
+  setT('pageClientDetailName', client.name);
+  setT('pageClientDetailType', clientTypeLabel);
+  setT('pageClientDetailId', client.id);
+  setT('pageClientInfoFullName', client.name);
+  setT('pageClientInfoType', clientTypeLabel);
+  setT('pageClientInfoId', client.id);
+  setT('pageClientDetailPhone', client.phone || '—');
+  setT('pageClientCityDisplay', `${client.city || 'Douala'}${client.address ? ' — ' + client.address : ''}`);
+  setT('pageClientNiuDisplay', client.niu || 'Particulier (Sans NIU)');
 
-  // Remplir les cartes métadonnées
-  document.getElementById('pageClientPhoneDisplay').innerText = client.phone || 'Non renseigné';
   const emailEl = document.getElementById('pageClientEmailDisplay');
   if (emailEl) {
-    emailEl.innerHTML = client.email ? `<i class="fa-solid fa-envelope"></i> ${escapeDialogHtml(client.email)}` : '';
+    emailEl.innerHTML = client.email ? `<a href="mailto:${escapeHtmlAttr(client.email)}" style="color:#2563eb;">${escapeDialogHtml(client.email)}</a>` : '—';
   }
-  document.getElementById('pageClientCityDisplay').innerText = `${client.city || 'Douala'}${client.address ? ' — ' + client.address : ''}`;
-  document.getElementById('pageClientNiuDisplay').innerText = client.niu || 'Particulier (Sans NIU)';
 
   // Calcul des ventes du client (source unique de vérité : Total acheté = Total versé + Reste total dû)
   const clientSales = (completedSalesList || []).filter(s => {
@@ -14830,39 +14839,22 @@ function openClientDetailPage(clientId, pushHash = true) {
     selAllCb.disabled = unpaidSalesCount === 0;
   }
 
-  // Statut Code Promo Client / Espace Commercial (commission par article FCFA / unité)
+  // Tous les clients (y compris fournisseurs & partenaires) ont un code promo parrainage intégré
   const linkedComm = (commerciauxList || []).find(cm =>
     (cm.client_id && cm.client_id === client.id) ||
     (client.commercial_id && cm.id === client.commercial_id)
   );
-  const btnPromote = document.getElementById('btnPageClientPromoteCommercial');
-  const btnOpenCommPage = document.getElementById('btnPageClientOpenCommPage');
-  const referralBanner = document.getElementById('pageClientReferralBanner');
-  const bannerTitleEl = document.getElementById('pageClientReferralBannerTitle');
   const isGenericClient = Boolean(client.is_default || client.id === 'CLI-001');
   const effectivePromoCode = (linkedComm && linkedComm.code_promo) || client.code_promo || '';
-
-  if (!isGenericClient && (linkedComm || effectivePromoCode)) {
-    if (btnPromote) btnPromote.style.display = linkedComm ? 'none' : 'inline-flex';
-    if (btnOpenCommPage) btnOpenCommPage.style.display = linkedComm ? 'inline-flex' : 'none';
-    if (referralBanner) {
-      referralBanner.style.display = 'block';
-      if (bannerTitleEl) {
-        bannerTitleEl.innerText = linkedComm
-          ? 'Client Parrain / Espace Commercial Actif'
-          : 'Code Promo Personnel';
-      }
-      const elCode = document.getElementById('pageClientPromoCodeDisplay');
-      const elRate = document.getElementById('pageClientPromoRateDisplay');
-      const elAvoir = document.getElementById('pageClientAvoirDisplay');
-      if (elCode) elCode.innerText = effectivePromoCode || '---';
-      if (elRate) elRate.innerText = 'Par article (FCFA / unité)';
-      if (elAvoir) elAvoir.innerText = `${Number(client.avoir_disponible || 0).toLocaleString()} FCFA`;
-    }
-  } else {
-    if (referralBanner) referralBanner.style.display = 'none';
-    if (btnPromote) btnPromote.style.display = isGenericClient ? 'none' : 'inline-flex';
+  const elCode = document.getElementById('pageClientPromoCodeDisplay');
+  if (elCode) elCode.innerText = (!isGenericClient && effectivePromoCode) ? effectivePromoCode : '—';
+  const elAvoirInl = document.getElementById('pageClientAvoirInline');
+  if (elAvoirInl) {
+    const av = Number(client.avoir_disponible || 0);
+    elAvoirInl.innerText = av > 0 ? `• Avoir : ${av.toLocaleString()} F` : '';
   }
+  const btnCardShort = document.getElementById('btnPageClientCardShortcut');
+  if (btnCardShort) btnCardShort.style.display = (!isGenericClient && effectivePromoCode) ? 'inline-flex' : 'none';
 
   // SECTION 1 : Ventes spécifiques du client (avec checkbox multi-solde & bouton + Encaisser par vente)
   const tbodySales = document.getElementById('tbodyPageClientSales');
@@ -15177,6 +15169,12 @@ async function submitBatchSettleSales(e) {
   }
 }
 
+function editActiveClientFromDetail() {
+  if (activeDetailClientId && typeof editClientQuick === 'function') {
+    editClientQuick(activeDetailClientId);
+  }
+}
+
 function openSaleForClientFromDetail() {
   if (activeDetailClientId) {
     serveClientAtPos(activeDetailClientId);
@@ -15484,6 +15482,12 @@ function switchPartnersSubtab(subtab) {
     switchTab('tab-suppliers');
     return;
   }
+
+  // Réafficher l'en-tête et les sous-onglets génériques (Clients / Crédits / Mensualités)
+  const listHeader = document.getElementById('partnersListScreenHeader');
+  const subtabsBar = document.getElementById('partnersSubtabsBar');
+  if (listHeader) listHeader.style.display = 'flex';
+  if (subtabsBar) subtabsBar.style.display = 'flex';
 
   const views = [
     'viewPartnersClients',

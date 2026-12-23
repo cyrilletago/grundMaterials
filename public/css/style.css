@@ -6855,6 +6855,55 @@ body.auth-locked .mobile-bottom-nav {
   font-size: 12.5px;
 }
 
+.client-info-table th {
+  width: 17%;
+  background: #f8fafc;
+  color: #64748b;
+  font-size: 11.5px;
+  font-weight: 600;
+  text-transform: none;
+  padding: 8px 12px;
+  white-space: nowrap;
+}
+
+.client-info-table td {
+  width: 33%;
+  color: #0f172a;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 8px 12px;
+}
+
+.client-bottom-shortcuts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 0 4px;
+  margin-top: 4px;
+}
+
+@media (max-width: 640px) {
+  .client-info-table,
+  .client-info-table tbody,
+  .client-info-table tr {
+    display: block;
+    width: 100%;
+  }
+  .client-info-table th,
+  .client-info-table td {
+    display: block;
+    width: 100% !important;
+    padding: 5px 12px;
+    border-bottom: none;
+  }
+  .client-info-table td {
+    padding-top: 2px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid #f1f5f9;
+  }
+}
+
 @media (max-width: 640px) {
   .client-compact-summary-strip {
     gap: 6px 12px;
