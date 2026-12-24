@@ -1661,7 +1661,7 @@ app.delete('/api/users/:id', (req, res) => {
     }
   }
 
-  // Détacher proprement de toute fiche actionnaire liée (l'actionnaire reste intact sans compte)
+  // Détacher proprement de toute fiche actionnaire liée et tout profil commercial lié (zéro orphelin)
   const company = DB.getCompany();
   if (Array.isArray(company.partners)) {
     let changed = false;
@@ -1673,6 +1673,15 @@ app.delete('/api/users/:id', (req, res) => {
     });
     if (changed) DB.saveCompany(company);
   }
+  const commsForUser = DB.getCommerciaux();
+  let commsChanged = false;
+  commsForUser.forEach(cm => {
+    if (cm.user_id === target.id) {
+      cm.user_id = null;
+      commsChanged = true;
+    }
+  });
+  if (commsChanged) DB.saveCommerciaux(commsForUser);
 
   users.splice(idx, 1);
   DB.saveUsers(users);
@@ -2344,6 +2353,19 @@ app.delete('/api/products/:id', (req, res) => {
   if (idx === -1) {
     return res.status(404).json({ success: false, message: "Article introuvable." });
   }
+  const prod = products[idx];
+  // Bloquer la suppression si une commande fournisseur en cours (non clôturée) référence cet article
+  const activeOrders = (DB.getSupplierOrders() || []).filter(o =>
+    !o.cloture && o.statut !== 'RECU' &&
+    (o.articles || []).some(a => a.product_id === prod.id)
+  );
+  if (activeOrders.length > 0) {
+    return res.status(400).json({
+      success: false,
+      recommend_archive: true,
+      message: `Impossible de supprimer « ${prod.name} » : ${activeOrders.length} commande(s) fournisseur(s) en cours y font référence. Utilisez plutôt « Archiver ».`
+    });
+  }
   const deleted = products.splice(idx, 1)[0];
   DB.saveProducts(products);
   DB.logAudit(authUser, "SUPPRESSION_ARTICLE", `Suppression de l'article ${deleted.name} (${deleted.code})`, "STOCK");
@@ -2857,17 +2879,38 @@ app.delete('/api/clients/:id', (req, res) => {
   const clients = DB.getClients();
   const idx = clients.findIndex(c => c.id === req.params.id);
   if (idx === -1) return res.status(404).json({ success: false, message: "Client introuvable." });
-  if (clients[idx].is_default || clients[idx].id === 'CLI-001') {
+  const targetClient = clients[idx];
+  if (targetClient.is_default || targetClient.id === 'CLI-001') {
     return res.status(400).json({ success: false, message: "Le client générique par défaut ne peut pas être supprimé." });
   }
-  const credits = DB.getClientCredits().filter(cr => cr.client_id === clients[idx].id && Number(cr.reste_a_payer || 0) > 0);
-  if (credits.length > 0) {
-    return res.status(400).json({ success: false, message: "Impossible de supprimer ce client : il possède encore un crédit impayé." });
+  const unpaidSales = (DB.getSales() || []).filter(s =>
+    ((s.client_id && s.client_id === targetClient.id) || (s.client && s.client.id === targetClient.id)) &&
+    Math.max(0, Math.round((Number(s.total_ttc) || 0) - (Number(s.reglement && s.reglement.montant_paye) || 0))) > 0
+  );
+  const unpaidCredits = (DB.getClientCredits() || []).filter(cr =>
+    cr.client_id === targetClient.id && Number(cr.solde_restant_du || cr.reste_a_payer || 0) > 0
+  );
+  if (unpaidSales.length > 0 || unpaidCredits.length > 0) {
+    return res.status(400).json({
+      success: false,
+      message: `Impossible de supprimer « ${targetClient.name} » : ce client a encore ${Math.max(unpaidSales.length, unpaidCredits.length)} vente(s)/crédit(s) non soldé(s).`
+    });
   }
   const deleted = clients.splice(idx, 1)[0];
   DB.saveClients(clients);
+  // Nettoyer proprement les dossiers crédits soldés & détacher la fiche commercial liée (sans briser les ventes passées qui gardent le nom)
+  const allCredits = DB.getClientCredits() || [];
+  const keptCredits = allCredits.filter(cr => cr.client_id !== deleted.id);
+  if (keptCredits.length !== allCredits.length) DB.saveClientCredits(keptCredits);
+  const comms = DB.getCommerciaux() || [];
+  let commChanged = false;
+  comms.forEach(cm => {
+    if (cm.client_id === deleted.id) { cm.client_id = null; commChanged = true; }
+  });
+  if (commChanged) DB.saveCommerciaux(comms);
+
   DB.logAudit(authUser, "SUPPRESSION_CLIENT", `Suppression du client ${deleted.name} (${deleted.id})`, "CLIENTS");
-  res.json({ success: true, message: `Client "${deleted.name}" supprimé.` });
+  res.json({ success: true, message: `Client "${deleted.name}" supprimé proprement.` });
 });
 
 // Activer l'Espace Commercial (compte PIN + suivi) d'un client existant (commissions par article en FCFA)
@@ -3154,12 +3197,29 @@ app.delete('/api/suppliers/:id', (req, res) => {
   const suppliers = DB.getSuppliers();
   const idx = suppliers.findIndex(s => s.id === req.params.id);
   if (idx === -1) return res.status(404).json({ success: false, message: "Fournisseur introuvable." });
+  const targetSup = suppliers[idx];
+  const openOrders = (DB.getSupplierOrders() || []).filter(o =>
+    o.supplier_id === targetSup.id && !o.cloture && o.statut !== 'RECU'
+  );
+  if (openOrders.length > 0) {
+    return res.status(400).json({
+      success: false,
+      message: `Impossible de supprimer « ${targetSup.name} » : ${openOrders.length} commande(s) fournisseur(s) en cours y sont rattachées.`
+    });
+  }
   const deleted = suppliers.splice(idx, 1)[0];
   DB.saveSuppliers(suppliers);
-  // Retirer proprement ce fournisseur des articles associés
+  // Retirer proprement ce fournisseur des articles associés et détacher le lien commercial
   syncSupplierProductsLinks(deleted.id, []);
+  const comms = DB.getCommerciaux() || [];
+  let commChanged = false;
+  comms.forEach(cm => {
+    if (cm.supplier_id === deleted.id) { cm.supplier_id = null; commChanged = true; }
+  });
+  if (commChanged) DB.saveCommerciaux(comms);
+
   DB.logAudit(authUser, "SUPPRESSION_FOURNISSEUR", `Suppression du fournisseur ${deleted.name}`, "FOURNISSEURS");
-  res.json({ success: true, message: `Fournisseur "${deleted.name}" supprimé.` });
+  res.json({ success: true, message: `Fournisseur "${deleted.name}" supprimé proprement.` });
 });
 
 app.get('/api/depots', (req, res) => {
@@ -3173,6 +3233,9 @@ app.get('/api/depots', (req, res) => {
 // Vendeur: "Envoyer en caisse" (Crée un panier en attente d'encaissement, comme GESCOM)
 app.post('/api/sales/send-to-cashier', (req, res) => {
   const authUser = getAuthUser(req);
+  if (!userHasPermission(authUser, 'pos.sell')) {
+    return res.status(403).json({ success: false, message: "Votre rôle n'est pas autorisé à enregistrer une vente." });
+  }
   const { client, items, remise_globale_fcfa, observations, depot_id } = req.body;
 
   if (!items || !items.length) {
@@ -3228,6 +3291,9 @@ app.get('/api/sales/pending', (req, res) => {
 
 app.delete('/api/sales/pending/:id', (req, res) => {
   const authUser = getAuthUser(req);
+  if (!userHasPermission(authUser, 'pos.sell') && !isDirectorOrHigher(authUser)) {
+    return res.status(403).json({ success: false, message: "Action non autorisée." });
+  }
   let pending = DB.getPendingSales();
   const item = pending.find(p => p.id === req.params.id);
   if (!item) return res.status(404).json({ success: false, message: "Panier introuvable" });
@@ -3242,6 +3308,9 @@ app.delete('/api/sales/pending/:id', (req, res) => {
 // Caissier: "Encaisser & Facturer" (Génère la Facture + Le Bon de Sortie Dépôt sécurisé)
 app.post('/api/sales/checkout', (req, res) => {
   const authUser = getAuthUser(req);
+  if (!userHasPermission(authUser, 'pos.sell')) {
+    return res.status(403).json({ success: false, message: "Votre rôle n'est pas autorisé à encaisser une vente." });
+  }
   const {
     pending_id,
     mode_reglement, // "especes", "momo", "orange_money", "virement", "cheque", "credit"
@@ -4885,6 +4954,154 @@ app.post('/api/sales/:id/payment', (req, res) => {
   });
 });
 
+// Helper interne : recalculer les totaux de paiement d'une vente + synchroniser son dossier crédit lié
+function syncSalePaymentsAndCredit(sale, authUser) {
+  const totalTtc = Math.round(Number(sale.total_ttc) || 0);
+  sale.paiements_client = (Array.isArray(sale.paiements_client) ? sale.paiements_client : [])
+    .filter(p => p && Math.round(Number(p.montant) || 0) > 0)
+    .map((p, idx) => ({ ...p, numero: idx + 1, montant: Math.round(Number(p.montant) || 0) }));
+  const totalPaid = Math.min(totalTtc, sale.paiements_client.reduce((acc, p) => acc + p.montant, 0));
+  const remaining = Math.max(0, totalTtc - totalPaid);
+
+  sale.reglement = sale.reglement || { mode: 'especes', montant_paye: 0, montant_credit: totalTtc };
+  sale.reglement.montant_paye = totalPaid;
+  sale.reglement.montant_credit = remaining;
+  if (sale.paiements_client.length > 0 && sale.paiements_client[0].mode) {
+    sale.reglement.mode = sale.paiements_client[0].mode;
+  }
+  sale.statut_paiement = remaining === 0 ? 'PAYE' : (totalPaid > 0 ? 'PARTIEL' : 'IMPAYE');
+  if (remaining === 0) {
+    sale.date_solde = sale.date_solde || new Date().toISOString();
+  } else {
+    sale.date_solde = null;
+  }
+
+  // Synchroniser strictement le dossier client_credits lié par sale_id
+  const credits = DB.getClientCredits() || [];
+  const creditIdx = credits.findIndex(c => c.sale_id && c.sale_id === sale.id);
+  if (creditIdx !== -1) {
+    const cr = credits[creditIdx];
+    cr.montant_total = totalTtc;
+    cr.montant_solde = totalPaid;
+    cr.solde_restant_du = remaining;
+    cr.statut = remaining === 0 ? 'SOLDE' : 'EN_COURS';
+    cr.date_solde = remaining === 0 ? (cr.date_solde || new Date().toISOString()) : null;
+    cr.versements = sale.paiements_client.map((p, i) => ({
+      numero: i + 1,
+      date: p.date || sale.date,
+      montant: p.montant,
+      mode: p.mode || 'especes',
+      motif: p.motif || 'Règlement client',
+      reference_piece: p.reference_piece || ''
+    }));
+    DB.saveClientCredits(credits);
+  }
+  return { totalTtc, totalPaid, remaining };
+}
+
+function hydrateSalePaymentsIfNeeded(sale) {
+  sale.paiements_client = Array.isArray(sale.paiements_client) ? sale.paiements_client : [];
+  const prevPaid = Math.round(Number(sale.reglement && sale.reglement.montant_paye) || 0);
+  if (sale.paiements_client.length === 0 && prevPaid > 0) {
+    sale.paiements_client.push({
+      numero: 1,
+      date: sale.date || new Date().toISOString(),
+      montant: prevPaid,
+      mode: (sale.reglement && sale.reglement.mode) || 'especes',
+      motif: Number(sale.reglement && sale.reglement.montant_credit) > 0 ? 'Avance initiale client' : 'Règlement intégral',
+      user_id: sale.vendeur_id || null,
+      user_name: sale.vendeur_name || 'Boutique',
+      user_code: sale.vendeur_code || resolveUserAcronym(sale.vendeur_name)
+    });
+  }
+}
+
+// Modifier un paiement client existant sur une vente (Réservé Directeur et au-dessus)
+app.put('/api/sales/:id/payments/:paymentIdx', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!isDirectorOrHigher(authUser)) {
+    return res.status(403).json({ success: false, message: "Modification d'un paiement réservée au Directeur et aux profils supérieurs." });
+  }
+  const sales = DB.getSales();
+  const saleIdx = sales.findIndex(s => s.id === req.params.id);
+  if (saleIdx === -1) return res.status(404).json({ success: false, message: "Vente introuvable." });
+
+  const sale = sales[saleIdx];
+  hydrateSalePaymentsIfNeeded(sale);
+  const pIdx = parseInt(req.params.paymentIdx, 10);
+  if (Number.isNaN(pIdx) || pIdx < 0 || pIdx >= sale.paiements_client.length) {
+    return res.status(404).json({ success: false, message: "Versement introuvable sur cette vente." });
+  }
+
+  const { montant, mode_reglement, motif, reference_piece } = req.body || {};
+  const newAmt = Math.round(Number(montant) || 0);
+  if (newAmt <= 0) {
+    return res.status(400).json({ success: false, message: "Le montant du versement doit être strictement supérieur à 0 FCFA." });
+  }
+  const totalTtc = Math.round(Number(sale.total_ttc) || 0);
+  const otherSum = sale.paiements_client.reduce((acc, p, idx) => idx === pIdx ? acc : acc + Math.round(Number(p.montant) || 0), 0);
+  if (otherSum + newAmt > totalTtc) {
+    return res.status(400).json({
+      success: false,
+      message: `Total des versements (${(otherSum + newAmt).toLocaleString()} F) supérieur au total de la facture (${totalTtc.toLocaleString()} F).`
+    });
+  }
+
+  const prev = { ...sale.paiements_client[pIdx] };
+  sale.paiements_client[pIdx] = {
+    ...prev,
+    montant: newAmt,
+    mode: mode_reglement ? String(mode_reglement).trim() : (prev.mode || 'especes'),
+    motif: motif !== undefined ? String(motif).trim() : (prev.motif || 'Règlement client'),
+    reference_piece: reference_piece !== undefined ? String(reference_piece).trim() : (prev.reference_piece || ''),
+    updated_at: new Date().toISOString(),
+    updated_by: authUser ? authUser.name : 'Direction'
+  };
+
+  const totals = syncSalePaymentsAndCredit(sale, authUser);
+  sales[saleIdx] = sale;
+  DB.saveSales(sales);
+
+  DB.logAudit(
+    authUser,
+    'MODIFICATION_PAIEMENT_CLIENT',
+    `Modification versement #${pIdx + 1} sur ${sale.invoice_number} : ${Number(prev.montant || 0).toLocaleString()} F -> ${newAmt.toLocaleString()} F (${sale.paiements_client[pIdx].mode}). Nouveau reste : ${totals.remaining.toLocaleString()} F`,
+    'FINANCE'
+  );
+  res.json({ success: true, sale, message: `Versement #${pIdx + 1} modifié. Nouveau reste dû : ${totals.remaining.toLocaleString()} FCFA.` });
+});
+
+// Supprimer un paiement client erroné sur une vente (Réservé Directeur et au-dessus)
+app.delete('/api/sales/:id/payments/:paymentIdx', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!isDirectorOrHigher(authUser)) {
+    return res.status(403).json({ success: false, message: "Suppression d'un paiement réservée au Directeur et aux profils supérieurs." });
+  }
+  const sales = DB.getSales();
+  const saleIdx = sales.findIndex(s => s.id === req.params.id);
+  if (saleIdx === -1) return res.status(404).json({ success: false, message: "Vente introuvable." });
+
+  const sale = sales[saleIdx];
+  hydrateSalePaymentsIfNeeded(sale);
+  const pIdx = parseInt(req.params.paymentIdx, 10);
+  if (Number.isNaN(pIdx) || pIdx < 0 || pIdx >= sale.paiements_client.length) {
+    return res.status(404).json({ success: false, message: "Versement introuvable sur cette vente." });
+  }
+
+  const removed = sale.paiements_client.splice(pIdx, 1)[0];
+  const totals = syncSalePaymentsAndCredit(sale, authUser);
+  sales[saleIdx] = sale;
+  DB.saveSales(sales);
+
+  DB.logAudit(
+    authUser,
+    'SUPPRESSION_PAIEMENT_CLIENT',
+    `Suppression versement #${pIdx + 1} (${Number(removed.montant || 0).toLocaleString()} F, ${removed.mode || 'especes'}) sur ${sale.invoice_number}. Nouveau reste dû : ${totals.remaining.toLocaleString()} F`,
+    'FINANCE'
+  );
+  res.json({ success: true, sale, message: `Versement de ${Number(removed.montant || 0).toLocaleString()} FCFA supprimé. Nouveau reste dû : ${totals.remaining.toLocaleString()} FCFA.` });
+});
+
 // Modifier une vente existante (Réservé Directeur et au-dessus)
 app.put('/api/sales/:id', (req, res) => {
   const authUser = getAuthUser(req);
@@ -5125,20 +5342,69 @@ app.delete('/api/sales/:id', (req, res) => {
     DB.saveStockMovements(stockMovements);
   }
 
-  const credits = DB.getClientCredits();
-  const filteredCredits = credits.filter(c => c.sale_id !== sale.id && c.invoice_number !== sale.invoice_number);
+  // 1. Nettoyer les dossiers crédits liés STRICTEMENT par sale_id (fallback sécurisé si ancien dossier sans sale_id)
+  const credits = DB.getClientCredits() || [];
+  const filteredCredits = credits.filter(c => {
+    if (c.sale_id) return c.sale_id !== sale.id;
+    return !(c.invoice_number === sale.invoice_number && (!sale.client || !c.client_id || c.client_id === sale.client.id));
+  });
   if (filteredCredits.length !== credits.length) {
     DB.saveClientCredits(filteredCredits);
   }
 
+  // 2. Nettoyer les bons de sortie liés (zéro bon de sortie orphelin)
+  const exits = DB.getExitOrders() || [];
+  const keptExits = exits.filter(ex => ex.sale_id !== sale.id && (!sale.bon_sortie_id || ex.id !== sale.bon_sortie_id));
+  if (keptExits.length !== exits.length) {
+    DB.saveExitOrders(keptExits);
+  }
+
+  // 3. Traiter les commandes fournisseurs liées (zéro orphelin) :
+  // - Non réceptionnées et 0 F versé fournisseur -> supprimées proprement avec la vente
+  // - Déjà réceptionnées ou avance déjà versée -> détachées proprement (sale_id = null) pour préserver la traçabilité financière
+  const supplierOrders = DB.getSupplierOrders() || [];
+  let ordersRemovedCount = 0;
+  let ordersDetachedCount = 0;
+  const keptSupplierOrders = [];
+  supplierOrders.forEach(o => {
+    const isLinked = (o.sale_id && o.sale_id === sale.id);
+    if (!isLinked) {
+      keptSupplierOrders.push(o);
+      return;
+    }
+    const advancePaid = Number(o.montant_avance_verse || 0);
+    const isReceived = o.statut === 'RECU';
+    if (!isReceived && advancePaid <= 0) {
+      ordersRemovedCount++;
+    } else {
+      o.sale_id = null;
+      o.linked_sale_cancelled = true;
+      o.motif = `[Vente ${sale.invoice_number || sale.id} annulée] ${o.motif || ''}`.trim();
+      keptSupplierOrders.push(o);
+      ordersDetachedCount++;
+    }
+  });
+  if (ordersRemovedCount > 0 || ordersDetachedCount > 0) {
+    DB.saveSupplierOrders(keptSupplierOrders);
+  }
+
+  const cascadeSummary = [
+    stockRestored ? 'stock réintégré' : '',
+    ordersRemovedCount > 0 ? `${ordersRemovedCount} commande(s) usine non payée(s) supprimée(s)` : '',
+    ordersDetachedCount > 0 ? `${ordersDetachedCount} commande(s) usine payée(s)/reçue(s) détachée(s)` : ''
+  ].filter(Boolean).join(', ');
+
   DB.logAudit(
     authUser,
     "ANNULATION_VENTE",
-    `Annulation & suppression de la vente ${sale.invoice_number} (${sale.client ? sale.client.name : ''} — ${Number(sale.total_ttc || 0).toLocaleString()} FCFA).`,
+    `Annulation & suppression de la vente ${sale.invoice_number} (${sale.client ? sale.client.name : ''} — ${Number(sale.total_ttc || 0).toLocaleString()} FCFA)${cascadeSummary ? ' [' + cascadeSummary + ']' : ''}.`,
     "VENTE"
   );
 
-  res.json({ success: true, message: `Vente ${sale.invoice_number} annulée et supprimée.` });
+  res.json({
+    success: true,
+    message: `Vente ${sale.invoice_number} annulée et supprimée${cascadeSummary ? ` (${cascadeSummary})` : ''}.`
+  });
 });
 
 // Attribuer ou modifier le commercial / client-parrain et ses commissions PAR ARTICLE après une vente (sans modifier la facture client)
@@ -7201,13 +7467,27 @@ app.get('/api/cashflow/sorties', (req, res) => {
 });
 
 app.get('/api/audit/logs', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!userHasPermission(authUser, 'audit.view') && !isPartnerOrHigher(authUser)) {
+    return res.status(403).json({ success: false, message: "Accès au journal d'audit non autorisé pour votre rôle." });
+  }
   const logs = DB.getAuditLogs();
   res.json({ success: true, logs });
 });
 
-// Export Excel (CSV UTF-8 avec BOM et séparateur ';' compatible Excel FR)
+// Export Excel (CSV UTF-8 avec BOM et séparateur ';' compatible Excel FR) — protégé par rôle
 app.get('/api/export/csv/:type', (req, res) => {
+  const authUser = getAuthUser(req);
   const type = String(req.params.type || '').trim().toLowerCase();
+  if (type === 'accounting' && !userHasPermission(authUser, 'accounting.view') && !isPartnerOrHigher(authUser)) {
+    return res.status(403).json({ success: false, message: "Export comptabilité non autorisé pour votre rôle." });
+  }
+  if (['sales', 'entrees', 'sorties', 'exits'].includes(type) && !userHasPermission(authUser, 'pos.sell') && !userHasPermission(authUser, 'caisse.manage') && !userHasPermission(authUser, 'accounting.view') && !userHasPermission(authUser, 'dashboard.view')) {
+    return res.status(403).json({ success: false, message: "Export non autorisé pour votre rôle." });
+  }
+  if (['products', 'clients'].includes(type) && authUser && authUser.role === 'commercial') {
+    return res.status(403).json({ success: false, message: "Export non autorisé pour le rôle commercial." });
+  }
   const dateTag = new Date().toISOString().slice(0, 10);
   const compSlug = String((DB.getCompany() && DB.getCompany().name) || 'GRUND_MATERIALS')
     .replace(/[^a-zA-Z0-9_-]+/g, '_')
@@ -7304,6 +7584,82 @@ app.get('/api/export/csv/:type', (req, res) => {
         csvCell(c.niu || ''),
         csvNum(c.solde)
       ].join(';') + "\r\n";
+    });
+  } else if (type === 'entrees' || type === 'payments') {
+    const sales = DB.getSales() || [];
+    const entries = (DB.getAccountingEntries() || []).filter(e => e && e.statut !== 'ANNULE' && e.type === 'ENTREE' && !e.partner_id && !['APPORT_ASSOCIE', 'APPORT_CAPITAL'].includes(e.categorie));
+    const rows = [];
+    sales.forEach(s => {
+      const pArr = Array.isArray(s.paiements_client) ? s.paiements_client : [];
+      if (pArr.length > 0) {
+        pArr.forEach(p => {
+          const amt = Math.round(Number(p.montant) || 0);
+          if (amt <= 0) return;
+          rows.push({
+            date: p.date || s.date || '',
+            source: p.numero > 1 ? 'SOLDE_CREDIT' : 'VENTE',
+            ref: s.invoice_number || s.id,
+            client: (s.client && s.client.name) || 'Client Comptoir',
+            motif: p.motif || 'Règlement client',
+            mode: p.mode || (s.reglement && s.reglement.mode) || 'especes',
+            encaisse_par: p.user_name || s.vendeur_name || '',
+            montant: amt
+          });
+        });
+      } else if (Number(s.reglement && s.reglement.montant_paye) > 0) {
+        rows.push({
+          date: s.date || '',
+          source: 'VENTE',
+          ref: s.invoice_number || s.id,
+          client: (s.client && s.client.name) || 'Client Comptoir',
+          motif: 'Règlement vente',
+          mode: (s.reglement && s.reglement.mode) || 'especes',
+          encaisse_par: s.vendeur_name || '',
+          montant: Math.round(Number(s.reglement.montant_paye))
+        });
+      }
+    });
+    entries.forEach(e => {
+      rows.push({
+        date: e.date || '',
+        source: 'AUTRE_RECETTE',
+        ref: e.numero_ecriture || e.id,
+        client: e.tiers || '',
+        motif: e.libelle || '',
+        mode: e.compte_label || e.compte || '',
+        encaisse_par: e.enregistre_par || '',
+        montant: Math.round(Number(e.montant) || 0)
+      });
+    });
+    rows.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    csv = "Date;Source;Reference;Client_Tiers;Motif_Libelle;Mode;Encaisse_Par;Montant_FCFA\r\n";
+    rows.forEach(r => {
+      csv += [
+        csvCell(r.date),
+        csvCell(r.source),
+        csvCell(r.ref),
+        csvCell(r.client),
+        csvCell(r.motif),
+        csvCell(r.mode),
+        csvCell(r.encaisse_par),
+        csvNum(r.montant)
+      ].join(';') + "\r\n";
+    });
+  } else if (type === 'sorties') {
+    const expenses = DB.getCashExpenses() || [];
+    const orders = DB.getSupplierOrders() || [];
+    const entries = (DB.getAccountingEntries() || []).filter(e => e && e.statut !== 'ANNULE' && e.type === 'SORTIE' && !e.partner_id && !['REMBOURSEMENT_ASSOCIE'].includes(e.categorie));
+    const rows = [];
+    expenses.forEach(ex => rows.push({ date: ex.date || '', source: 'DEPENSE_CAISSE', ref: ex.id, tiers: ex.beneficiaire || '', libelle: ex.motif || '', mode: 'especes', montant: Math.round(Number(ex.montant) || 0) }));
+    orders.forEach(o => {
+      const paid = Math.round(Number(o.montant_avance_verse) || 0) + Math.round(Number(o.frais_transport) || 0);
+      if (paid > 0) rows.push({ date: o.date_commande || o.date || '', source: 'FOURNISSEUR', ref: o.order_number || o.id, tiers: o.supplier_name || '', libelle: o.motif || 'Commande usine', mode: 'caisse/fournisseur', montant: paid });
+    });
+    entries.forEach(e => rows.push({ date: e.date || '', source: e.categorie || 'CHARGE', ref: e.numero_ecriture || e.id, tiers: e.tiers || '', libelle: e.libelle || '', mode: e.compte_label || e.compte || '', montant: Math.round(Number(e.montant) || 0) }));
+    rows.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    csv = "Date;Source;Reference;Tiers;Libelle;Mode;Montant_FCFA\r\n";
+    rows.forEach(r => {
+      csv += [csvCell(r.date), csvCell(r.source), csvCell(r.ref), csvCell(r.tiers), csvCell(r.libelle), csvCell(r.mode), csvNum(r.montant)].join(';') + "\r\n";
     });
   } else {
     return res.status(400).json({ success: false, message: "Type d'export non reconnu." });
@@ -8060,6 +8416,9 @@ app.get('/api/accounting/summary', (req, res) => {
 
 app.post('/api/accounting/entries', (req, res) => {
   const authUser = getAuthUser(req);
+  if (!isPartnerOrHigher(authUser) && !userHasPermission(authUser, 'accounting.view')) {
+    return res.status(403).json({ success: false, message: "Accès non autorisé pour enregistrer une écriture comptable." });
+  }
   const {
     type,
     libelle,
@@ -8226,6 +8585,12 @@ app.delete('/api/accounting/entries/:id', (req, res) => {
     return res.status(403).json({
       success: false,
       message: "Seul l'Administrateur de Plateforme (Super Admin) peut annuler une contribution partenaire."
+    });
+  }
+  if (!isPartnerEntry && !isDirectorOrHigher(authUser) && !userHasPermission(authUser, 'accounting.view')) {
+    return res.status(403).json({
+      success: false,
+      message: "Annulation d'écriture réservée au Directeur / Partenaire / Administrateur."
     });
   }
 
@@ -8471,6 +8836,9 @@ app.put('/api/commerciaux/:id', (req, res) => {
 
 app.delete('/api/commerciaux/:id', (req, res) => {
   const authUser = getAuthUser(req);
+  if (!isDirectorOrHigher(authUser)) {
+    return res.status(403).json({ success: false, message: "Désactivation d'un commercial réservée au Directeur et aux profils supérieurs." });
+  }
   const commerciaux = DB.getCommerciaux();
   const comm = commerciaux.find(c => c.id === req.params.id);
   if (!comm) return res.status(404).json({ success: false, message: "Commercial introuvable" });
@@ -8484,6 +8852,9 @@ app.delete('/api/commerciaux/:id', (req, res) => {
 
 app.post('/api/commerciaux/:id/pay-commission', (req, res) => {
   const authUser = getAuthUser(req);
+  if (!userHasPermission(authUser, 'caisse.manage') && !isDirectorOrHigher(authUser)) {
+    return res.status(403).json({ success: false, message: "Versement de commission réservé à la caisse autorisée ou à la direction." });
+  }
   const { montant, mode_reglement = 'caisse_especes', reference_piece, notes } = req.body;
   const montantNum = Number(montant) || 0;
   if (montantNum <= 0) {
@@ -8674,6 +9045,9 @@ app.get('/api/supplier-orders', (req, res) => {
 
 app.post('/api/supplier-orders', (req, res) => {
   const authUser = getAuthUser(req);
+  if (!userHasPermission(authUser, 'orders.manage') && !userHasPermission(authUser, 'pos.sell')) {
+    return res.status(403).json({ success: false, message: "Votre rôle n'est pas autorisé à créer une commande fournisseur." });
+  }
   const { supplier_id, supplier_name, articles, motif, livraison_prevue, besoins_inclus, frais_transport = 0 } = req.body;
 
   if (!articles || !articles.length) {
@@ -8755,6 +9129,9 @@ app.post('/api/supplier-orders', (req, res) => {
 
 app.post('/api/supplier-orders/:id/receive', (req, res) => {
   const authUser = getAuthUser(req);
+  if (!userHasPermission(authUser, 'orders.manage') && !userHasPermission(authUser, 'stock.entry')) {
+    return res.status(403).json({ success: false, message: "Votre rôle n'est pas autorisé à réceptionner une commande fournisseur." });
+  }
   const supplierOrders = DB.getSupplierOrders();
   const order = supplierOrders.find(o => o.id === req.params.id || o.order_number === req.params.id);
   if (!order) return res.status(404).json({ success: false, message: "Commande fournisseur introuvable" });
@@ -9072,6 +9449,38 @@ app.delete('/api/supplier-orders/:id', (req, res) => {
   const removed = supplierOrders.splice(idx, 1)[0];
   DB.saveSupplierOrders(supplierOrders);
 
+  // Si la commande de stock (hors vente dédiée) avait déjà été réceptionnée, réajuster le stock proprement
+  let stockAdjusted = false;
+  if (removed.statut === 'RECU' && !removed.sale_id && Array.isArray(removed.articles) && removed.articles.length > 0) {
+    const products = DB.getProducts() || [];
+    const movements = DB.getStockMovements() || [];
+    const nowISO = new Date().toISOString();
+    removed.articles.forEach(art => {
+      const prod = products.find(p => p.id === art.product_id);
+      const qty = Number(art.quantite) || 0;
+      if (prod && qty > 0) {
+        prod.stock_actuel = Math.max(0, (Number(prod.stock_actuel) || 0) - qty);
+        stockAdjusted = true;
+        movements.push({
+          id: "MVT-DELBC-" + Date.now() + "-" + Math.floor(Math.random() * 1000),
+          date: nowISO,
+          type: "ANNULATION_RECEPTION_BC",
+          product_id: prod.id,
+          product_name: prod.name,
+          quantite: -qty,
+          depot_id: resolveStorageLocation(''),
+          user_name: authUser ? authUser.name : 'Direction',
+          reference_document: removed.order_number,
+          motif: `Suppression BC réceptionné ${removed.order_number} par ${authUser ? authUser.name : 'Direction'}`
+        });
+      }
+    });
+    if (stockAdjusted) {
+      DB.saveProducts(products);
+      DB.saveStockMovements(movements);
+    }
+  }
+
   // Délier de la vente si associée et remettre les articles non livrés en A_COMMANDER
   if (removed.sale_id || removed.invoice_number) {
     const sales = DB.getSales();
@@ -9136,6 +9545,9 @@ app.get('/api/client-credits', (req, res) => {
 
 app.post('/api/client-credits/:id/payment', (req, res) => {
   const authUser = getAuthUser(req);
+  if (!userHasPermission(authUser, 'credits.collect') && !userHasPermission(authUser, 'pos.sell')) {
+    return res.status(403).json({ success: false, message: "Votre rôle n'est pas autorisé à encaisser un crédit client." });
+  }
   const { montant, mode_reglement = 'especes', motif, reference_piece } = req.body;
   const montantNum = Number(montant) || 0;
   if (montantNum <= 0) {
@@ -9266,6 +9678,164 @@ app.post('/api/client-credits/:id/payment', (req, res) => {
   }
 
   res.status(404).json({ success: false, message: "Compte de crédit ou mensualité introuvable." });
+});
+
+// ==========================================
+// INSPECTEUR UNIVERSEL DE DÉPENDANCES AVANT SUPPRESSION / ACTION CRITIQUE
+// Analyse les éléments liés (paiements, commandes, crédits, stock, devis, parrainage)
+// pour éviter les orphelins et informer clairement l'utilisateur avant confirmation.
+// ==========================================
+app.get('/api/dependencies/:entity/:id', (req, res) => {
+  const entity = String(req.params.entity || '').trim().toLowerCase();
+  const id = String(req.params.id || '').trim();
+  const warnings = [];
+  let can_delete = true;
+  let block_reason = '';
+  let recommend_archive = false;
+  let label = id;
+
+  if (entity === 'sale') {
+    const sale = (DB.getSales() || []).find(s => s.id === id || s.invoice_number === id);
+    if (!sale) return res.status(404).json({ success: false, message: "Vente introuvable." });
+    label = `${sale.invoice_number || sale.id}${sale.client && sale.client.name ? ' — ' + sale.client.name : ''}`;
+
+    const payments = Array.isArray(sale.paiements_client) ? sale.paiements_client : [];
+    const totalPaid = Math.round(Number(sale.reglement && sale.reglement.montant_paye) || 0);
+    if (payments.length > 0 || totalPaid > 0) {
+      const cnt = Math.max(1, payments.length);
+      warnings.push(`• ${cnt} paiement(s) client(s) encaissé(s) (${totalPaid.toLocaleString()} FCFA) seront retirés de l'historique.`);
+    }
+    const linkedOrders = (DB.getSupplierOrders() || []).filter(o => o.sale_id && o.sale_id === sale.id);
+    if (linkedOrders.length > 0) {
+      const unpaidUnrec = linkedOrders.filter(o => o.statut !== 'RECU' && Number(o.montant_avance_verse || 0) <= 0);
+      const paidOrRec = linkedOrders.filter(o => o.statut === 'RECU' || Number(o.montant_avance_verse || 0) > 0);
+      if (unpaidUnrec.length > 0) {
+        warnings.push(`• ${unpaidUnrec.length} commande(s) fournisseur(s) non payée(s) et non reçue(s) (${unpaidUnrec.map(o => o.order_number).join(', ')}) seront supprimées avec la vente.`);
+      }
+      if (paidOrRec.length > 0) {
+        const sumAdv = paidOrRec.reduce((a, o) => a + Math.round(Number(o.montant_avance_verse || 0)), 0);
+        warnings.push(`• ${paidOrRec.length} commande(s) fournisseur(s) déjà payée(s) ou reçue(s) (avances : ${sumAdv.toLocaleString()} FCFA) seront détachées et conservées dans Sorties pour la traçabilité.`);
+      }
+    }
+    const linkedCredits = (DB.getClientCredits() || []).filter(c => c.sale_id === sale.id);
+    if (linkedCredits.length > 0) {
+      warnings.push(`• ${linkedCredits.length} dossier(s) de suivi crédit lié(s) seront nettoyés automatiquement.`);
+    }
+    const stockItems = (sale.items || []).filter(it => it && !it.is_prestation && it.product_id && !it.supplier_order_id && Number(it.quantite_a_commander || 0) === 0);
+    if (stockItems.length > 0) {
+      warnings.push(`• Le stock de ${stockItems.length} article(s) sorti(s) du dépôt sera automatiquement réintégré.`);
+    }
+    if (sale.commercial && Number(sale.commercial.montant_commission_fcfa || 0) > 0) {
+      warnings.push(`• Commission parrainage de ${Number(sale.commercial.montant_commission_fcfa).toLocaleString()} FCFA (${sale.commercial.commercial_name || ''}) sera annulée.`);
+    }
+    return res.json({ success: true, entity, id: sale.id, label, can_delete, block_reason, recommend_archive, warnings });
+  }
+
+  if (entity === 'client') {
+    const client = (DB.getClients() || []).find(c => c.id === id);
+    if (!client) return res.status(404).json({ success: false, message: "Client introuvable." });
+    label = client.name;
+    if (client.is_default || client.id === 'CLI-001') {
+      return res.json({ success: true, entity, id, label, can_delete: false, block_reason: "Le client générique par défaut (Client Comptoir) ne peut pas être supprimé.", recommend_archive: false, warnings: [] });
+    }
+    const clientSales = (DB.getSales() || []).filter(s => (s.client_id === client.id) || (s.client && s.client.id === client.id));
+    const unpaidSales = clientSales.filter(s => Math.max(0, Math.round((Number(s.total_ttc) || 0) - (Number(s.reglement && s.reglement.montant_paye) || 0))) > 0);
+    const unpaidCredits = (DB.getClientCredits() || []).filter(cr => cr.client_id === client.id && Number(cr.solde_restant_du || cr.reste_a_payer || 0) > 0);
+    if (unpaidSales.length > 0 || unpaidCredits.length > 0) {
+      const totalDue = unpaidSales.reduce((a, s) => a + Math.max(0, Math.round((Number(s.total_ttc) || 0) - (Number(s.reglement && s.reglement.montant_paye) || 0))), 0);
+      can_delete = false;
+      block_reason = `Ce client a encore ${Math.max(unpaidSales.length, unpaidCredits.length)} vente(s)/crédit(s) impayé(s) (${totalDue.toLocaleString()} FCFA). Soldez ou annulez ces ventes avant de supprimer la fiche.`;
+    }
+    if (clientSales.length > 0) warnings.push(`• ${clientSales.length} vente(s) enregistrée(s) pour ce client (leur historique conservera le nom « ${client.name} »).`);
+    const quotes = (DB.getQuotes() || []).filter(q => q.client && q.client.id === client.id);
+    if (quotes.length > 0) warnings.push(`• ${quotes.length} devis lié(s) conserveront le nom du client.`);
+    const refSales = client.code_promo ? (DB.getSales() || []).filter(s => s.commercial && s.commercial.commercial_code === client.code_promo) : [];
+    if (refSales.length > 0) warnings.push(`• ${refSales.length} vente(s) référée(s) avec son code parrainage ${client.code_promo} (la fiche parrain sera détachée).`);
+    return res.json({ success: true, entity, id, label, can_delete, block_reason, recommend_archive, warnings });
+  }
+
+  if (entity === 'supplier') {
+    const sup = (DB.getSuppliers() || []).find(s => s.id === id);
+    if (!sup) return res.status(404).json({ success: false, message: "Fournisseur introuvable." });
+    label = sup.name;
+    const allOrders = (DB.getSupplierOrders() || []).filter(o => o.supplier_id === sup.id);
+    const openOrders = allOrders.filter(o => !o.cloture && o.statut !== 'RECU');
+    if (openOrders.length > 0) {
+      can_delete = false;
+      block_reason = `Ce fournisseur possède ${openOrders.length} commande(s) en cours non réceptionnée(s) (${openOrders.map(o => o.order_number).join(', ')}). Réceptionnez ou supprimez ces commandes d'abord.`;
+    }
+    const linkedProds = (DB.getProducts() || []).filter(p => (Array.isArray(p.supplier_ids) && p.supplier_ids.includes(sup.id)) || p.fournisseur_id === sup.id);
+    if (linkedProds.length > 0) warnings.push(`• ${linkedProds.length} article(s) du catalogue seront détachés de ce fournisseur.`);
+    if (allOrders.length > 0) warnings.push(`• ${allOrders.length} bon(s) de commande historique(s) conserveront le nom du fournisseur.`);
+    return res.json({ success: true, entity, id, label, can_delete, block_reason, recommend_archive, warnings });
+  }
+
+  if (entity === 'product') {
+    const prod = (DB.getProducts() || []).find(p => p.id === id);
+    if (!prod) return res.status(404).json({ success: false, message: "Article introuvable." });
+    label = `${prod.name} (${prod.code || prod.id})`;
+    const openOrders = (DB.getSupplierOrders() || []).filter(o => !o.cloture && o.statut !== 'RECU' && (o.articles || []).some(a => a.product_id === prod.id));
+    if (openOrders.length > 0) {
+      can_delete = false;
+      recommend_archive = true;
+      block_reason = `Cet article figure dans ${openOrders.length} commande(s) fournisseur(s) en cours. Archivez-le plutôt pour le masquer de la vente sans casser les commandes.`;
+    }
+    const usedInSales = (DB.getSales() || []).filter(s => (s.items || []).some(it => it.product_id === prod.id));
+    if (usedInSales.length > 0) {
+      recommend_archive = true;
+      warnings.push(`• Présent dans ${usedInSales.length} vente(s) enregistrée(s) — il est fortement recommandé d'ARCHIVER cet article plutôt que de le supprimer.`);
+    }
+    if (Number(prod.stock_actuel || 0) > 0) {
+      recommend_archive = true;
+      warnings.push(`• Stock actuel non nul : ${prod.stock_actuel} ${prod.unite_stock || 'unité(s)'} seront retirés de l'inventaire.`);
+    }
+    return res.json({ success: true, entity, id, label, can_delete, block_reason, recommend_archive, warnings });
+  }
+
+  if (entity === 'supplier-order') {
+    const order = (DB.getSupplierOrders() || []).find(o => o.id === id || o.order_number === id);
+    if (!order) return res.status(404).json({ success: false, message: "Commande introuvable." });
+    label = `${order.order_number || order.id} — ${order.supplier_name || ''}`;
+    if (order.sale_id) {
+      warnings.push(`• Liée à la vente ${order.invoice_number || order.sale_id} : les articles non livrés repasseront au statut « À commander ».`);
+    }
+    if (order.statut === 'RECU' && !order.sale_id) {
+      warnings.push(`• Cette commande de stock a déjà été réceptionnée : les quantités seront déduites du stock avec une écriture d'annulation.`);
+    }
+    if (Number(order.montant_avance_verse || 0) > 0) {
+      warnings.push(`• Une avance fournisseur de ${Number(order.montant_avance_verse).toLocaleString()} FCFA avait été enregistrée sur cette commande (sera retirée de Sorties).`);
+    }
+    if (Number(order.frais_transport || 0) > 0) {
+      warnings.push(`• Frais de transport enregistrés : ${Number(order.frais_transport).toLocaleString()} FCFA.`);
+    }
+    return res.json({ success: true, entity, id: order.id, label, can_delete, block_reason, recommend_archive, warnings });
+  }
+
+  if (entity === 'user') {
+    const u = (DB.getUsers() || []).find(x => x.id === id);
+    if (!u) return res.status(404).json({ success: false, message: "Utilisateur introuvable." });
+    label = `${u.name} (@${u.username})`;
+    const recSales = (DB.getSales() || []).filter(s => s.vendeur_id === u.id || s.caissier_id === u.id);
+    if (recSales.length > 0) warnings.push(`• ${recSales.length} vente(s) enregistrée(s) par cet utilisateur (son nom et son acronyme resteront conservés sur les factures).`);
+    const partners = (DB.getCompany() && Array.isArray(DB.getCompany().partners)) ? DB.getCompany().partners : [];
+    const linkedP = partners.find(p => p.user_id === u.id || p.id === u.partner_id);
+    if (linkedP) warnings.push(`• Lié à l'actionnaire « ${linkedP.name} » : le lien sera détaché proprement (la fiche actionnaire reste intacte).`);
+    const refSales = u.code_promo ? (DB.getSales() || []).filter(s => s.commercial && s.commercial.commercial_code === u.code_promo) : [];
+    if (refSales.length > 0) warnings.push(`• ${refSales.length} vente(s) référée(s) via son code promo ${u.code_promo}.`);
+    warnings.push(`• Conseil : vous pouvez aussi simplement DÉSACTIVER le compte pour couper l'accès tout en conservant le profil.`);
+    return res.json({ success: true, entity, id, label, can_delete, block_reason, recommend_archive, warnings });
+  }
+
+  if (entity === 'commercial') {
+    const comm = (DB.getCommerciaux() || []).find(c => c.id === id);
+    if (!comm) return res.status(404).json({ success: false, message: "Commercial introuvable." });
+    label = `${comm.name} (${comm.code_promo || ''})`;
+    const refSales = (DB.getSales() || []).filter(s => s.commercial && (s.commercial.commercial_id === comm.id || s.commercial.commercial_code === comm.code_promo));
+    if (refSales.length > 0) warnings.push(`• ${refSales.length} vente(s) référée(s) : elles restent intactes dans l'historique, le code promo sera simplement désactivé pour les futures ventes.`);
+    return res.json({ success: true, entity, id, label, can_delete, block_reason, recommend_archive, warnings });
+  }
+
+  res.status(400).json({ success: false, message: "Type d'entité non pris en charge." });
 });
 
 };

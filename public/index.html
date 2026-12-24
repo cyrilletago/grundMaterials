@@ -1681,6 +1681,11 @@
             <input type="text" id="searchSalesInput" placeholder="Rechercher par N° facture, client, vendeur..." oninput="onSalesSearchInput()">
           </div>
           <div class="table-toolbar-right">
+            <select id="salesPaymentStatusFilter" class="form-control" style="max-width:190px; padding:5px 10px; font-size:12px;" onchange="onSalesStatusFilterChange()">
+              <option value="all">Statut : Toutes les ventes</option>
+              <option value="unpaid">Avec reste dû</option>
+              <option value="paid">Soldées uniquement</option>
+            </select>
             <div class="table-page-size-wrap">
               <span>Lignes par page :</span>
               <select id="pageSizeSalesSelect" class="table-page-size-select" onchange="onSalesPageSizeChange()">
@@ -1900,6 +1905,7 @@
                   <th>Mode</th>
                   <th>Motif / Référence</th>
                   <th>Encaissé par</th>
+                  <th style="text-align:center;">Actions</th>
                 </tr>
               </thead>
               <tbody id="tbodySaleDetailPayments"></tbody>
@@ -3604,6 +3610,9 @@
           <button type="button" id="btnNewOtherInflow" class="btn btn-success" onclick="openNewAccountingEntryModal('ENTREE')">
             <i class="fa-solid fa-plus-circle"></i> + Autre Entrée (Recette)
           </button>
+          <button type="button" class="btn btn-secondary" onclick="exportData('entrees')" title="Exporter tous les paiements / entrées en Excel">
+            <i class="fa-solid fa-file-excel text-success"></i> Export Excel
+          </button>
           <button type="button" class="btn btn-secondary" onclick="loadEntreesTab()">
             <i class="fa-solid fa-arrows-rotate"></i> Actualiser
           </button>
@@ -3679,10 +3688,21 @@
               <option value="cheque">🧾 Chèque</option>
             </select>
           </div>
-          <span class="status-pill green" id="entreesCountBadge">0 entrée(s)</span>
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <div class="table-page-size-wrap">
+              <span>Par page :</span>
+              <select id="pageSizeEntreesSelect" class="table-page-size-select" onchange="onEntreesPageSizeChange()">
+                <option value="10">10</option>
+                <option value="25" selected>25</option>
+                <option value="50">50</option>
+                <option value="100">100</option>
+              </select>
+            </div>
+            <span class="status-pill green" id="entreesCountBadge">0 entrée(s)</span>
+          </div>
         </div>
 
-        <div class="table-responsive" style="max-height:500px; overflow-y:auto;">
+        <div class="table-responsive">
           <table class="data-table">
             <thead>
               <tr>
@@ -3700,6 +3720,11 @@
               <!-- Rempli dynamiquement -->
             </tbody>
           </table>
+        </div>
+
+        <div class="table-pagination-bar" id="paginationEntreesBar">
+          <div class="pagination-info" id="paginationEntreesInfo">Affichage 0 à 0 sur 0 paiements</div>
+          <div class="pagination-buttons" id="paginationEntreesBtns"></div>
         </div>
       </div>
     </section>
@@ -3722,6 +3747,9 @@
           </button>
           <button type="button" id="btnNewAccountingOutflow" class="btn btn-danger" onclick="openNewAccountingEntryModal('SORTIE')">
             <i class="fa-solid fa-minus-circle"></i> + Charge / Sortie
+          </button>
+          <button type="button" class="btn btn-secondary" onclick="exportData('sorties')" title="Exporter les sorties en Excel">
+            <i class="fa-solid fa-file-excel text-success"></i> Export Excel
           </button>
           <button type="button" class="btn btn-secondary" onclick="loadExpensesTab()">
             <i class="fa-solid fa-arrows-rotate"></i> Actualiser
@@ -3798,10 +3826,21 @@
               <option value="cheque">🧾 Chèque</option>
             </select>
           </div>
-          <span class="status-pill red" id="expensesCountBadge">0 sortie(s)</span>
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <div class="table-page-size-wrap">
+              <span>Par page :</span>
+              <select id="pageSizeSortiesSelect" class="table-page-size-select" onchange="onSortiesPageSizeChange()">
+                <option value="10">10</option>
+                <option value="25" selected>25</option>
+                <option value="50">50</option>
+                <option value="100">100</option>
+              </select>
+            </div>
+            <span class="status-pill red" id="expensesCountBadge">0 sortie(s)</span>
+          </div>
         </div>
 
-        <div class="table-responsive" style="max-height:500px; overflow-y:auto;">
+        <div class="table-responsive">
           <table class="data-table">
             <thead>
               <tr>
@@ -3819,6 +3858,11 @@
               <!-- Rempli dynamiquement -->
             </tbody>
           </table>
+        </div>
+
+        <div class="table-pagination-bar" id="paginationSortiesBar">
+          <div class="pagination-info" id="paginationSortiesInfo">Affichage 0 à 0 sur 0 sorties</div>
+          <div class="pagination-buttons" id="paginationSortiesBtns"></div>
         </div>
       </div>
     </section>
@@ -4521,6 +4565,8 @@
                   <th>Date</th>
                   <th>Client</th>
                   <th style="text-align:right;">Total</th>
+                  <th style="text-align:right;">Payé</th>
+                  <th style="text-align:right;">Reste dû</th>
                   <th style="text-align:center;">Statut</th>
                 </tr>
               </thead>

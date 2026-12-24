@@ -3637,6 +3637,19 @@ function onStockPageSizeChange() { stockTableCtrl.setPageSize(document.getElemen
 function sortSalesTable(field) { salesTableCtrl.setSort(field); }
 function onSalesSearchInput() { salesTableCtrl.setSearch(document.getElementById('searchSalesInput').value); }
 function onSalesPageSizeChange() { salesTableCtrl.setPageSize(document.getElementById('pageSizeSalesSelect').value); }
+function onSalesStatusFilterChange() {
+  const flt = document.getElementById('salesPaymentStatusFilter')?.value || 'all';
+  if (flt === 'all') {
+    salesTableCtrl.filterFn = null;
+  } else {
+    salesTableCtrl.filterFn = (s) => {
+      const fin = computeSaleFinancialsClient(s);
+      return flt === 'unpaid' ? fin.resteClient > 0 : fin.resteClient <= 0;
+    };
+  }
+  salesTableCtrl.currentPage = 1;
+  salesTableCtrl.render();
+}
 function printSaleById(saleId) {
   const s = completedSalesList.find(x => x.id === saleId);
   if (s) viewPrintReceipt('invoice', s);
@@ -5103,17 +5116,19 @@ function openUserDetailPage(userId, pushHash = true) {
   if (cardRec) cardRec.style.display = (recordedSales.length > 0 || !uRoles.includes('commercial')) ? 'block' : 'none';
   if (tbodyRec) {
     if (recordedSales.length === 0) {
-      tbodyRec.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:16px; color:#64748b;">Aucune vente enregistrée par cet utilisateur.</td></tr>';
+      tbodyRec.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:16px; color:#64748b;">Aucune vente enregistrée par cet utilisateur.</td></tr>';
     } else {
-      tbodyRec.innerHTML = recordedSales.slice(0, 40).map(s => {
+      tbodyRec.innerHTML = recordedSales.map(s => {
         const fin = computeSaleFinancialsClient(s);
         return `
           <tr class="clickable-detail-row" ondblclick="navigateTo('sale-detail', { id: '${escapeHtmlAttr(s.id)}' })">
             <td>${renderSaleLink(s, s.invoice_number)}</td>
             <td><small>${s.date ? new Date(s.date).toLocaleDateString('fr-FR') : '-'}</small></td>
             <td>${renderClientLink(s.client, s.client ? s.client.name : 'Client Comptoir')}</td>
-            <td style="text-align:right; font-weight:600;">${fin.totalVente.toLocaleString()} FCFA</td>
-            <td style="text-align:center;"><span class="status-pill ${fin.resteClient > 0 ? 'amber' : 'green'}">${fin.resteClient > 0 ? 'Partiel' : 'Soldé'}</span></td>
+            <td style="text-align:right; font-weight:600;">${fin.totalVente.toLocaleString()} F</td>
+            <td style="text-align:right; color:#334155;">${fin.montantPayeClient.toLocaleString()} F</td>
+            <td style="text-align:right; font-weight:700; color:${fin.resteClient > 0 ? '#dc2626' : '#94a3b8'};">${fin.resteClient > 0 ? fin.resteClient.toLocaleString() + ' F' : '0 F'}</td>
+            <td style="text-align:center;"><span class="status-pill ${fin.resteClient > 0 ? 'amber' : 'green'}">${fin.resteClient > 0 ? (fin.montantPayeClient > 0 ? 'Partiel' : 'Impayé') : 'Soldé'}</span></td>
           </tr>
         `;
       }).join('');
@@ -5473,12 +5488,72 @@ async function submitNewUserForm() {
   }
 }
 
-async function deleteUserAccount(userId, userName) {
-  const ok = await openAppConfirmDialog({
-    title: 'Supprimer définitivement le compte',
-    message: `Voulez-vous vraiment supprimer définitivement le compte de « ${userName} » ?\n\nCette action est irréversible. Si vous souhaitez simplement bloquer l'accès temporairement, utilisez le bouton « Désactiver ».`,
-    confirmText: 'Supprimer définitivement',
+async function confirmCriticalDeleteWithDependencies(entityType, entityId, opts = {}) {
+  const {
+    title = 'Confirmer la suppression',
+    fallbackMessage = 'Confirmez-vous cette suppression ?',
+    confirmText = 'Supprimer définitivement',
+    icon = 'fa-trash'
+  } = opts;
+
+  let dep = null;
+  try {
+    const res = await api(`/api/dependencies/${encodeURIComponent(entityType)}/${encodeURIComponent(entityId)}`);
+    if (res && res.success) dep = res;
+  } catch (_) {}
+
+  if (dep && dep.can_delete === false) {
+    const blockMsg = `⛔ Suppression impossible pour « ${dep.label || entityId} ».\n\n${dep.block_reason || 'Des éléments actifs en dépendent encore.'}` +
+      (dep.warnings && dep.warnings.length ? `\n\nÉléments liés :\n${dep.warnings.join('\n')}` : '');
+    if (dep.recommend_archive && opts.onArchiveInstead) {
+      const wantArch = await openAppConfirmDialog({
+        title: 'Suppression bloquée — Archiver à la place ?',
+        message: blockMsg,
+        confirmText: 'Archiver cet article',
+        cancelText: 'Fermer',
+        variant: 'primary',
+        icon: 'fa-box-archive'
+      });
+      if (wantArch) await opts.onArchiveInstead();
+      return false;
+    }
+    await openAppConfirmDialog({
+      title: 'Suppression impossible',
+      message: blockMsg,
+      confirmText: 'Compris',
+      cancelText: 'Fermer',
+      variant: 'primary',
+      icon: 'fa-shield-halved'
+    });
+    return false;
+  }
+
+  let msg = dep
+    ? `Action critique : vous êtes sur le point de supprimer « ${dep.label || entityId} ».`
+    : fallbackMessage;
+  if (dep && Array.isArray(dep.warnings) && dep.warnings.length > 0) {
+    msg += `\n\n⚠️ Éléments liés et impacts automatiques :\n${dep.warnings.join('\n')}`;
+  } else if (dep) {
+    msg += `\n\nAucun élément bloquant détecté. Cette action est irréversible et sera tracée dans le Journal d'Audit.`;
+  }
+  if (opts.extraNote) {
+    msg += `\n\n${opts.extraNote}`;
+  }
+
+  return await openAppConfirmDialog({
+    title,
+    message: msg,
+    confirmText,
     variant: 'danger',
+    icon
+  });
+}
+
+async function deleteUserAccount(userId, userName) {
+  const ok = await confirmCriticalDeleteWithDependencies('user', userId, {
+    title: 'Supprimer définitivement le compte',
+    fallbackMessage: `Voulez-vous vraiment supprimer définitivement le compte de « ${userName} » ?`,
+    confirmText: 'Supprimer définitivement',
     icon: 'fa-user-xmark'
   });
   if (!ok) return;
@@ -5497,6 +5572,17 @@ async function deleteUserAccount(userId, userName) {
 }
 
 async function toggleUserActiveStatus(userId, nextActive) {
+  const u = (usersList || []).find(x => x.id === userId);
+  if (nextActive === false) {
+    const ok = await openAppConfirmDialog({
+      title: 'Désactiver ce compte utilisateur',
+      message: `Voulez-vous désactiver le compte de « ${(u && u.name) || userId} » ?\n\nToutes ses sessions actives seront immédiatement révoquées et il ne pourra plus se connecter tant que le compte reste désactivé.`,
+      confirmText: 'Désactiver le compte',
+      variant: 'danger',
+      icon: 'fa-user-slash'
+    });
+    if (!ok) return;
+  }
   const res = await api(`/api/users/${userId}/status`, 'PUT', { active: nextActive });
   if (res.success) {
     await loadUsers();
@@ -10944,16 +11030,72 @@ async function loadEntreesTab() {
   setTxt('kpiEntreesResteSub', `Reste à encaisser ventes : ${Number(s.reste_a_encaisser_periode_fcfa || 0).toLocaleString()} F`);
 
   const items = res.items || [];
+  entreesAllItems = items;
+  entreesCurrentPage = 1;
   setTxt('entreesCountBadge', `${items.length} entrée(s) • ${Number(s.filtered_total_fcfa || 0).toLocaleString()} F`);
+  renderEntreesPage();
+}
 
+let entreesAllItems = [];
+let entreesCurrentPage = 1;
+let entreesPageSize = 25;
+
+function onEntreesPageSizeChange() {
+  entreesPageSize = parseInt(document.getElementById('pageSizeEntreesSelect')?.value || '25', 10) || 25;
+  entreesCurrentPage = 1;
+  renderEntreesPage();
+}
+
+function goToEntreesPage(p) {
+  const totalPages = Math.max(1, Math.ceil(entreesAllItems.length / entreesPageSize));
+  entreesCurrentPage = Math.max(1, Math.min(totalPages, p));
+  renderEntreesPage();
+}
+
+function renderCashflowPaginationBar(infoId, btnsId, total, page, pageSize, goFnName, unitLabel) {
+  const infoEl = document.getElementById(infoId);
+  const btnsEl = document.getElementById(btnsId);
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const start = total === 0 ? 0 : (page - 1) * pageSize + 1;
+  const end = Math.min(total, page * pageSize);
+  if (infoEl) infoEl.innerText = `Affichage ${start} à ${end} sur ${total} ${unitLabel}`;
+  if (!btnsEl) return;
+  if (totalPages <= 1) {
+    btnsEl.innerHTML = '';
+    return;
+  }
+  const btns = [];
+  btns.push(`<button type="button" class="btn btn-sm btn-secondary" ${page <= 1 ? 'disabled' : ''} onclick="${goFnName}(${page - 1})"><i class="fa-solid fa-chevron-left"></i></button>`);
+  const windowStart = Math.max(1, page - 2);
+  const windowEnd = Math.min(totalPages, page + 2);
+  if (windowStart > 1) {
+    btns.push(`<button type="button" class="btn btn-sm btn-secondary" onclick="${goFnName}(1)">1</button>`);
+    if (windowStart > 2) btns.push(`<span style="padding:0 4px; color:#64748b;">…</span>`);
+  }
+  for (let i = windowStart; i <= windowEnd; i++) {
+    btns.push(`<button type="button" class="btn btn-sm ${i === page ? 'btn-primary' : 'btn-secondary'}" onclick="${goFnName}(${i})">${i}</button>`);
+  }
+  if (windowEnd < totalPages) {
+    if (windowEnd < totalPages - 1) btns.push(`<span style="padding:0 4px; color:#64748b;">…</span>`);
+    btns.push(`<button type="button" class="btn btn-sm btn-secondary" onclick="${goFnName}(${totalPages})">${totalPages}</button>`);
+  }
+  btns.push(`<button type="button" class="btn btn-sm btn-secondary" ${page >= totalPages ? 'disabled' : ''} onclick="${goFnName}(${page + 1})"><i class="fa-solid fa-chevron-right"></i></button>`);
+  btnsEl.innerHTML = btns.join('');
+}
+
+function renderEntreesPage() {
   const tbody = document.getElementById('tbodyEntreesList');
   if (!tbody) return;
-  if (items.length === 0) {
+  const total = entreesAllItems.length;
+  renderCashflowPaginationBar('paginationEntreesInfo', 'paginationEntreesBtns', total, entreesCurrentPage, entreesPageSize, 'goToEntreesPage', 'paiement(s)');
+  if (total === 0) {
     tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:22px; color:#64748b;">Aucune entrée enregistrée pour cette période / ce filtre.</td></tr>';
     return;
   }
+  const startIdx = (entreesCurrentPage - 1) * entreesPageSize;
+  const pageItems = entreesAllItems.slice(startIdx, startIdx + entreesPageSize);
 
-  tbody.innerHTML = items.map(it => {
+  tbody.innerHTML = pageItems.map(it => {
     const dt = it.date ? new Date(it.date).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-';
     const pillColor = it.source === 'VENTE' ? 'green' : (it.source === 'AUTRE_RECETTE' ? 'purple' : 'blue');
     const refHtml = it.sale_id ? renderSaleLink(it.sale_id, it.reference) : `<strong>${escapeDialogHtml(it.reference || '-')}</strong>`;
@@ -11049,6 +11191,8 @@ async function loadExpensesTab() {
   setTxt('kpiExpCommissions', Number(s.commissions_fcfa || 0).toLocaleString() + ' FCFA');
 
   const items = res.items || [];
+  sortiesAllItems = items;
+  sortiesCurrentPage = 1;
   window._sortiesExpensesCache = items
     .filter(it => it && it.cash_expense_id)
     .map(it => ({
@@ -11059,16 +11203,39 @@ async function loadExpensesTab() {
       categorie: it.categorie
     }));
   setTxt('expensesCountBadge', `${items.length} sortie(s) • ${Number(s.filtered_total_fcfa || 0).toLocaleString()} F`);
+  renderSortiesPage();
+}
 
+let sortiesAllItems = [];
+let sortiesCurrentPage = 1;
+let sortiesPageSize = 25;
+
+function onSortiesPageSizeChange() {
+  sortiesPageSize = parseInt(document.getElementById('pageSizeSortiesSelect')?.value || '25', 10) || 25;
+  sortiesCurrentPage = 1;
+  renderSortiesPage();
+}
+
+function goToSortiesPage(p) {
+  const totalPages = Math.max(1, Math.ceil(sortiesAllItems.length / sortiesPageSize));
+  sortiesCurrentPage = Math.max(1, Math.min(totalPages, p));
+  renderSortiesPage();
+}
+
+function renderSortiesPage() {
   const tbody = document.getElementById('tbodyExpensesList');
   if (!tbody) return;
-  if (items.length === 0) {
+  const total = sortiesAllItems.length;
+  renderCashflowPaginationBar('paginationSortiesInfo', 'paginationSortiesBtns', total, sortiesCurrentPage, sortiesPageSize, 'goToSortiesPage', 'sortie(s)');
+  if (total === 0) {
     tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:22px; color:#64748b;">Aucune sortie enregistrée pour cette période / ce filtre.</td></tr>';
     return;
   }
 
+  const startIdx = (sortiesCurrentPage - 1) * sortiesPageSize;
+  const pageItems = sortiesAllItems.slice(startIdx, startIdx + sortiesPageSize);
   const isDirPlus = isDirectorOrHigherUser();
-  tbody.innerHTML = items.map(it => {
+  tbody.innerHTML = pageItems.map(it => {
     const dt = it.date ? new Date(it.date).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-';
     const pillColor = (it.source === 'FOURNISSEUR' || it.source === 'TRANSPORT')
       ? 'amber'
@@ -16400,12 +16567,16 @@ function downloadBusinessCardPNG() {
    COMPLÉMENT CRUD COMPLET : PRODUITS, CLIENTS, FOURNISSEURS & DEVIS
    ========================================================================== */
 async function deleteProduct(productId, productName) {
-  const ok = await openAppConfirmDialog({
+  const ok = await confirmCriticalDeleteWithDependencies('product', productId, {
     title: "Supprimer l'article",
-    message: `Voulez-vous vraiment supprimer l'article « ${productName} » du catalogue ?`,
-    confirmText: 'Supprimer',
-    variant: 'danger',
-    icon: 'fa-trash'
+    fallbackMessage: `Voulez-vous vraiment supprimer l'article « ${productName} » du catalogue ?`,
+    confirmText: 'Supprimer définitivement',
+    icon: 'fa-trash',
+    onArchiveInstead: async () => {
+      if (typeof toggleArchiveProduct === 'function') {
+        await toggleArchiveProduct(productId, true, productName);
+      }
+    }
   });
   if (!ok) return;
   const res = await api(`/api/products/${productId}`, 'DELETE');
@@ -16413,7 +16584,7 @@ async function deleteProduct(productId, productName) {
     await Promise.all([loadPosCatalog(), loadStockInventory()]);
     showAppToast("Article Supprimé", res.message, "success", 3500);
   } else {
-    showAppToast("Suppression refusée", res.message || "Erreur lors de la suppression.", "error");
+    showAppToast("Suppression refusée", res.message || "Erreur lors de la suppression.", "error", 5000);
   }
 }
 
@@ -16452,17 +16623,16 @@ async function editClientQuick(clientId) {
 }
 
 async function deleteClient(clientId, clientName) {
-  const ok = await openAppConfirmDialog({
+  const ok = await confirmCriticalDeleteWithDependencies('client', clientId, {
     title: 'Supprimer le client',
-    message: `Voulez-vous vraiment supprimer le client « ${clientName} » ?`,
-    confirmText: 'Supprimer',
-    variant: 'danger',
+    fallbackMessage: `Voulez-vous vraiment supprimer le client « ${clientName} » ?`,
+    confirmText: 'Supprimer le client',
     icon: 'fa-user-xmark'
   });
   if (!ok) return;
   const res = await api(`/api/clients/${clientId}`, 'DELETE');
   if (res.success) {
-    await loadClients();
+    await Promise.all([loadClients(), loadClientCredits()]);
     showAppToast("Client Supprimé", res.message, "success", 3500);
   } else {
     showAppToast("Suppression refusée", res.message || "Impossible de supprimer ce client.", "error", 4500);
@@ -16502,17 +16672,16 @@ async function editSupplierQuick(supplierId) {
 }
 
 async function deleteSupplier(supplierId, supplierName) {
-  const ok = await openAppConfirmDialog({
+  const ok = await confirmCriticalDeleteWithDependencies('supplier', supplierId, {
     title: 'Supprimer le fournisseur',
-    message: `Voulez-vous vraiment supprimer le fournisseur « ${supplierName} » ?`,
-    confirmText: 'Supprimer',
-    variant: 'danger',
+    fallbackMessage: `Voulez-vous vraiment supprimer le fournisseur « ${supplierName} » ?`,
+    confirmText: 'Supprimer le fournisseur',
     icon: 'fa-trash'
   });
   if (!ok) return;
   const res = await api(`/api/suppliers/${supplierId}`, 'DELETE');
   if (res.success) {
-    await loadSuppliers();
+    await Promise.all([loadSuppliers(), loadStockInventory()]);
     showAppToast("Fournisseur Supprimé", res.message, "success", 3500);
   } else {
     showAppToast("Suppression refusée", res.message || "Impossible de supprimer ce fournisseur.", "error", 4500);
@@ -19353,8 +19522,10 @@ function renderSaleDetailPage(sale, linkedOrders = []) {
       }];
     }
     if (payments.length === 0) {
-      tbodyPay.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:14px; color:#64748b;">Aucun versement encaissé pour le moment (Paiement différé / Payer plus tard).</td></tr>';
+      tbodyPay.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:14px; color:#64748b;">Aucun versement encaissé pour le moment (Paiement différé / Payer plus tard).</td></tr>';
     } else {
+      const canEditPay = isDirectorOrHigherUser();
+      const safeSaleId = escapeHtmlAttr(sale.id);
       tbodyPay.innerHTML = payments.map((p, i) => `
         <tr>
           <td><strong>#${p.numero || (i + 1)}</strong></td>
@@ -19363,9 +19534,120 @@ function renderSaleDetailPage(sale, linkedOrders = []) {
           <td><span class="status-pill gray">${escapeDialogHtml(formatPaymentModeLabel(p.mode))}</span></td>
           <td>${escapeDialogHtml(p.motif || '-')}${p.reference_piece ? ` <small style="color:#64748b;">(${escapeDialogHtml(p.reference_piece)})</small>` : ''}</td>
           <td>${renderUserLink(p.user_id, p.user_name || 'Boutique', p.user_code || '')}</td>
+          <td style="text-align:center; white-space:nowrap;">
+            ${canEditPay ? `
+              <button type="button" class="btn btn-sm btn-outline-primary" style="padding:2px 6px; font-size:10.5px; margin-right:2px;" onclick="editSaleClientPayment('${safeSaleId}', ${i})" title="Modifier ce versement (Directeur+)"><i class="fa-solid fa-pen"></i></button>
+              <button type="button" class="btn btn-sm btn-outline-danger" style="padding:2px 6px; font-size:10.5px;" onclick="deleteSaleClientPayment('${safeSaleId}', ${i})" title="Supprimer ce versement erroné (Directeur+)"><i class="fa-solid fa-trash"></i></button>
+            ` : '<span style="color:#94a3b8; font-size:11px;">—</span>'}
+          </td>
         </tr>
       `).join('');
     }
+  }
+}
+
+async function editSaleClientPayment(saleId, paymentIdx) {
+  if (!isDirectorOrHigherUser()) {
+    showAppToast("Accès réservé", "Modification d'un versement réservée au Directeur et aux profils supérieurs.", "warning");
+    return;
+  }
+  const sale = activeDetailSaleObj && activeDetailSaleObj.id === saleId
+    ? activeDetailSaleObj
+    : (completedSalesList || []).find(s => s.id === saleId);
+  if (!sale) return;
+  const fin = computeSaleFinancialsClient(sale);
+  const payments = Array.isArray(sale.paiements_client) && sale.paiements_client.length > 0
+    ? sale.paiements_client
+    : (fin.montantPayeClient > 0 ? [{ numero: 1, montant: fin.montantPayeClient, mode: (sale.reglement && sale.reglement.mode) || 'especes', motif: 'Règlement initial', reference_piece: '' }] : []);
+  const p = payments[paymentIdx];
+  if (!p) return;
+
+  const otherPaid = payments.reduce((sum, x, idx) => idx === paymentIdx ? sum : sum + Math.round(Number(x.montant) || 0), 0);
+  const maxAllowed = Math.max(0, fin.totalVente - otherPaid);
+
+  const form = await openAppFormDialog({
+    title: `Modifier le versement #${p.numero || (paymentIdx + 1)}`,
+    message: `Facture ${sale.invoice_number || sale.id} (Total : ${fin.totalVente.toLocaleString()} FCFA • Max autorisé pour ce versement : ${maxAllowed.toLocaleString()} FCFA). Le reste dû et le crédit lié seront recalculés automatiquement.`,
+    confirmText: 'Enregistrer la modification',
+    icon: 'fa-pen-to-square',
+    fields: [
+      { name: 'montant', label: 'Montant versé (FCFA)', type: 'number', required: true, value: String(Math.round(Number(p.montant) || 0)) },
+      {
+        name: 'mode_reglement',
+        label: 'Mode de règlement',
+        type: 'select',
+        value: p.mode || 'especes',
+        options: [
+          { value: 'especes', label: 'Espèces (Caisse)' },
+          { value: 'momo', label: 'MTN Mobile Money' },
+          { value: 'orange_money', label: 'Orange Money' },
+          { value: 'virement', label: 'Virement Bancaire' },
+          { value: 'cheque', label: 'Chèque' }
+        ]
+      },
+      { name: 'motif', label: 'Motif', value: p.motif || '' },
+      { name: 'reference_piece', label: 'Référence transaction (optionnel)', value: p.reference_piece || '' }
+    ],
+    validate: (v) => {
+      const m = Math.round(Number(v.montant) || 0);
+      if (m <= 0) return 'Veuillez saisir un montant strictement positif.';
+      if (m > maxAllowed) return `Le montant dépasse le total de la facture (max ${maxAllowed.toLocaleString()} FCFA).`;
+      return null;
+    }
+  });
+  if (!form) return;
+
+  const res = await api(`/api/sales/${encodeURIComponent(saleId)}/payments/${paymentIdx}`, 'PUT', {
+    montant: Math.round(Number(form.montant)),
+    mode_reglement: form.mode_reglement,
+    motif: (form.motif || '').trim(),
+    reference_piece: (form.reference_piece || '').trim()
+  });
+  if (res && res.success) {
+    showAppToast("Versement modifié", res.message, "success", 4500);
+    await Promise.all([loadSalesHistory(), loadClientCredits(), loadDailyCash()]);
+    if (activeDetailSaleId === saleId) await openSaleDetailPage(saleId, false);
+    if (document.getElementById('tab-entrees')?.classList.contains('active')) await loadEntreesTab();
+  } else {
+    showAppToast("Erreur", (res && res.message) || "Modification impossible.", "error", 4500);
+  }
+}
+
+async function deleteSaleClientPayment(saleId, paymentIdx) {
+  if (!isDirectorOrHigherUser()) {
+    showAppToast("Accès réservé", "Suppression d'un versement réservée au Directeur et aux profils supérieurs.", "warning");
+    return;
+  }
+  const sale = activeDetailSaleObj && activeDetailSaleObj.id === saleId
+    ? activeDetailSaleObj
+    : (completedSalesList || []).find(s => s.id === saleId);
+  if (!sale) return;
+  const fin = computeSaleFinancialsClient(sale);
+  const payments = Array.isArray(sale.paiements_client) && sale.paiements_client.length > 0
+    ? sale.paiements_client
+    : (fin.montantPayeClient > 0 ? [{ numero: 1, montant: fin.montantPayeClient, mode: (sale.reglement && sale.reglement.mode) || 'especes' }] : []);
+  const p = payments[paymentIdx];
+  if (!p) return;
+
+  const amt = Math.round(Number(p.montant) || 0);
+  const nextRemaining = Math.min(fin.totalVente, fin.resteClient + amt);
+  const ok = await openAppConfirmDialog({
+    title: `Supprimer le versement #${p.numero || (paymentIdx + 1)}`,
+    message: `Action critique : vous allez supprimer le versement de ${amt.toLocaleString()} FCFA (${formatPaymentModeLabel(p.mode)}) sur la facture ${sale.invoice_number || sale.id}.\n\n⚠️ Impacts automatiques :\n• Le montant payé sera réduit de ${amt.toLocaleString()} FCFA.\n• Le nouveau reste dû client passera à ${nextRemaining.toLocaleString()} FCFA.\n• Le dossier crédit client lié sera resynchronisé et l'opération sera tracée dans l'Audit.`,
+    confirmText: 'Supprimer ce versement',
+    variant: 'danger',
+    icon: 'fa-trash'
+  });
+  if (!ok) return;
+
+  const res = await api(`/api/sales/${encodeURIComponent(saleId)}/payments/${paymentIdx}`, 'DELETE');
+  if (res && res.success) {
+    showAppToast("Versement supprimé", res.message, "success", 4500);
+    await Promise.all([loadSalesHistory(), loadClientCredits(), loadDailyCash()]);
+    if (activeDetailSaleId === saleId) await openSaleDetailPage(saleId, false);
+    if (document.getElementById('tab-entrees')?.classList.contains('active')) await loadEntreesTab();
+  } else {
+    showAppToast("Erreur", (res && res.message) || "Suppression impossible.", "error", 4500);
   }
 }
 
@@ -20150,19 +20432,18 @@ async function deleteSaleById(saleId, invoiceNum = '') {
     showAppToast("Accès réservé", "Annulation réservée au Directeur et aux profils supérieurs.", "warning");
     return;
   }
-  const ok = await openAppConfirmDialog({
+  const ok = await confirmCriticalDeleteWithDependencies('sale', saleId, {
     title: `Annuler & supprimer ${invoiceNum || saleId}`,
-    message: `Confirmez-vous l'annulation définitive de la vente ${invoiceNum || saleId} ?\n\nLes articles pris en stock boutique seront restitués en stock et l'opération sera tracée dans le Journal d'Audit.`,
-    confirmText: 'Supprimer la vente',
-    variant: 'danger',
+    fallbackMessage: `Confirmez-vous l'annulation définitive de la vente ${invoiceNum || saleId} ?`,
+    confirmText: 'Confirmer la suppression',
     icon: 'fa-trash'
   });
   if (!ok) return;
 
   const res = await api(`/api/sales/${encodeURIComponent(saleId)}`, 'DELETE');
   if (res.success) {
-    showAppToast("Vente annulée", res.message || "Vente supprimée.", "success", 4000);
-    await Promise.all([loadSalesHistory(), loadDailyCash(), loadStockInventory(), loadClientCredits()]);
+    showAppToast("Vente annulée", res.message || "Vente supprimée.", "success", 4500);
+    await Promise.all([loadSalesHistory(), loadDailyCash(), loadStockInventory(), loadClientCredits(), loadSupplierOrders()]);
     if (activeDetailSaleId === saleId) {
       activeDetailSaleId = null;
       activeDetailSaleObj = null;
@@ -20329,19 +20610,18 @@ async function deleteSupplierOrder(orderId, orderNum = '') {
     showAppToast("Accès réservé", "Suppression réservée au Directeur et aux profils supérieurs.", "warning");
     return;
   }
-  const ok = await openAppConfirmDialog({
+  const ok = await confirmCriticalDeleteWithDependencies('supplier-order', orderId, {
     title: `Supprimer ${orderNum || orderId}`,
-    message: `Confirmez-vous la suppression de la commande fournisseur ${orderNum || orderId} ?\n\nSi elle est liée à une vente non livrée, les articles reviendront en statut « À commander ».`,
-    confirmText: 'Supprimer',
-    variant: 'danger',
+    fallbackMessage: `Confirmez-vous la suppression de la commande fournisseur ${orderNum || orderId} ?`,
+    confirmText: 'Supprimer la commande',
     icon: 'fa-trash'
   });
   if (!ok) return;
 
   const res = await api(`/api/supplier-orders/${encodeURIComponent(orderId)}`, 'DELETE');
   if (res.success) {
-    showAppToast("Commande supprimée", res.message || "Commande supprimée.", "success", 4000);
-    await Promise.all([loadSupplierOrders(), loadSalesHistory(), loadDailyCash()]);
+    showAppToast("Commande supprimée", res.message || "Commande supprimée.", "success", 4500);
+    await Promise.all([loadSupplierOrders(), loadSalesHistory(), loadDailyCash(), loadStockInventory()]);
     if (activeDetailSaleId && document.getElementById('viewSaleDetail')?.style.display !== 'none') {
       await openSaleDetailPage(activeDetailSaleId, false);
     }
