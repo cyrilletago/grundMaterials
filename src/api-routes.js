@@ -3545,12 +3545,19 @@ app.post('/api/sales/direct', (req, res) => {
     const unitComm = Math.max(0, Math.round(Number(it.commission_unitaire_fcfa) || 0));
     const lineComm = Math.round(unitComm * requestedQty);
 
+    const pcsPerCarton = isTileM2 ? (Number(it.pieces_par_carton) || Number(prodObj && prodObj.pieces_par_carton) || 0) : 0;
+    const sellMode = (isTileM2 && it.sell_mode === 'piece' && pcsPerCarton > 1) ? 'piece' : 'carton';
+    const qtyPieces = sellMode === 'piece' ? (Number(it.quantite_pieces) || Math.round(requestedQty * pcsPerCarton)) : null;
+
     splitItems.push({
       ...it,
       is_prestation: isService,
       is_tile_m2: isTileM2,
       pricing_unit: isTileM2 ? 'm2' : (it.unite_vente || (prodObj ? prodObj.unite_vente : 'unité')),
       surface_par_carton_m2: isTileM2 ? m2PerCarton : 1,
+      pieces_par_carton: pcsPerCarton || undefined,
+      sell_mode: isTileM2 ? sellMode : undefined,
+      quantite_pieces: qtyPieces,
       surface_totale_m2: surfaceTotaleM2,
       prix_achat_unitaire: unitPurchase,
       cout_achat_total: Math.round(unitPurchase * requestedQty * m2PerCarton),
@@ -3649,7 +3656,7 @@ app.post('/api/sales/direct', (req, res) => {
     const manquant = it.quantite_a_commander;
 
     if (dispo > 0) {
-      prod.stock_actuel -= dispo;
+      prod.stock_actuel = Math.round(Math.max(0, (Number(prod.stock_actuel) || 0) - dispo) * 10000) / 10000;
       stockMovements.push({
         id: "MVT-VENTE-" + Date.now() + "-" + Math.floor(Math.random() * 1000),
         date: nowISO,
@@ -5675,7 +5682,7 @@ app.post('/api/exits/exceptional-loss', (req, res) => {
   if (!userHasPermission(authUser, 'stock.loss')) {
     return res.status(403).json({ success: false, message: "Votre rôle n'est pas autorisé à déclarer une sortie casse / avarie." });
   }
-  const { product_id, quantite, type_sortie, motif, depot_id } = req.body;
+  const { product_id, quantite, quantite_unite = 'carton', type_sortie, motif, depot_id } = req.body;
 
   if (!product_id || !quantite || Number(quantite) <= 0 || !motif) {
     return res.status(400).json({ success: false, message: "Article, quantité positive et motif obligatoire" });
@@ -5685,14 +5692,23 @@ app.post('/api/exits/exceptional-loss', (req, res) => {
   const prod = products.find(p => p.id === product_id);
   if (!prod) return res.status(404).json({ success: false, message: "Article introuvable" });
 
-  const qty = Number(quantite);
-  if (prod.stock_actuel < qty) {
+  const categories = DB.getCategories ? DB.getCategories() : [];
+  const isTile = isTileProductBackend(prod, categories);
+  const pcsPerCtn = Number(prod.pieces_par_carton) || 0;
+  const rawQty = Number(quantite);
+  const isPieceMode = isTile && quantite_unite === 'piece' && pcsPerCtn > 1;
+  const qty = isPieceMode
+    ? Math.round((rawQty / pcsPerCtn) * 10000) / 10000
+    : Math.round(rawQty * 10000) / 10000;
+
+  if ((Number(prod.stock_actuel) || 0) + 1e-6 < qty) {
     return res.status(400).json({ success: false, message: `Stock disponible insuffisant (${prod.stock_actuel})` });
   }
 
-  prod.stock_actuel -= qty;
+  prod.stock_actuel = Math.round(Math.max(0, (Number(prod.stock_actuel) || 0) - qty) * 10000) / 10000;
   DB.saveProducts(products);
 
+  const qtyDisplay = isPieceMode ? `${rawQty} pièce(s) (${qty} carton)` : `${qty} ${prod.unite_stock || ''}`;
   const stockMovements = DB.getStockMovements();
   const mvt = {
     id: "MVT-LOSS-" + Date.now(),
@@ -5701,9 +5717,11 @@ app.post('/api/exits/exceptional-loss', (req, res) => {
     product_id: prod.id,
     product_name: prod.name,
     quantite: -qty,
+    quantite_saisie: isPieceMode ? rawQty : qty,
+    quantite_unite: isPieceMode ? 'piece' : (prod.unite_stock || 'carton'),
     depot_id: resolveStorageLocation(depot_id, prod.depot_id),
     user_name: authUser ? authUser.name : "Magasinier / Gestionnaire",
-    motif: motif,
+    motif: isPieceMode ? `[${rawQty} pcs / ${pcsPerCtn}] ${motif}` : motif,
     reference_document: "DECLASSEMENT-" + Date.now()
   };
   stockMovements.push(mvt);
@@ -5712,7 +5730,7 @@ app.post('/api/exits/exceptional-loss', (req, res) => {
   DB.logAudit(
     authUser,
     "DECLASSEMENT_STOCK",
-    `Sortie exceptionnelle de ${qty} ${prod.unite_stock} pour ${prod.name}. Motif: ${motif}`,
+    `Sortie exceptionnelle de ${qtyDisplay} pour ${prod.name}. Motif: ${motif}`,
     "STOCK"
   );
 
@@ -5736,7 +5754,17 @@ app.post('/api/stock/entry', (req, res) => {
   if (!userHasPermission(authUser, 'stock.entry')) {
     return res.status(403).json({ success: false, message: "Votre rôle n'est pas autorisé à enregistrer une entrée de stock." });
   }
-  const { product_id, quantite, prix_achat_ht, supplier_id, num_bl_fournisseur, depot_id, observations } = req.body;
+  const {
+    product_id,
+    quantite,
+    quantite_unite = 'carton',
+    prix_achat_ht,
+    prix_unite = 'm2',
+    supplier_id,
+    num_bl_fournisseur,
+    depot_id,
+    observations
+  } = req.body;
 
   if (!product_id || !quantite || Number(quantite) <= 0) {
     return res.status(400).json({ success: false, message: "Article et quantité positive requis" });
@@ -5746,17 +5774,30 @@ app.post('/api/stock/entry', (req, res) => {
   const prod = products.find(p => p.id === product_id);
   if (!prod) return res.status(404).json({ success: false, message: "Article introuvable" });
 
-  const qty = Number(quantite);
-  const oldStock = prod.stock_actuel;
-  const newStock = oldStock + qty;
+  const categories = DB.getCategories ? DB.getCategories() : [];
+  const isTile = isTileProductBackend(prod, categories);
+  const m2PerCtn = getProductM2PerCartonBackend(prod, categories);
+  const pcsPerCtn = Number(prod.pieces_par_carton) || 0;
 
-  const oldPrice = prod.prix_achat_ht || 0;
+  const rawQty = Number(quantite);
+  const isPieceQty = isTile && quantite_unite === 'piece' && pcsPerCtn > 1;
+  const qty = isPieceQty
+    ? Math.round((rawQty / pcsPerCtn) * 10000) / 10000
+    : Math.round(rawQty * 10000) / 10000;
+
+  const oldStock = Number(prod.stock_actuel) || 0;
+  const newStock = Math.round((oldStock + qty) * 10000) / 10000;
+
+  const oldPrice = Number(prod.prix_achat_ht) || 0;
   let newPump = oldPrice;
   let newPriceRecorded = oldPrice;
 
-  // Update PUMP (Prix Unitaire Moyen Pondéré) if purchase price provided
+  // Mise à jour du PUMP (toujours stocké en FCFA/m² pour les carreaux, FCFA/unité pour les autres)
   if (prix_achat_ht && Number(prix_achat_ht) > 0) {
-    newPriceRecorded = Number(prix_achat_ht);
+    const rawPrice = Number(prix_achat_ht);
+    newPriceRecorded = (isTile && prix_unite === 'carton' && m2PerCtn > 0)
+      ? Math.round(rawPrice / m2PerCtn)
+      : Math.round(rawPrice);
     prod.dernier_prix_achat = newPriceRecorded;
     if (newStock > 0) {
       newPump = Math.round(((Math.max(0, oldStock) * oldPrice) + (qty * newPriceRecorded)) / newStock);
@@ -5778,6 +5819,13 @@ app.post('/api/stock/entry', (req, res) => {
   }
   DB.saveProducts(products);
 
+  const surfaceTotaleM2 = isTile ? Math.round(qty * m2PerCtn * 100) / 100 : null;
+  const coutTotalLot = Math.round(qty * (isTile ? m2PerCtn : 1) * newPriceRecorded);
+  const priceSuffix = isTile ? ' F/m²' : ' F';
+  const qtyLabel = isPieceQty
+    ? `${rawQty} pièce(s) (${qty} ctn${surfaceTotaleM2 ? ` / ${surfaceTotaleM2} m²` : ''})`
+    : `${qty} ${prod.unite_stock || ''}${surfaceTotaleM2 ? ` (${surfaceTotaleM2} m²)` : ''}`;
+
   const stockMovements = DB.getStockMovements();
   const mvt = {
     id: "MVT-REC-" + Date.now(),
@@ -5786,13 +5834,19 @@ app.post('/api/stock/entry', (req, res) => {
     product_id: prod.id,
     product_name: prod.name,
     quantite: qty,
+    quantite_saisie: isPieceQty ? rawQty : qty,
+    quantite_unite: isPieceQty ? 'piece' : (prod.unite_stock || 'carton'),
+    is_tile_m2: isTile,
+    surface_totale_m2: surfaceTotaleM2,
     prix_achat_unitaire: newPriceRecorded,
+    prix_unite: isTile ? 'm2' : (prod.unite_stock || 'unite'),
+    cout_total_lot: coutTotalLot,
     ancien_pump: oldPrice,
     nouveau_pump: newPump,
     depot_id: resolveStorageLocation(depot_id, prod.depot_id),
     user_name: authUser ? authUser.name : "Gestionnaire",
     reference_document: num_bl_fournisseur || "BL-FOURN",
-    motif: `Réception fournisseur (${supplier_id || 'Direct'}) BL: ${num_bl_fournisseur || 'N/A'}. Nouveau PUMP: ${newPump.toLocaleString()} F (achat lot: ${newPriceRecorded.toLocaleString()} F). ${observations || ''}`
+    motif: `Réception (${supplier_id || 'Direct'}) BL: ${num_bl_fournisseur || 'N/A'} — ${qtyLabel}. Nouveau PUMP: ${newPump.toLocaleString()}${priceSuffix} (lot: ${newPriceRecorded.toLocaleString()}${priceSuffix}${coutTotalLot > 0 ? `, total ${coutTotalLot.toLocaleString()} F` : ''}). ${observations || ''}`.trim()
   };
   stockMovements.push(mvt);
   DB.saveStockMovements(stockMovements);
@@ -5800,7 +5854,7 @@ app.post('/api/stock/entry', (req, res) => {
   DB.logAudit(
     authUser,
     "RECEPTION_FOURNISSEUR",
-    `Entrée en stock de ${qty} ${prod.unite_stock} pour ${prod.name} (BL: ${num_bl_fournisseur || 'N/A'}). PUMP recalculé : ${newPump.toLocaleString()} FCFA (Ancien: ${oldPrice.toLocaleString()} FCFA, Lot: ${newPriceRecorded.toLocaleString()} FCFA).`,
+    `Entrée en stock de ${qtyLabel} pour ${prod.name} (BL: ${num_bl_fournisseur || 'N/A'}). PUMP recalculé : ${newPump.toLocaleString()}${priceSuffix} (Ancien: ${oldPrice.toLocaleString()}${priceSuffix}, Lot: ${newPriceRecorded.toLocaleString()}${priceSuffix}).`,
     "STOCK"
   );
 
@@ -5811,6 +5865,9 @@ app.post('/api/stock/entry', (req, res) => {
     old_pump: oldPrice,
     new_pump: newPump,
     lot_price: newPriceRecorded,
+    is_tile_m2: isTile,
+    surface_totale_m2: surfaceTotaleM2,
+    cout_total_lot: coutTotalLot,
     old_stock: oldStock,
     new_stock: newStock
   });

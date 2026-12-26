@@ -3006,6 +3006,33 @@ function formatM2Value(val) {
   return n.toLocaleString('fr-FR', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 }
 
+function formatProductStockQty(qty, prod, compact = false) {
+  const n = Math.round((Number(qty) || 0) * 10000) / 10000;
+  const unit = (prod && prod.unite_stock) ? prod.unite_stock : '';
+  if (!prod || !isTileProductClient(prod)) {
+    return `${n} ${unit}`.trim();
+  }
+  const pcsPerCtn = Number(prod.pieces_par_carton) || 0;
+  if (pcsPerCtn > 1) {
+    const sign = n < 0 ? '-' : '';
+    const absN = Math.abs(n);
+    let whole = Math.floor(absN + 1e-6);
+    let remPcs = Math.round((absN - whole) * pcsPerCtn);
+    if (remPcs >= pcsPerCtn) {
+      whole += 1;
+      remPcs = 0;
+    }
+    const ctnLbl = compact ? 'ctn' : (whole > 1 ? 'cartons' : 'carton');
+    if (remPcs > 0) {
+      return whole > 0
+        ? `${sign}${whole} ${ctnLbl} + ${remPcs} pcs`
+        : `${sign}${remPcs} pcs`;
+    }
+    return `${sign}${whole} ${ctnLbl}`;
+  }
+  return `${n} ${unit || (compact ? 'ctn' : 'carton')}`.trim();
+}
+
 function computeSaleFinancialsClient(sale, linkedOrders = null) {
   const items = Array.isArray(sale && sale.items) ? sale.items : [];
   const totalVente = Number(sale && sale.total_ttc) || 0;
@@ -3220,7 +3247,7 @@ function openProductDetailPage(productId, pushHash = true) {
   const isLowStock = (stockMin > 0 && stockQty <= stockMin) || stockQty <= 0;
   if (stockEl) {
     const m2Hint = (isTile && stockQty > 0) ? ` (${formatM2Value(stockQty * m2Factor)} m²)` : '';
-    stockEl.innerText = (stockQty > 0 || stockMin > 0) ? `${stockQty} ${prod.unite_stock || ''}${m2Hint}`.trim() : 'À renseigner';
+    stockEl.innerText = (stockQty > 0 || stockMin > 0) ? `${formatProductStockQty(stockQty, prod)}${m2Hint}`.trim() : 'À renseigner';
     stockEl.style.color = '';
   }
   if (stockWrap) stockWrap.classList.toggle('has-due', isLowStock && (stockQty > 0 || stockMin > 0));
@@ -3372,7 +3399,7 @@ const stockTableCtrl = createTableController({
         <td style="text-align:center;">
           ${(stockQty > 0 || stockMin > 0) ? `
             <strong style="color:${isLow ? '#dc2626' : '#059669'}; font-size:13px;">
-              ${stockQty} ${p.unite_stock || ''}
+              ${formatProductStockQty(stockQty, p)}
             </strong>
             ${isTile && stockQty > 0 ? `<div style="font-size:10px; color:#64748b;">(${formatM2Value(stockQty * m2Factor)} m²)</div>` : ''}
           ` : emptyDash}
@@ -6680,7 +6707,7 @@ function renderPosCatalog(products) {
     } else if (isOut) {
       stockBadge = '<span class="pos-stock-pill is-out">Épuisé</span>';
     } else {
-      stockBadge = `<span class="pos-stock-pill">${stockQty} ${p.unite_stock || ''}</span>`;
+      stockBadge = `<span class="pos-stock-pill">${formatProductStockQty(stockQty, p, true)}</span>`;
     }
 
     const detailTtc = Number(p.prix_vente_detail_ttc || p.prix_vente_ttc) || 0;
@@ -7064,7 +7091,7 @@ function openPosQuickAddModal(productId) {
   const specTxt = prod.format || prod.epaisseur || '';
   const inCartTxt = existing ? ` • Déjà ${existing.quantite} au panier` : '';
   document.getElementById('qaProductMeta').innerText =
-    `${prod.code || ''}${specTxt ? ' • ' + specTxt : ''} • Stock: ${stockQty > 0 ? stockQty + ' ' + (prod.unite_stock || '') : 'Sur commande'}${inCartTxt}`;
+    `${prod.code || ''}${specTxt ? ' • ' + specTxt : ''} • Stock: ${stockQty > 0 ? formatProductStockQty(stockQty, prod, true) : 'Sur commande'}${inCartTxt}`;
   document.getElementById('qaProductUnit').innerText = prod.unite_vente || prod.unite_stock || 'unité';
 
   const thumb = document.getElementById('qaProductThumb');
@@ -7190,12 +7217,19 @@ function addToPosCart(productId, customQty = 1, customPriceTtc = null) {
 
   const isTile = isTileProductClient(prod);
   const m2Factor = getProductM2PerCartonClient(prod);
+  const pcsPerCtn = isTile ? (Number(prod.pieces_par_carton) || 0) : 0;
 
   const existing = currentPosCart.find(it => it.product_id === productId);
   if (existing) {
-    existing.quantite = Math.round(((Number(existing.quantite) || 0) + qtyToAdd) * 100) / 100;
+    existing.quantite = Math.round(((Number(existing.quantite) || 0) + qtyToAdd) * 10000) / 10000;
     existing.is_tile_m2 = isTile;
     existing.surface_par_carton_m2 = m2Factor;
+    if (pcsPerCtn > 1) {
+      existing.pieces_par_carton = pcsPerCtn;
+      if (existing.sell_mode === 'piece') {
+        existing.quantite_pieces = Math.max(1, Math.round(existing.quantite * pcsPerCtn));
+      }
+    }
     if (customPriceTtc !== null && Number(customPriceTtc) > 0) {
       existing.prix_unitaire_ttc = resolvedPrice;
       existing.prix_unitaire_ht = Math.round(resolvedPrice / tvaFactor);
@@ -7209,6 +7243,9 @@ function addToPosCart(productId, customQty = 1, customPriceTtc = null) {
       unite_vente: isTile ? 'carton' : (prod.unite_vente || prod.unite_stock || "unité"),
       is_tile_m2: isTile,
       surface_par_carton_m2: m2Factor,
+      pieces_par_carton: pcsPerCtn || undefined,
+      sell_mode: 'carton',
+      quantite_pieces: null,
       tariff: (grosTtc > 0 && resolvedPrice === grosTtc) ? 'GROS' : 'DETAIL',
       prix_ref_detail_ttc: detailTtc,
       prix_ref_gros_ttc: grosTtc,
@@ -7298,10 +7335,41 @@ function updateCartQty(productId, qty) {
   if (!item) return;
 
   const val = parseFloat(qty);
-  if (val <= 0) {
+  if (isNaN(val) || val <= 0) {
     currentPosCart = currentPosCart.filter(it => it.product_id !== productId);
   } else {
-    item.quantite = val;
+    const prod = productsList.find(p => p.id === item.product_id);
+    const pcsPerCtn = Number(item.pieces_par_carton || (prod && prod.pieces_par_carton)) || 0;
+    if (item.sell_mode === 'piece' && pcsPerCtn > 1) {
+      const pcs = Math.max(1, Math.round(val));
+      item.quantite_pieces = pcs;
+      item.quantite = Math.round((pcs / pcsPerCtn) * 10000) / 10000;
+    } else {
+      item.quantite = Math.round(val * 10000) / 10000;
+      item.quantite_pieces = null;
+    }
+  }
+  renderPosCart();
+  filterPosCatalog();
+}
+
+function setCartItemSellMode(productId, mode) {
+  const item = currentPosCart.find(it => it.product_id === productId);
+  if (!item) return;
+  const prod = productsList.find(p => p.id === item.product_id);
+  const pcsPerCtn = Number(item.pieces_par_carton || (prod && prod.pieces_par_carton)) || 0;
+  if (pcsPerCtn <= 1) return;
+  item.pieces_par_carton = pcsPerCtn;
+
+  if (mode === 'piece') {
+    item.sell_mode = 'piece';
+    const curPcs = Math.max(1, Math.round((Number(item.quantite) || 1) * pcsPerCtn));
+    item.quantite_pieces = curPcs;
+    item.quantite = Math.round((curPcs / pcsPerCtn) * 10000) / 10000;
+  } else {
+    item.sell_mode = 'carton';
+    item.quantite = Math.max(1, Math.round((Number(item.quantite) || 1) * 100) / 100);
+    item.quantite_pieces = null;
   }
   renderPosCart();
   filterPosCatalog();
@@ -7615,9 +7683,13 @@ function renderPosCart(triggerBump = false) {
     const numPrice = Number(it.prix_unitaire_ttc) || 0;
     const hasPrice = numPrice > 0;
     const { isTile, m2: m2Factor } = getCartItemM2Info(it, prod);
+    const pcsPerCtn = isTile ? (Number(it.pieces_par_carton || (prod && prod.pieces_par_carton)) || 0) : 0;
+    const isPieceMode = isTile && it.sell_mode === 'piece' && pcsPerCtn > 1;
+    const displayQtyVal = isPieceMode ? (Number(it.quantite_pieces) || Math.max(1, Math.round(requested * pcsPerCtn))) : requested;
     const totalSurfaceM2 = isTile ? Math.round(requested * m2Factor * 100) / 100 : 0;
     const lineTotal = hasPrice ? Math.round(numPrice * requested * m2Factor) : 0;
     const equivCtnPrice = (isTile && hasPrice) ? Math.round(numPrice * m2Factor) : 0;
+    const equivPcePrice = (isPieceMode && hasPrice) ? Math.round((numPrice * m2Factor) / pcsPerCtn) : 0;
     const priceSuffix = isTile ? '/m²' : '';
     const isBelowCost = !it.is_prestation && purchaseRef > 0 && hasPrice && numPrice < purchaseRef;
     const isDetailSel = detailRef > 0 && Math.round(numPrice) === Math.round(detailRef);
@@ -7633,14 +7705,14 @@ function renderPosCart(triggerBump = false) {
           <div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:4px; align-items:center;">
             ${manquant > 0 ? `
               <span class="pos-stock-pill is-out">
-                <i class="fa-solid fa-truck"></i> ${manquant} ${isTile ? 'ctn' : ''} à cmd
+                <i class="fa-solid fa-truck"></i> ${isTile && prod ? formatProductStockQty(manquant, prod, true) : manquant} à cmd
               </span>
             ` : `
               <span class="pos-stock-pill">
-                <i class="fa-solid fa-check"></i> ${dispo} ${isTile ? 'ctn' : ''} dispo
+                <i class="fa-solid fa-check"></i> ${isTile && prod ? formatProductStockQty(dispo, prod, true) : dispo} dispo
               </span>
             `}
-            ${isTile ? `<span class="pos-stock-pill">${formatM2Value(m2Factor)} m²/ctn</span>` : ''}
+            ${isTile ? `<span class="pos-stock-pill">${formatM2Value(m2Factor)} m²/ctn${pcsPerCtn > 1 ? ` • ${pcsPerCtn} pcs` : ''}</span>` : ''}
           </div>
           <div id="posLossWarn_${idx}" class="pos-loss-warn" style="display:${isBelowCost ? 'inline-block' : 'none'};">
             <i class="fa-solid fa-triangle-exclamation"></i> Sous prix d'achat (${purchaseRef.toLocaleString()} F${priceSuffix})
@@ -7656,11 +7728,16 @@ function renderPosCart(triggerBump = false) {
           </div>
         ` : ''}
       </td>
-      <td data-label="${isTile ? 'Qté (cartons)' : 'Quantité'}">
-        <div style="display:flex; flex-direction:column; align-items:center;">
-          <input type="number" class="form-control" style="width:62px; padding:4px 6px; text-align:center;" value="${it.quantite}" min="0.1" step="any" onchange="updateCartQty('${it.product_id}', this.value)">
-          <span class="pos-unit-tag">${isTile ? 'carton(s)' : escapeDialogHtml(it.unite_vente || 'u')}</span>
-          ${isTile ? `<span class="pos-m2-equiv-hint">= ${formatM2Value(totalSurfaceM2)} m²</span>` : ''}
+      <td data-label="${isTile ? (isPieceMode ? 'Qté (pièces)' : 'Qté (cartons)') : 'Quantité'}">
+        <div style="display:flex; flex-direction:column; align-items:center; gap:3px;">
+          <input type="number" class="form-control" style="width:62px; padding:4px 6px; text-align:center;" value="${displayQtyVal}" min="${isPieceMode ? '1' : '0.1'}" step="${isPieceMode ? '1' : 'any'}" onchange="updateCartQty('${it.product_id}', this.value)">
+          ${isTile && pcsPerCtn > 1 ? `
+            <div class="unit-mini-toggle" title="Vendre en cartons ou à la pièce (${pcsPerCtn} pcs/carton)">
+              <button type="button" class="umt-btn ${!isPieceMode ? 'active' : ''}" onclick="setCartItemSellMode('${it.product_id}', 'carton')">Ctn</button>
+              <button type="button" class="umt-btn ${isPieceMode ? 'active' : ''}" onclick="setCartItemSellMode('${it.product_id}', 'piece')">Pcs</button>
+            </div>
+          ` : `<span class="pos-unit-tag">${isTile ? 'carton(s)' : escapeDialogHtml(it.unite_vente || 'u')}</span>`}
+          ${isTile ? `<span class="pos-m2-equiv-hint">${isPieceMode ? `= ${formatM2Value(requested)} ctn • ${formatM2Value(totalSurfaceM2)} m²` : `= ${formatM2Value(totalSurfaceM2)} m²`}</span>` : ''}
         </div>
       </td>
       <td data-label="${isTile ? 'Prix Négocié (F/m²)' : 'Prix Négocié (FCFA)'}">
@@ -7674,7 +7751,7 @@ function renderPosCart(triggerBump = false) {
             step="1"
             oninput="updateCartUnitPrice('${it.product_id}', this.value, ${idx})"
             title="${isTile ? 'Prix négocié au m² (calculé sur ' + formatM2Value(m2Factor) + ' m²/carton)' : 'Prix unitaire négocié (Détail par défaut, modifiable librement)'}">
-          ${isTile ? `<span id="posCartEquivCtn_${idx}" class="pos-m2-equiv-hint">${equivCtnPrice > 0 ? `≈ ${equivCtnPrice.toLocaleString()} F/ctn (${formatM2Value(m2Factor)} m²)` : `${formatM2Value(m2Factor)} m²/ctn`}</span>` : ''}
+          ${isTile ? `<span id="posCartEquivCtn_${idx}" class="pos-m2-equiv-hint">${isPieceMode && equivPcePrice > 0 ? `≈ ${equivPcePrice.toLocaleString()} F/pce (${equivCtnPrice.toLocaleString()} F/ctn)` : (equivCtnPrice > 0 ? `≈ ${equivCtnPrice.toLocaleString()} F/ctn (${formatM2Value(m2Factor)} m²)` : `${formatM2Value(m2Factor)} m²/ctn`)}</span>` : ''}
           ${!it.is_prestation && (detailRef > 0 || grosRef > 0) ? `
             <div class="pos-price-chips-below">
               ${detailRef > 0 ? `<button type="button" class="pos-ref-price-chip detail ${isDetailSel ? 'is-selected' : ''}" onclick="applyRefPriceToCartItem('${it.product_id}', ${detailRef}, 'DETAIL')" title="Appliquer le prix Détail">Détail: ${detailRef.toLocaleString()}${priceSuffix}</button>` : ''}
@@ -9006,8 +9083,13 @@ async function loadSalesHistory() {
   }
 }
 
-// FORMULAIRE MODAL D'ENTRÉE DE STOCK (Réception)
+// FORMULAIRE MODAL D'ENTRÉE DE STOCK (Réception — Cartons/Pièces & Prix au m²/carton)
+let entryQtyUnit = 'carton';
+let entryPriceUnit = 'm2';
+
 function openStockEntryModal() {
+  entryQtyUnit = 'carton';
+  entryPriceUnit = 'm2';
   document.getElementById('entryQuantityInput').value = '';
   document.getElementById('entryBlNumberInput').value = '';
   document.getElementById('entryObservationsInput').value = '';
@@ -9025,9 +9107,47 @@ function closeStockEntryModal() {
   document.getElementById('modalStockEntry').style.display = 'none';
 }
 
+function syncEntryToggleButtons() {
+  document.querySelectorAll('#entryQtyUnitToggle .umt-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.getAttribute('data-val') === entryQtyUnit);
+  });
+  document.querySelectorAll('#entryPriceUnitToggle .umt-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.getAttribute('data-val') === entryPriceUnit);
+  });
+}
+
+function setEntryQtyUnit(unit) {
+  entryQtyUnit = unit === 'piece' ? 'piece' : 'carton';
+  syncEntryToggleButtons();
+  updatePumpPreview();
+}
+
+function setEntryPriceUnit(unit) {
+  const nextUnit = unit === 'carton' ? 'carton' : 'm2';
+  if (nextUnit !== entryPriceUnit) {
+    const pId = document.getElementById('entryProductSelect')?.value;
+    const prod = productsList.find(p => p.id === pId);
+    const m2Factor = prod ? getProductM2PerCartonClient(prod) : 1;
+    const priceInput = document.getElementById('entryPriceInput');
+    const curVal = parseFloat(priceInput?.value) || 0;
+    if (priceInput && curVal > 0 && m2Factor > 0) {
+      priceInput.value = nextUnit === 'carton'
+        ? Math.round(curVal * m2Factor)
+        : Math.round(curVal / m2Factor);
+    }
+    entryPriceUnit = nextUnit;
+  }
+  syncEntryToggleButtons();
+  updatePumpPreview();
+}
+
 function autoFillEntryPrice() {
   const pId = document.getElementById('entryProductSelect').value;
   const prod = productsList.find(p => p.id === pId);
+  entryQtyUnit = 'carton';
+  entryPriceUnit = 'm2';
+  syncEntryToggleButtons();
+
   if (prod) {
     document.getElementById('entryPriceInput').value = prod.dernier_prix_achat || prod.prix_achat_ht || '';
     const depotSel = document.getElementById('entryDepotSelect');
@@ -9049,40 +9169,126 @@ function updatePumpPreview() {
   const pId = document.getElementById('entryProductSelect')?.value;
   const prod = productsList.find(p => p.id === pId);
   const box = document.getElementById('boxPumpPreview');
-  if (!prod || !box) return;
+  if (!prod) return;
 
-  const oldStock = prod.stock_actuel || 0;
-  const oldPrice = prod.prix_achat_ht || 0;
-  const newQty = Number(document.getElementById('entryQuantityInput')?.value) || 0;
-  const newPrice = Number(document.getElementById('entryPriceInput')?.value) || 0;
+  const isTile = isTileProductClient(prod);
+  const m2Factor = getProductM2PerCartonClient(prod);
+  const pcsPerCtn = isTile ? (Number(prod.pieces_par_carton) || 0) : 0;
 
-  if (newQty <= 0 && newPrice <= 0) {
+  const specHint = document.getElementById('entryTileSpecHint');
+  const qtyToggle = document.getElementById('entryQtyUnitToggle');
+  const priceToggle = document.getElementById('entryPriceUnitToggle');
+  const qtyLabel = document.getElementById('entryQtyLabel');
+  const priceLabel = document.getElementById('entryPriceLabel');
+  const qtyConvEl = document.getElementById('entryQtyConvHint');
+  const priceConvEl = document.getElementById('entryPriceConvHint');
+
+  if (specHint) {
+    if (isTile) {
+      specHint.style.display = 'block';
+      specHint.innerHTML = `<strong>Carreau :</strong> 1 carton = <strong>${formatM2Value(m2Factor)} m²</strong>${pcsPerCtn > 1 ? ` • <strong>${pcsPerCtn} pièces/carton</strong>` : ''} • Stock actuel : <strong>${formatProductStockQty(prod.stock_actuel || 0, prod)}</strong>`;
+    } else {
+      specHint.style.display = 'none';
+    }
+  }
+  if (qtyToggle) qtyToggle.style.display = (isTile && pcsPerCtn > 1) ? 'inline-flex' : 'none';
+  if (priceToggle) priceToggle.style.display = isTile ? 'inline-flex' : 'none';
+  if (!isTile || pcsPerCtn <= 1) entryQtyUnit = 'carton';
+  if (!isTile) entryPriceUnit = 'm2';
+  syncEntryToggleButtons();
+
+  if (qtyLabel) {
+    qtyLabel.innerText = isTile
+      ? (entryQtyUnit === 'piece' ? 'Quantité reçue (pièces) :' : 'Quantité reçue (cartons) :')
+      : `Quantité reçue (${prod.unite_stock || 'unités'}) :`;
+  }
+  if (priceLabel) {
+    priceLabel.innerText = isTile
+      ? (entryPriceUnit === 'carton' ? 'Prix d\'Achat HT (FCFA / carton) :' : 'Prix d\'Achat HT (FCFA / m²) :')
+      : `Prix d'Achat Unitaire HT (FCFA) :`;
+  }
+
+  const oldStock = Number(prod.stock_actuel) || 0;
+  const oldPrice = Number(prod.prix_achat_ht) || 0;
+  const rawQty = Number(document.getElementById('entryQuantityInput')?.value) || 0;
+  const rawPrice = Number(document.getElementById('entryPriceInput')?.value) || 0;
+
+  const isPieceQty = isTile && entryQtyUnit === 'piece' && pcsPerCtn > 1;
+  const qtyCartons = isPieceQty
+    ? Math.round((rawQty / pcsPerCtn) * 10000) / 10000
+    : Math.round(rawQty * 10000) / 10000;
+  const pricePerM2 = (isTile && entryPriceUnit === 'carton' && m2Factor > 0)
+    ? Math.round(rawPrice / m2Factor)
+    : Math.round(rawPrice);
+  const lotSurfaceM2 = isTile ? Math.round(qtyCartons * m2Factor * 100) / 100 : 0;
+  const lotTotalCost = Math.round(qtyCartons * (isTile ? m2Factor : 1) * pricePerM2);
+
+  if (qtyConvEl) {
+    if (isTile && rawQty > 0) {
+      if (isPieceQty) {
+        qtyConvEl.innerHTML = `= <strong>${formatM2Value(qtyCartons)} carton</strong> (${formatM2Value(lotSurfaceM2)} m² • ${pcsPerCtn} pcs/ctn)`;
+      } else {
+        qtyConvEl.innerHTML = `= <strong>${formatM2Value(lotSurfaceM2)} m²</strong>${pcsPerCtn > 1 ? ` (${Math.round(rawQty * pcsPerCtn)} pièces)` : ''}`;
+      }
+    } else {
+      qtyConvEl.innerHTML = '';
+    }
+  }
+
+  if (priceConvEl) {
+    if (isTile && rawPrice > 0) {
+      if (entryPriceUnit === 'carton') {
+        priceConvEl.innerHTML = `→ Converti auto en <strong>${pricePerM2.toLocaleString()} FCFA / m²</strong> pour le PUMP`;
+      } else {
+        const ctnP = Math.round(pricePerM2 * m2Factor);
+        const pceP = pcsPerCtn > 1 ? Math.round(ctnP / pcsPerCtn) : 0;
+        priceConvEl.innerHTML = `≈ <strong>${ctnP.toLocaleString()} F / carton</strong>${pceP > 0 ? ` • ${pceP.toLocaleString()} F / pièce` : ''}`;
+      }
+    } else {
+      priceConvEl.innerHTML = '';
+    }
+  }
+
+  if (!box) return;
+  if (rawQty <= 0 && rawPrice <= 0) {
     box.style.display = 'none';
     return;
   }
 
   box.style.display = 'block';
-  document.getElementById('pumpOldStock').innerText = `${oldStock} ${prod.unite_stock || ''}`;
-  document.getElementById('pumpOldPrice').innerText = `${oldPrice.toLocaleString()} F`;
-  document.getElementById('pumpNewQty').innerText = `${newQty} ${prod.unite_stock || ''}`;
-  document.getElementById('pumpNewPrice').innerText = `${newPrice.toLocaleString()} F`;
+  const unitSuffix = isTile ? ' F/m²' : ' F';
+  const oldM2Hint = (isTile && oldStock > 0) ? ` (${formatM2Value(oldStock * m2Factor)} m²)` : '';
+  const newM2Hint = (isTile && qtyCartons > 0) ? ` (${formatM2Value(lotSurfaceM2)} m²)` : '';
+  document.getElementById('pumpOldStock').innerText = `${formatProductStockQty(oldStock, prod, true)}${oldM2Hint}`;
+  document.getElementById('pumpOldPrice').innerText = `${oldPrice.toLocaleString()}${unitSuffix}`;
+  document.getElementById('pumpNewQty').innerText = `${formatProductStockQty(qtyCartons, prod, true)}${newM2Hint}`;
+  document.getElementById('pumpNewPrice').innerText = `${pricePerM2.toLocaleString()}${unitSuffix}`;
 
-  const totalStock = oldStock + newQty;
+  const lotTotalEl = document.getElementById('pumpLotTotal');
+  if (lotTotalEl) {
+    lotTotalEl.innerText = lotTotalCost > 0 ? `Coût total du lot : ${lotTotalCost.toLocaleString()} FCFA` : '';
+  }
+
+  const totalStock = oldStock + qtyCartons;
   let newPump = oldPrice;
-  if (totalStock > 0 && newPrice > 0) {
-    newPump = Math.round(((Math.max(0, oldStock) * oldPrice) + (newQty * newPrice)) / totalStock);
-  } else if (newPrice > 0) {
-    newPump = newPrice;
+  if (totalStock > 0 && pricePerM2 > 0) {
+    newPump = Math.round(((Math.max(0, oldStock) * oldPrice) + (qtyCartons * pricePerM2)) / totalStock);
+  } else if (pricePerM2 > 0) {
+    newPump = pricePerM2;
   }
 
   const elResult = document.getElementById('pumpResult');
   if (elResult) {
-    elResult.innerText = `${newPump.toLocaleString()} FCFA`;
+    elResult.innerText = `${newPump.toLocaleString()} ${isTile ? 'FCFA/m²' : 'FCFA'}`;
     if (newPump > oldPrice && oldStock > 0) {
-      elResult.title = `Hausse du coût moyen : +${(newPump - oldPrice).toLocaleString()} FCFA`;
+      elResult.title = `Hausse du coût moyen : +${(newPump - oldPrice).toLocaleString()} ${isTile ? 'FCFA/m²' : 'FCFA'}`;
     } else if (newPump < oldPrice && oldStock > 0) {
-      elResult.title = `Baisse du coût moyen : ${(newPump - oldPrice).toLocaleString()} FCFA`;
+      elResult.title = `Baisse du coût moyen : ${(newPump - oldPrice).toLocaleString()} ${isTile ? 'FCFA/m²' : 'FCFA'}`;
     }
+  }
+  const elEquiv = document.getElementById('pumpResultEquiv');
+  if (elEquiv) {
+    elEquiv.innerText = (isTile && newPump > 0) ? `soit ${Math.round(newPump * m2Factor).toLocaleString()} F / carton` : '';
   }
 }
 
@@ -9100,10 +9306,14 @@ async function submitStockEntryForm() {
     return;
   }
 
+  const prod = productsList.find(p => p.id === pId);
+  const isTile = prod && isTileProductClient(prod);
   const payload = {
     product_id: pId,
     quantite: qty,
+    quantite_unite: isTile ? entryQtyUnit : 'carton',
     prix_achat_ht: price,
+    prix_unite: isTile ? entryPriceUnit : 'unite',
     supplier_id: supplierId,
     num_bl_fournisseur: blNumber,
     depot_id: depotId,
@@ -9117,9 +9327,11 @@ async function submitStockEntryForm() {
     await loadStockMovements();
     await loadPosCatalog();
 
+    const pSuffix = res.is_tile_m2 ? 'FCFA/m²' : 'FCFA';
+    const qtyTxt = (isTile && entryQtyUnit === 'piece') ? `${qty} pièce(s)` : `${qty} ${res.product.unite_stock || ''}`;
     showAppToast(
       "Réception Marchandise Enregistrée",
-      `+${qty} ${res.product.unite_stock} reçus pour ${res.product.name}.\nNouveau PUMP recalculé : ${Number(res.new_pump || res.product.prix_achat_ht).toLocaleString()} FCFA.`,
+      `+${qtyTxt} reçus pour ${res.product.name}.\nNouveau PUMP : ${Number(res.new_pump || res.product.prix_achat_ht).toLocaleString()} ${pSuffix}.`,
       "success",
       5000
     );
@@ -9794,7 +10006,32 @@ async function submitNewProductForm() {
 function openLossModal() {
   document.getElementById('lossQtyInput').value = '1';
   document.getElementById('lossMotifInput').value = '';
+  const unitSel = document.getElementById('lossQtyUnitSelect');
+  if (unitSel) unitSel.value = 'carton';
+  updateLossUnitUI();
   document.getElementById('modalLoss').style.display = 'flex';
+}
+function updateLossUnitUI() {
+  const pId = document.getElementById('lossProductSelect')?.value;
+  const prod = productsList.find(p => p.id === pId);
+  const unitSel = document.getElementById('lossQtyUnitSelect');
+  const hintEl = document.getElementById('lossQtyHint');
+  const isTile = prod && isTileProductClient(prod);
+  const pcs = isTile ? (Number(prod.pieces_par_carton) || 0) : 0;
+  if (unitSel) unitSel.style.display = (isTile && pcs > 1) ? 'inline-block' : 'none';
+  if (hintEl) {
+    if (isTile && pcs > 1) {
+      const qty = parseFloat(document.getElementById('lossQtyInput')?.value) || 0;
+      const mode = unitSel ? unitSel.value : 'carton';
+      hintEl.innerText = mode === 'piece'
+        ? `Stock : ${formatProductStockQty(prod.stock_actuel || 0, prod)} • ${qty} pcs = ${formatM2Value(qty / pcs)} carton`
+        : `Stock : ${formatProductStockQty(prod.stock_actuel || 0, prod)} (${pcs} pcs/carton)`;
+    } else if (prod) {
+      hintEl.innerText = `Stock actuel : ${prod.stock_actuel || 0} ${prod.unite_stock || ''}`;
+    } else {
+      hintEl.innerText = '';
+    }
+  }
 }
 function closeLossModal() {
   document.getElementById('modalLoss').style.display = 'none';
@@ -9804,6 +10041,10 @@ async function submitLossRecord() {
   const qty = parseFloat(document.getElementById('lossQtyInput').value) || 0;
   const type = document.getElementById('lossTypeSelect').value;
   const motif = document.getElementById('lossMotifInput').value.trim();
+  const unitSel = document.getElementById('lossQtyUnitSelect');
+  const prod = productsList.find(p => p.id === pId);
+  const isTile = prod && isTileProductClient(prod) && (Number(prod.pieces_par_carton) || 0) > 1;
+  const quantite_unite = (isTile && unitSel) ? unitSel.value : 'carton';
 
   if (qty <= 0 || !motif) {
     showAppToast("Champs requis", "Veuillez renseigner une quantité positive et un motif explicite.", "warning");
@@ -9813,6 +10054,7 @@ async function submitLossRecord() {
   const res = await api('/api/exits/exceptional-loss', 'POST', {
     product_id: pId,
     quantite: qty,
+    quantite_unite,
     type_sortie: type,
     motif: motif
   });
@@ -14471,7 +14713,10 @@ function renderSupOrderItemsTable() {
   const activeProds = getActiveProducts();
 
   tbody.innerHTML = newSupOrderItems.map((item, idx) => {
-    const totalLine = (Number(item.quantite) || 0) * (Number(item.prix_achat_unitaire) || 0);
+    const prodObj = productsList.find(p => p.id === item.product_id);
+    const isTile = prodObj && isTileProductClient(prodObj);
+    const m2F = isTile ? getProductM2PerCartonClient(prodObj) : 1;
+    const totalLine = Math.round((Number(item.quantite) || 0) * m2F * (Number(item.prix_achat_unitaire) || 0));
     const selectableProds = activeProds.some(p => p.id === item.product_id)
       ? activeProds
       : [...activeProds, ...productsList.filter(p => p.id === item.product_id)];
@@ -14479,18 +14724,21 @@ function renderSupOrderItemsTable() {
       <tr>
         <td>
           <select class="form-control" style="font-size:12px;" onchange="onSupOrderItemProdChange(${idx}, this.value)">
-            ${selectableProds.map(p => `
-              <option value="${p.id}" ${p.id === item.product_id ? 'selected' : ''}>${p.name}${p.code ? ` [${p.code}]` : ''} (PUMP: ${p.pump || p.prix_achat_ht || 0} F)</option>
-            `).join('')}
+            ${selectableProds.map(p => {
+              const pt = isTileProductClient(p);
+              return `<option value="${p.id}" ${p.id === item.product_id ? 'selected' : ''}>${p.name}${p.code ? ` [${p.code}]` : ''} (PUMP: ${p.pump || p.prix_achat_ht || 0} F${pt ? '/m²' : ''})</option>`;
+            }).join('')}
           </select>
         </td>
         <td>
-          <input type="number" class="form-control" style="width:90px;" min="1" value="${item.quantite}" oninput="onSupOrderItemQtyChange(${idx}, this.value)">
+          <input type="number" class="form-control" style="width:90px;" min="1" step="any" value="${item.quantite}" oninput="onSupOrderItemQtyChange(${idx}, this.value)">
+          ${isTile ? `<div style="font-size:10px; color:#64748b; margin-top:2px;">cartons (${formatM2Value((Number(item.quantite) || 0) * m2F)} m²)</div>` : ''}
         </td>
         <td style="text-align:right;">
           <input type="number" class="form-control" style="width:110px; text-align:right;" value="${item.prix_achat_unitaire}" oninput="onSupOrderItemPriceChange(${idx}, this.value)">
+          ${isTile ? `<div style="font-size:10px; color:#64748b; margin-top:2px;">FCFA / m²</div>` : ''}
         </td>
-        <td style="text-align:right; font-weight:700;">
+        <td style="text-align:right; font-weight:700;" id="supOrderLineTot_${idx}">
           ${Number(totalLine).toLocaleString()} F
         </td>
         <td style="text-align:center;">
@@ -14517,6 +14765,10 @@ function onSupOrderItemProdChange(idx, prodId) {
 function onSupOrderItemQtyChange(idx, qty) {
   if (newSupOrderItems[idx]) {
     newSupOrderItems[idx].quantite = parseFloat(qty) || 0;
+    const prodObj = productsList.find(p => p.id === newSupOrderItems[idx].product_id);
+    const m2F = (prodObj && isTileProductClient(prodObj)) ? getProductM2PerCartonClient(prodObj) : 1;
+    const lineEl = document.getElementById(`supOrderLineTot_${idx}`);
+    if (lineEl) lineEl.innerText = `${Math.round(newSupOrderItems[idx].quantite * m2F * (Number(newSupOrderItems[idx].prix_achat_unitaire) || 0)).toLocaleString()} F`;
     updateSupOrderTotalDisplay();
   }
 }
@@ -14524,6 +14776,10 @@ function onSupOrderItemQtyChange(idx, qty) {
 function onSupOrderItemPriceChange(idx, price) {
   if (newSupOrderItems[idx]) {
     newSupOrderItems[idx].prix_achat_unitaire = parseFloat(price) || 0;
+    const prodObj = productsList.find(p => p.id === newSupOrderItems[idx].product_id);
+    const m2F = (prodObj && isTileProductClient(prodObj)) ? getProductM2PerCartonClient(prodObj) : 1;
+    const lineEl = document.getElementById(`supOrderLineTot_${idx}`);
+    if (lineEl) lineEl.innerText = `${Math.round((Number(newSupOrderItems[idx].quantite) || 0) * m2F * newSupOrderItems[idx].prix_achat_unitaire).toLocaleString()} F`;
     updateSupOrderTotalDisplay();
   }
 }
@@ -14536,7 +14792,9 @@ function removeSupOrderItemRow(idx) {
 function updateSupOrderTotalDisplay() {
   let total = 0;
   newSupOrderItems.forEach(it => {
-    total += (Number(it.quantite) || 0) * (Number(it.prix_achat_unitaire) || 0);
+    const prodObj = productsList.find(p => p.id === it.product_id);
+    const m2F = (prodObj && isTileProductClient(prodObj)) ? getProductM2PerCartonClient(prodObj) : 1;
+    total += Math.round((Number(it.quantite) || 0) * m2F * (Number(it.prix_achat_unitaire) || 0));
   });
   const transport = Math.max(0, Math.round(parseFloat(document.getElementById('supOrderTransportCost')?.value) || 0));
   const grandTotal = Math.round(total) + transport;
@@ -19434,7 +19692,9 @@ function renderSaleDetailPage(sale, linkedOrders = []) {
             ${(it.format || isTileM2) ? `<div style="font-size:11px; color:#64748b;">${escapeDialogHtml([it.format, isTileM2 ? `${formatM2Value(m2F)} m²/ctn` : ''].filter(Boolean).join(' • '))}</div>` : ''}
           </td>
           <td style="text-align:center;">
-            <strong>${qty}</strong> ${escapeDialogHtml(it.unite_vente || (isTileM2 ? 'carton' : ''))}
+            ${it.sell_mode === 'piece' && Number(it.quantite_pieces) > 0
+              ? `<strong>${it.quantite_pieces}</strong> pcs <div style="font-size:10px; color:#64748b;">(${formatM2Value(qty)} ctn)</div>`
+              : `<strong>${qty}</strong> ${escapeDialogHtml(it.unite_vente || (isTileM2 ? 'carton' : ''))}`}
             ${isTileM2 ? `<div style="font-size:10px; color:#0f766e;">(${formatM2Value(surfTot)} m²)</div>` : ''}
           </td>
           <td style="text-align:right;">
