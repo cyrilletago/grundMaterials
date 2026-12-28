@@ -6717,12 +6717,13 @@ function renderPosCatalog(products) {
     const isGrosSel = grosTtc > 0 && Math.round(defaultPrice) === Math.round(grosTtc);
     const isTile = isTileProductClient(p);
     const m2Factor = getProductM2PerCartonClient(p);
+    const pcsPerCtn = isTile ? (Number(p.pieces_par_carton) || 0) : 0;
     const priceSuffix = isTile ? '/m²' : '';
     const qtyUnitLabel = isTile ? 'carton' : (p.unite_vente || p.unite_stock || 'u');
     const specTxt = p.format || p.epaisseur || '';
     const inCart = currentPosCart.find(it => it.product_id === p.id);
     const inCartBadge = inCart
-      ? `<span class="pos-neutral-pill" style="font-size:9.5px; padding:1px 5px; margin-left:4px;">🛒 ${inCart.quantite} ${isTile ? 'ctn' : ''}</span>`
+      ? `<span class="pos-neutral-pill" style="font-size:9.5px; padding:1px 5px; margin-left:4px;">🛒 ${inCart.sell_mode === 'piece' && inCart.quantite_pieces ? `${inCart.quantite_pieces} pcs` : `${inCart.quantite}${isTile ? ' ctn' : ''}`}</span>`
       : '';
     const safeId = escapeHtmlAttr(p.id);
     const rowKey = `r${idx}`;
@@ -6746,12 +6747,17 @@ function renderPosCatalog(products) {
         <div class="pos-inline-controls-wrap">
           <div class="pos-inline-controls-top">
             <div style="display:flex; flex-direction:column; align-items:center;">
-              <div class="pos-inline-qty-stepper" title="${isTile ? 'Quantité en cartons' : 'Quantité à ajouter'}">
+              <div class="pos-inline-qty-stepper" title="${isTile ? 'Quantité (cartons ou pièces)' : 'Quantité à ajouter'}">
                 <button type="button" class="pos-inline-qty-btn" onclick="stepPosRowQty('${rowKey}', -1)" aria-label="Diminuer">−</button>
                 <input type="number" id="posRowQty_${rowKey}" value="1" min="0.1" step="any" aria-label="Quantité">
                 <button type="button" class="pos-inline-qty-btn" onclick="stepPosRowQty('${rowKey}', 1)" aria-label="Augmenter">+</button>
               </div>
-              <span class="pos-unit-tag">${escapeDialogHtml(qtyUnitLabel)}</span>
+              ${isTile && pcsPerCtn > 1 ? `
+                <div id="posRowUnit_${rowKey}" data-unit="carton" class="unit-mini-toggle umt-xs" title="Choisir cartons (ctn) ou pièces (pcs) — ${pcsPerCtn} pcs/carton">
+                  <button type="button" class="umt-btn active" data-val="carton" onclick="setPosRowUnit('${rowKey}', 'carton')">ctn</button>
+                  <button type="button" class="umt-btn" data-val="piece" onclick="setPosRowUnit('${rowKey}', 'piece')">pcs</button>
+                </div>
+              ` : `<span class="pos-unit-tag">${escapeDialogHtml(qtyUnitLabel)}</span>`}
             </div>
             <div class="pos-inline-price-col">
               <input type="number"
@@ -6811,11 +6817,32 @@ function selectPosRowTariff(rowKey, chosenPrice, detailTtc, grosTtc) {
   }
 }
 
+function setPosRowUnit(rowKey, unit) {
+  const wrap = document.getElementById(`posRowUnit_${rowKey}`);
+  const nextUnit = unit === 'piece' ? 'piece' : 'carton';
+  if (wrap) {
+    wrap.setAttribute('data-unit', nextUnit);
+    wrap.querySelectorAll('.umt-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.getAttribute('data-val') === nextUnit);
+    });
+  }
+  const inp = document.getElementById(`posRowQty_${rowKey}`);
+  if (inp) {
+    inp.step = nextUnit === 'piece' ? '1' : 'any';
+    inp.min = nextUnit === 'piece' ? '1' : '0.1';
+    if (nextUnit === 'piece') {
+      inp.value = Math.max(1, Math.round(parseFloat(inp.value) || 1));
+    }
+  }
+}
+
 function addPosRowToCart(productId, rowKey) {
   const prod = productsList.find(p => p.id === productId);
   if (!prod) return;
   const qtyInput = document.getElementById(`posRowQty_${rowKey}`);
   const priceInput = document.getElementById(`posRowPrice_${rowKey}`);
+  const unitWrap = document.getElementById(`posRowUnit_${rowKey}`);
+  const sellMode = (unitWrap && unitWrap.getAttribute('data-unit') === 'piece') ? 'piece' : 'carton';
   const qty = parseFloat(qtyInput?.value) || 1;
   const rawPrice = parseFloat(priceInput?.value);
   const price = (!isNaN(rawPrice) && rawPrice > 0) ? Math.round(rawPrice) : null;
@@ -6827,7 +6854,7 @@ function addPosRowToCart(productId, rowKey) {
 
   // Conserver exactement la position de scroll actuelle sur Article & Format
   const scrollYBefore = window.scrollY;
-  addToPosCart(productId, qty, price);
+  addToPosCart(productId, qty, price, sellMode);
   window.scrollTo({ top: scrollYBefore });
 
   const sessName = getPosCartSessionDisplayName(getActivePosCartSession());
@@ -7201,14 +7228,13 @@ function confirmPosQuickAdd(goToCartAfter = false) {
   }
 }
 
-function addToPosCart(productId, customQty = 1, customPriceTtc = null) {
+function addToPosCart(productId, customQty = 1, customPriceTtc = null, sellMode = 'carton') {
   const prod = productsList.find(p => p.id === productId);
   if (!prod) return;
 
   const detailTtc = Number(prod.prix_vente_detail_ttc || prod.prix_vente_ttc) || 0;
   const grosTtc = Number(prod.prix_vente_gros_ttc) || (detailTtc > 0 ? Math.round((detailTtc * 0.88) / 25) * 25 : 0);
   const tvaFactor = getPosTvaFactor();
-  const qtyToAdd = Math.max(0.1, Number(customQty) || 1);
 
   // Prix par défaut = Prix de détail (sauf si prix négocié fourni ou tarif Gros actif)
   const resolvedPrice = (customPriceTtc !== null && Number(customPriceTtc) > 0)
@@ -7218,6 +7244,11 @@ function addToPosCart(productId, customQty = 1, customPriceTtc = null) {
   const isTile = isTileProductClient(prod);
   const m2Factor = getProductM2PerCartonClient(prod);
   const pcsPerCtn = isTile ? (Number(prod.pieces_par_carton) || 0) : 0;
+  const isPieceAdd = isTile && sellMode === 'piece' && pcsPerCtn > 1;
+  const qtyPcsToAdd = isPieceAdd ? Math.max(1, Math.round(Number(customQty) || 1)) : 0;
+  const qtyToAdd = isPieceAdd
+    ? Math.round((qtyPcsToAdd / pcsPerCtn) * 10000) / 10000
+    : Math.max(0.1, Number(customQty) || 1);
 
   const existing = currentPosCart.find(it => it.product_id === productId);
   if (existing) {
@@ -7226,7 +7257,8 @@ function addToPosCart(productId, customQty = 1, customPriceTtc = null) {
     existing.surface_par_carton_m2 = m2Factor;
     if (pcsPerCtn > 1) {
       existing.pieces_par_carton = pcsPerCtn;
-      if (existing.sell_mode === 'piece') {
+      if (isPieceAdd || existing.sell_mode === 'piece') {
+        existing.sell_mode = 'piece';
         existing.quantite_pieces = Math.max(1, Math.round(existing.quantite * pcsPerCtn));
       }
     }
@@ -7244,8 +7276,8 @@ function addToPosCart(productId, customQty = 1, customPriceTtc = null) {
       is_tile_m2: isTile,
       surface_par_carton_m2: m2Factor,
       pieces_par_carton: pcsPerCtn || undefined,
-      sell_mode: 'carton',
-      quantite_pieces: null,
+      sell_mode: isPieceAdd ? 'piece' : 'carton',
+      quantite_pieces: isPieceAdd ? qtyPcsToAdd : null,
       tariff: (grosTtc > 0 && resolvedPrice === grosTtc) ? 'GROS' : 'DETAIL',
       prix_ref_detail_ttc: detailTtc,
       prix_ref_gros_ttc: grosTtc,
@@ -7729,12 +7761,12 @@ function renderPosCart(triggerBump = false) {
         ` : ''}
       </td>
       <td data-label="${isTile ? (isPieceMode ? 'Qté (pièces)' : 'Qté (cartons)') : 'Quantité'}">
-        <div style="display:flex; flex-direction:column; align-items:center; gap:3px;">
+        <div style="display:flex; flex-direction:column; align-items:center; gap:1px;">
           <input type="number" class="form-control" style="width:62px; padding:4px 6px; text-align:center;" value="${displayQtyVal}" min="${isPieceMode ? '1' : '0.1'}" step="${isPieceMode ? '1' : 'any'}" onchange="updateCartQty('${it.product_id}', this.value)">
           ${isTile && pcsPerCtn > 1 ? `
-            <div class="unit-mini-toggle" title="Vendre en cartons ou à la pièce (${pcsPerCtn} pcs/carton)">
-              <button type="button" class="umt-btn ${!isPieceMode ? 'active' : ''}" onclick="setCartItemSellMode('${it.product_id}', 'carton')">Ctn</button>
-              <button type="button" class="umt-btn ${isPieceMode ? 'active' : ''}" onclick="setCartItemSellMode('${it.product_id}', 'piece')">Pcs</button>
+            <div class="unit-mini-toggle umt-xs" title="Vendre en cartons (ctn) ou à la pièce (pcs) — ${pcsPerCtn} pcs/carton">
+              <button type="button" class="umt-btn ${!isPieceMode ? 'active' : ''}" onclick="setCartItemSellMode('${it.product_id}', 'carton')">ctn</button>
+              <button type="button" class="umt-btn ${isPieceMode ? 'active' : ''}" onclick="setCartItemSellMode('${it.product_id}', 'piece')">pcs</button>
             </div>
           ` : `<span class="pos-unit-tag">${isTile ? 'carton(s)' : escapeDialogHtml(it.unite_vente || 'u')}</span>`}
           ${isTile ? `<span class="pos-m2-equiv-hint">${isPieceMode ? `= ${formatM2Value(requested)} ctn • ${formatM2Value(totalSurfaceM2)} m²` : `= ${formatM2Value(totalSurfaceM2)} m²`}</span>` : ''}

@@ -6911,6 +6911,22 @@ body.auth-locked .mobile-bottom-nav {
   color: #ffffff;
 }
 
+.unit-mini-toggle.umt-xs {
+  padding: 0;
+  border-radius: 4px;
+  margin-top: 2px;
+  line-height: 1;
+}
+
+.unit-mini-toggle.umt-xs .umt-btn {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 4px;
+  line-height: 11px;
+  border-radius: 3px;
+  letter-spacing: 0.1px;
+}
+
 @media (max-width: 640px) {
   .client-info-table,
   .client-info-table tbody,
