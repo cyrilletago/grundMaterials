@@ -6573,7 +6573,42 @@ async function submitQuickSupplier() {
 // ====================================================================
 // 2. ÉCRAN 1 : VENTE DIRECTE EN BOUTIQUE & RÉDUCTIONS TEMPORAIRES
 // ====================================================================
+function getTodayYmdLocal() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function initPosSaleDate(forceReset = false) {
+  const el = document.getElementById('posSaleDateInput');
+  if (!el) return;
+  const today = getTodayYmdLocal();
+  if (forceReset || !el.value) {
+    el.value = today;
+  }
+  onPosSaleDateChanged();
+}
+
+function onPosSaleDateChanged() {
+  const el = document.getElementById('posSaleDateInput');
+  if (!el) return;
+  const today = getTodayYmdLocal();
+  const isDifferent = Boolean(el.value && el.value !== today);
+  el.style.borderColor = isDifferent ? '#d97706' : '#cbd5e1';
+  el.style.background = isDifferent ? '#fffbeb' : '#ffffff';
+  el.style.color = isDifferent ? '#92400e' : '#1e293b';
+}
+
+function getSelectedPosSaleDate() {
+  const el = document.getElementById('posSaleDateInput');
+  const val = (el && el.value ? el.value : '').trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(val) ? val : getTodayYmdLocal();
+}
+
 async function loadPosCatalog() {
+  initPosSaleDate(false);
   const res = await api('/api/products');
   if (res.success && res.products) {
     productsList = res.products;
@@ -7444,6 +7479,7 @@ function clearPosCart() {
   if (motifEl) motifEl.value = '';
   clearPosCommercialCode();
   exitPosQuoteMode();
+  initPosSaleDate(true);
 
   // Si plusieurs paniers en parallèle existent, fermer le panier terminé et revenir au précédent
   if (posCartSessions.length > 1) {
@@ -8209,6 +8245,8 @@ async function confirmCreditSaleExecution() {
   const isAdvance = pendingCreditSaleData.received > 0;
   const snapData = { ...pendingCreditSaleData };
 
+  const saleDateOp = getSelectedPosSaleDate();
+
   const payload = {
     client: clientObj,
     items: currentPosCart,
@@ -8219,6 +8257,7 @@ async function confirmCreditSaleExecution() {
     montant_paye_immediat: snapData.received,
     is_credit_sale: true,
     date_echeance: dueDate,
+    date_operation: saleDateOp,
     commercial_code: commCode || (activePosCommercial ? activePosCommercial.code_promo : ''),
     momo_phone: momoPhone,
     transaction_ref: momoRef,
@@ -8287,14 +8326,17 @@ async function executeDirectSale() {
 
   const change = (mode === 'especes') ? Math.max(0, received - totalNet) : 0;
   const commCode = document.getElementById('posCommercialCodeInput')?.value.trim();
+  const saleDateOp = getSelectedPosSaleDate();
+  const isBackdatedSaleOp = saleDateOp !== getTodayYmdLocal();
 
   // Confirmation avant d'enregistrer la vente intégralement réglée
   showTransactionConfirmModal({
     title: "Confirmation d'Encaissement Vente",
-    opBadge: "Vente Boutique",
+    opBadge: isBackdatedSaleOp ? `Vente du ${saleDateOp}` : "Vente Boutique",
     amount: totalNet,
     details: [
       { label: "Client", value: `<strong>${clientObj.name}</strong>` },
+      ...(isBackdatedSaleOp ? [{ label: "Date de l'opération", value: `<strong>${saleDateOp}</strong> (opération passée)`, highlight: 'warning' }] : []),
       { label: "Articles au panier", value: `${currentPosCart.length} article(s)` },
       { label: "Mode de règlement", value: `<span class="status-pill blue">${mode.toUpperCase()}</span>` },
       ...(discount > 0 ? [{ label: "Déduction temporaire accordée", value: `-${discount.toLocaleString()} FCFA (${motifRemise || 'Remise'})` }] : []),
@@ -8317,6 +8359,7 @@ async function executeDirectSale() {
         montant_recu: received,
         montant_paye_immediat: totalNet,
         is_credit_sale: false,
+        date_operation: saleDateOp,
         commercial_code: commCode || (activePosCommercial ? activePosCommercial.code_promo : ''),
         momo_phone: momoPhone,
         transaction_ref: momoRef,
@@ -12709,6 +12752,13 @@ function onAccTypeChanged() {
       opt.innerText = c.label;
       selCat.appendChild(opt);
     });
+    // Par défaut : 📌 Frais Divers Boutique (et non Achat Stock)
+    if ([...selCat.options].some(o => o.value === 'FRAIS_DIVERS')) {
+      selCat.value = 'FRAIS_DIVERS';
+    } else {
+      const fallbackDivers = [...selCat.options].find(o => /frais\s+divers/i.test(o.textContent || ''));
+      if (fallbackDivers) selCat.value = fallbackDivers.value;
+    }
   }
 }
 

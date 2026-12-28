@@ -837,8 +837,12 @@
 
             <!-- ZONE 2 : OPTIONS, TOTAL & RÈGLEMENT -->
             <div class="pos-cart-checkout-zone">
-              <div class="pos-checkout-section-title">
-                <i class="fa-solid fa-file-invoice-dollar"></i> Règlement &amp; Encaissement
+              <div class="pos-checkout-section-title" style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:nowrap;">
+                <span><i class="fa-solid fa-file-invoice-dollar"></i> Règlement &amp; Encaissement</span>
+                <label for="posSaleDateInput" title="Date de l'opération (par défaut aujourd'hui — modifiez pour enregistrer une vente du passé)" style="display:inline-flex; align-items:center; gap:5px; margin:0; text-transform:none; letter-spacing:0; font-weight:600; font-size:11px; color:#64748b; cursor:pointer; flex-shrink:0;">
+                  <i class="fa-regular fa-calendar" style="font-size:11px;"></i>
+                  <input type="date" id="posSaleDateInput" onchange="onPosSaleDateChanged()" style="width:124px; height:24px; padding:1px 6px; font-size:11.5px; font-weight:600; color:#1e293b; background:#ffffff; border:1px solid #cbd5e1; border-radius:6px; line-height:1;">
+                </label>
               </div>
 
               <!-- Options avancées repliées par défaut : Remise & Code Commercial / Parrain -->
@@ -5579,11 +5583,6 @@
           </label>
         </div>
 
-        <div class="form-group">
-          <label class="form-label">Libellé détaillé de l'opération <span class="text-danger">*</span> :</label>
-          <input type="text" id="accLibelleInput" class="form-control" placeholder="Ex: Paiement facture Eneo boutique Ndokoti ou Achat tôles Alucam" required>
-        </div>
-
         <div class="form-row">
           <div>
             <label class="form-label">Montant (FCFA) <span class="text-danger">*</span> :</label>
@@ -5601,11 +5600,9 @@
           </div>
         </div>
 
-        <div class="form-group" id="accPartnerSelectWrap" style="margin-top:10px;">
-          <label class="form-label">Partenaire / Actionnaire associé (Super Admin uniquement — pour attribuer un apport ou remboursement) :</label>
-          <select id="accPartnerSelect" class="form-control">
-            <option value="">-- Aucun partenaire spécifique (opération courante) --</option>
-          </select>
+        <div class="form-group" style="margin-top:10px;">
+          <label class="form-label">Libellé détaillé de l'opération <span class="text-danger">*</span> :</label>
+          <input type="text" id="accLibelleInput" class="form-control" placeholder="Ex: Paiement facture Eneo boutique Ndokoti ou Achat tôles Alucam" required>
         </div>
 
         <div class="form-row" style="margin-top:10px;">
@@ -5616,19 +5613,26 @@
             </select>
           </div>
           <div>
-            <label class="form-label">Tiers (Bénéficiaire / Payeur) :</label>
-            <input type="text" id="accTiersInput" class="form-control" placeholder="Ex: ENEO, ALUCAM, Bailleur, Client X, Employée...">
+            <label class="form-label">Date de l'opération :</label>
+            <input type="date" id="accDateInput" class="form-control">
           </div>
+        </div>
+
+        <div class="form-group" id="accPartnerSelectWrap" style="margin-top:10px;">
+          <label class="form-label">Partenaire / Actionnaire associé (Super Admin uniquement — pour attribuer un apport ou remboursement) :</label>
+          <select id="accPartnerSelect" class="form-control">
+            <option value="">-- Aucun partenaire spécifique (opération courante) --</option>
+          </select>
         </div>
 
         <div class="form-row" style="margin-top:10px;">
           <div>
-            <label class="form-label">Référence Pièce / N° Reçu :</label>
-            <input type="text" id="accRefPieceInput" class="form-control" placeholder="Ex: Quittance N°042, Transac OM #98234, Facture N°...">
+            <label class="form-label">Tiers (Bénéficiaire / Payeur) :</label>
+            <input type="text" id="accTiersInput" class="form-control" placeholder="Ex: ENEO, ALUCAM, Bailleur, Client X, Employée...">
           </div>
           <div>
-            <label class="form-label">Date de l'opération :</label>
-            <input type="date" id="accDateInput" class="form-control">
+            <label class="form-label">Référence Pièce / N° Reçu :</label>
+            <input type="text" id="accRefPieceInput" class="form-control" placeholder="Ex: Quittance N°042, Transac OM #98234, Facture N°...">
           </div>
         </div>
 

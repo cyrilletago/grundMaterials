@@ -3457,7 +3457,8 @@ app.post('/api/sales/direct', (req, res) => {
     commercial_code,
     momo_phone,
     transaction_ref,
-    observations
+    observations,
+    date_operation
   } = req.body;
 
   if (!items || !items.length) {
@@ -3472,7 +3473,15 @@ app.post('/api/sales/direct', (req, res) => {
   const sales = DB.getSales();
   const exitOrders = DB.getExitOrders();
   const company = DB.getCompany();
-  const nowISO = new Date().toISOString();
+  const realNow = new Date();
+  const todayUtcYmd = realNow.toISOString().slice(0, 10);
+  const todayWatYmd = new Date(realNow.getTime() + 3600 * 1000).toISOString().slice(0, 10);
+  const rawDateOp = typeof date_operation === 'string' ? date_operation.trim() : '';
+  const hasValidDateOp = /^\d{4}-\d{2}-\d{2}$/.test(rawDateOp);
+  const isBackdatedSale = hasValidDateOp && rawDateOp !== todayUtcYmd && rawDateOp !== todayWatYmd;
+  const nowISO = isBackdatedSale
+    ? new Date(`${rawDateOp}T12:00:00.000Z`).toISOString()
+    : realNow.toISOString();
 
   // 1. Check articles existence, validate manual negotiated unit prices, and calculate stock split
   const tvaRatePct = company.tva_active ? (Number(company.tva_rate) || 19.25) : 0;
@@ -3696,7 +3705,7 @@ app.post('/api/sales/direct', (req, res) => {
   });
 
   // 6. Generate invoice & exit order
-  const year = new Date().getFullYear();
+  const year = new Date(nowISO).getFullYear();
   const invoiceNumber = generateUniqueInvoiceNumber(sales);
   const exitNumber = `BS-${year}-${String(exitOrders.length + 1).padStart(4, '0')}`;
   const pickupSecurityCode = Math.floor(100000 + Math.random() * 900000).toString();
@@ -3837,8 +3846,8 @@ app.post('/api/sales/direct', (req, res) => {
   DB.saveSales(sales);
   DB.saveExitOrders(exitOrders);
 
-  // Cash session tracking (only for immediately collected funds)
-  if (montantPayeImmediat > 0) {
+  // Cash session tracking (only for immediately collected funds of TODAY — never pollute today's cash register with backdated sales)
+  if (montantPayeImmediat > 0 && !isBackdatedSale) {
     const cashSessions = DB.getCashSessions();
     const activeSession = cashSessions.find(s => s.statut === 'OUVERTE');
     if (activeSession) {
@@ -3854,7 +3863,7 @@ app.post('/api/sales/direct', (req, res) => {
   DB.logAudit(
     authUser,
     isCredit ? "VENTE_CREDIT_BOUTIQUE" : "VENTE_DIRECTE_BOUTIQUE",
-    `Vente ${invoiceNumber} (${sale.type_vente}) : Total ${total_ttc.toLocaleString()} FCFA (Encaissé: ${montantPayeImmediat.toLocaleString()} F, Crédit: ${montantCredit.toLocaleString()} F). ` +
+    `Vente ${invoiceNumber} (${sale.type_vente})${isBackdatedSale ? ` [Date opération: ${rawDateOp}]` : ''} : Total ${total_ttc.toLocaleString()} FCFA (Encaissé: ${montantPayeImmediat.toLocaleString()} F, Crédit: ${montantCredit.toLocaleString()} F). ` +
     (total_a_commander > 0 ? `[Articles à commander: ${total_a_commander}]. ` : '') +
     (commercialData ? `[Apporteur: ${commercialData.commercial_name} - Commission: ${commercialData.montant_commission_fcfa.toLocaleString()} F]. ` : '') +
     `Client: ${sale.client.name}`,
