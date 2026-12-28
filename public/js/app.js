@@ -3622,7 +3622,10 @@ const accountingTableCtrl = createTableController({
           ${!isEntree && !isAnnule ? `- ${Number(e.montant).toLocaleString()} F` : '-'}
         </td>
         <td><small>${e.enregistre_par}</small></td>
-        <td><small>${e.reference_piece || '-'}</small></td>
+        <td>
+          <small>${e.reference_piece || '-'}</small>
+          ${e.receipt_photo_url ? (() => { window._receiptPhotosById = window._receiptPhotosById || {}; window._receiptPhotosById[e.id] = e.receipt_photo_url; return ` <button type="button" class="btn btn-xs btn-outline-primary" style="padding:1px 5px; font-size:10px;" onclick="openStoredReceiptPhoto('${escapeHtmlAttr(e.id)}', '${escapeHtmlAttr(e.libelle || e.numero_ecriture || 'Reçu')}')" title="Voir la photo du reçu"><i class="fa-solid fa-camera"></i></button>`; })() : ''}
+        </td>
         <td style="text-align:center;">
           ${!isAnnule ? `
             <button class="btn btn-sm btn-secondary" onclick="deleteAccountingEntry('${e.id}')" title="Annuler cette écriture">
@@ -10471,10 +10474,11 @@ async function loadDailyCash() {
 }
 
 function openExpenseModal() {
-  document.getElementById('expAmountInput').value = '';
-  document.getElementById('expBeneficiaryInput').value = '';
-  document.getElementById('expMotifInput').value = '';
-  document.getElementById('modalExpense').style.display = 'flex';
+  openUnifiedExpenseModal();
+}
+
+function openUnifiedExpenseModal() {
+  openNewAccountingEntryModal('SORTIE', { unifiedExpenseMode: true });
 }
 function closeExpenseModal() {
   document.getElementById('modalExpense').style.display = 'none';
@@ -11454,8 +11458,11 @@ function applySortiesCustomDates() {
 }
 
 async function loadExpensesTab() {
-  const btnAccOut = document.getElementById('btnNewAccountingOutflow');
-  if (btnAccOut) btnAccOut.style.display = hasPermission('accounting.view') ? 'inline-flex' : 'none';
+  const btnUnifExp = document.getElementById('btnNewUnifiedExpense');
+  if (btnUnifExp) {
+    const canAddExp = isDirectorOrHigherUser() || isPartnerOrHigherUser() || hasPermission('accounting.view') || hasPermission('caisse.manage') || hasPermission('pos.sell');
+    btnUnifExp.style.display = canAddExp ? 'inline-flex' : 'none';
+  }
 
   const search = document.getElementById('searchExpensesInput')?.value || '';
   const source = document.getElementById('filterExpSource')?.value || '';
@@ -11535,16 +11542,24 @@ function renderSortiesPage() {
       ? 'amber'
       : (it.source === 'COMMISSION' ? 'purple' : (it.source === 'DEPENSE_CAISSE' ? 'blue' : 'red'));
     const tiersHtml = it.supplier_id ? renderSupplierLink(it.supplier_id, it.tiers) : renderEntityTiersLink(it.tiers);
-    let actionHtml = '<span style="color:#94a3b8; font-size:11px;">—</span>';
+    let photoBtnHtml = '';
+    if (it.receipt_photo_url) {
+      window._receiptPhotosById = window._receiptPhotosById || {};
+      const pKey = it.entry_id || it.id;
+      window._receiptPhotosById[pKey] = it.receipt_photo_url;
+      photoBtnHtml = `<button type="button" class="btn btn-sm btn-outline-primary" style="padding:2px 6px; font-size:11px; margin-right:2px;" onclick="openStoredReceiptPhoto('${escapeHtmlAttr(pKey)}', '${escapeHtmlAttr(it.libelle || it.reference || 'Reçu')}')" title="Voir la photo du reçu"><i class="fa-solid fa-camera"></i></button>`;
+    }
+    let actionHtml = photoBtnHtml || '<span style="color:#94a3b8; font-size:11px;">—</span>';
     if (it.entry_id && isDirPlus) {
-      actionHtml = `<button type="button" class="btn btn-sm btn-secondary" style="padding:2px 6px; font-size:11px;" onclick="deleteAccountingEntry('${escapeHtmlAttr(it.entry_id)}')" title="Annuler cette écriture"><i class="fa-solid fa-ban text-danger"></i></button>`;
+      actionHtml = `${photoBtnHtml}<button type="button" class="btn btn-sm btn-secondary" style="padding:2px 6px; font-size:11px;" onclick="deleteAccountingEntry('${escapeHtmlAttr(it.entry_id)}')" title="Annuler cette écriture"><i class="fa-solid fa-ban text-danger"></i></button>`;
     } else if (it.cash_expense_id && isDirPlus) {
       actionHtml = `
-        <button type="button" class="btn btn-sm btn-outline-primary" style="padding:2px 6px; font-size:11px; margin-right:2px;" onclick="editDailyExpense('${escapeHtmlAttr(it.cash_expense_id)}')" title="Modifier cette dépense caisse"><i class="fa-solid fa-pen"></i></button>
-        <button type="button" class="btn btn-sm btn-outline-danger" style="padding:2px 6px; font-size:11px;" onclick="deleteDailyExpense('${escapeHtmlAttr(it.cash_expense_id)}')" title="Supprimer cette dépense caisse"><i class="fa-solid fa-trash"></i></button>
+        ${photoBtnHtml}
+        <button type="button" class="btn btn-sm btn-outline-primary" style="padding:2px 6px; font-size:11px; margin-right:2px;" onclick="editDailyExpense('${escapeHtmlAttr(it.cash_expense_id)}')" title="Modifier cette dépense"><i class="fa-solid fa-pen"></i></button>
+        <button type="button" class="btn btn-sm btn-outline-danger" style="padding:2px 6px; font-size:11px;" onclick="deleteDailyExpense('${escapeHtmlAttr(it.cash_expense_id)}')" title="Supprimer cette dépense"><i class="fa-solid fa-trash"></i></button>
       `;
     } else if (it.sale_id) {
-      actionHtml = `<button type="button" class="btn btn-sm btn-outline-primary" style="padding:2px 6px; font-size:11px;" onclick="navigateTo('sale-detail', { id: '${escapeHtmlAttr(it.sale_id)}' })" title="Ouvrir la vente liée"><i class="fa-solid fa-eye"></i></button>`;
+      actionHtml = `${photoBtnHtml}<button type="button" class="btn btn-sm btn-outline-primary" style="padding:2px 6px; font-size:11px;" onclick="navigateTo('sale-detail', { id: '${escapeHtmlAttr(it.sale_id)}' })" title="Ouvrir la vente liée"><i class="fa-solid fa-eye"></i></button>`;
     }
     return `
       <tr>
@@ -12546,8 +12561,93 @@ async function savePartnerShares() {
   }
 }
 
-function openNewAccountingEntryModal(defaultType = 'SORTIE') {
-  if (defaultType === 'ENTREE') {
+function openStoredReceiptPhoto(photoKey, title = 'Photo du reçu') {
+  const src = window._receiptPhotosById && window._receiptPhotosById[photoKey];
+  if (!src) return;
+  openProductPhotoLightbox(src, title);
+}
+
+async function handleAccReceiptPhotoSelected(inputEl) {
+  const file = inputEl && inputEl.files && inputEl.files[0];
+  if (!file) return;
+  const origKb = Math.max(1, Math.round(file.size / 1024));
+  const hint = document.getElementById('accReceiptPhotoSizeHint');
+  if (hint) hint.innerText = 'Compression en cours...';
+
+  try {
+    // Compression optimisée pour reçus (lisible jusqu'à 1200px, léger pour D1)
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Impossible de lire le fichier image.'));
+      reader.onload = (ev) => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('Format d\'image non reconnu.'));
+        img.onload = () => {
+          const maxDim = 1100;
+          let w = img.width, h = img.height;
+          if (w > maxDim || h > maxDim) {
+            if (w >= h) { h = Math.round((h * maxDim) / w); w = maxDim; }
+            else { w = Math.round((w * maxDim) / h); h = maxDim; }
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          let out = canvas.toDataURL('image/jpeg', 0.72);
+          if (out.length > 480000) out = canvas.toDataURL('image/jpeg', 0.52);
+          resolve(out);
+        };
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+
+    const finalKb = Math.max(1, Math.round((dataUrl.length * 0.75) / 1024));
+    const dataInput = document.getElementById('accReceiptPhotoData');
+    const prevWrap = document.getElementById('accReceiptPhotoPreviewWrap');
+    const prevImg = document.getElementById('accReceiptPhotoPreviewImg');
+    const clearBtn = document.getElementById('btnClearAccReceiptPhoto');
+    if (dataInput) dataInput.value = dataUrl;
+    if (prevImg) prevImg.src = dataUrl;
+    if (prevWrap) prevWrap.style.display = 'block';
+    if (clearBtn) clearBtn.style.display = 'inline-flex';
+    if (hint) hint.innerText = `✓ Photo prête (${origKb >= 1024 ? (origKb / 1024).toFixed(1) + ' Mo' : origKb + ' Ko'} → ${finalKb} Ko)`;
+  } catch (err) {
+    showAppToast('Erreur photo', err.message || 'Impossible de charger la photo du reçu.', 'error');
+    clearAccReceiptPhoto();
+  }
+}
+
+function clearAccReceiptPhoto() {
+  const dataInput = document.getElementById('accReceiptPhotoData');
+  const camInput = document.getElementById('accReceiptPhotoCamera');
+  const fileInput = document.getElementById('accReceiptPhotoFile');
+  const prevWrap = document.getElementById('accReceiptPhotoPreviewWrap');
+  const prevImg = document.getElementById('accReceiptPhotoPreviewImg');
+  const clearBtn = document.getElementById('btnClearAccReceiptPhoto');
+  const hint = document.getElementById('accReceiptPhotoSizeHint');
+  if (dataInput) dataInput.value = '';
+  if (camInput) camInput.value = '';
+  if (fileInput) fileInput.value = '';
+  if (prevImg) prevImg.src = '';
+  if (prevWrap) prevWrap.style.display = 'none';
+  if (clearBtn) clearBtn.style.display = 'none';
+  if (hint) hint.innerText = '';
+}
+
+let isUnifiedExpenseModalMode = false;
+
+function openNewAccountingEntryModal(defaultType = 'SORTIE', opts = {}) {
+  isUnifiedExpenseModalMode = Boolean(opts && opts.unifiedExpenseMode);
+  const canEnterIncome = isPartnerOrHigherUser() || hasPermission('accounting.view');
+  const radioRow = document.getElementById('accTypeRadioRow');
+  if (radioRow) {
+    radioRow.style.display = (isUnifiedExpenseModalMode || !canEnterIncome) ? 'none' : 'flex';
+  }
+  if (!isUnifiedExpenseModalMode && defaultType === 'ENTREE' && canEnterIncome) {
     document.getElementById('accTypeRadioEntree').checked = true;
   } else {
     document.getElementById('accTypeRadioSortie').checked = true;
@@ -12565,6 +12665,7 @@ function openNewAccountingEntryModal(defaultType = 'SORTIE') {
   document.getElementById('accRefPieceInput').value = '';
   document.getElementById('accDateInput').value = new Date().toISOString().slice(0, 10);
   document.getElementById('accNotesInput').value = '';
+  clearAccReceiptPhoto();
   updateAccEurConversion();
 
   document.getElementById('modalAccountingEntry').style.display = 'flex';
@@ -12597,9 +12698,9 @@ function onAccTypeChanged() {
       selCat.appendChild(opt);
     });
   } else {
-    modalTitle.innerHTML = `<i class="fa-solid fa-arrow-up text-danger"></i> Saisir une Dépense / Charge d'Exploitation`;
+    modalTitle.innerHTML = `<i class="fa-solid fa-receipt text-danger"></i> Nouvelle Dépense`;
     btnSubmit.className = 'btn btn-danger';
-    btnSubmit.innerHTML = `<i class="fa-solid fa-circle-check"></i> Enregistrer la Dépense / Charge`;
+    btnSubmit.innerHTML = `<i class="fa-solid fa-circle-check"></i> Enregistrer la Dépense`;
 
     const sortiesCategories = getAppReferentielList('accounting_expense_categories');
     sortiesCategories.forEach(c => {
@@ -12627,6 +12728,7 @@ async function submitAccountingEntry() {
   const refPiece = document.getElementById('accRefPieceInput').value.trim();
   const date = document.getElementById('accDateInput').value;
   const notes = document.getElementById('accNotesInput').value.trim();
+  const receiptPhoto = (document.getElementById('accReceiptPhotoData')?.value || '').trim();
 
   if (!libelle) {
     showAppToast("Libellé Requis", "Veuillez renseigner un libellé clair décrivant l'opération.", "warning");
@@ -12638,16 +12740,16 @@ async function submitAccountingEntry() {
   }
 
   showTransactionConfirmModal({
-    title: isEntree ? "Confirmation d'Entrée Comptable (Recette)" : "Confirmation de Sortie Comptable (Dépense)",
-    opBadge: isEntree ? "RECETTE / ENTRÉE TRÉSORERIE" : "DÉPENSE / SORTIE TRÉSORERIE",
+    title: isEntree ? "Confirmation d'Entrée Comptable (Recette)" : "Confirmation — Nouvelle Dépense",
+    opBadge: isEntree ? "RECETTE / ENTRÉE TRÉSORERIE" : "DÉPENSE COMPTABLE",
     amount: montant,
     details: [
-      { label: "Libellé de l'Écriture", value: `<strong>${libelle}</strong>`, fullWidth: true },
-      { label: "Compte de Trésorerie", value: `<span class="status-pill blue">${compte}</span>` },
-      { label: "Catégorie", value: categorie },
-      { label: "Tiers concerné", value: tiers || '-' },
-      { label: "Réf. Pièce Justificative", value: refPiece || '-' },
-      { label: "Sens Comptable", value: isEntree ? "+ Encaissement" : "- Décaissement", highlight: isEntree ? 'green' : 'red' }
+      { label: "Libellé", value: `<strong>${escapeDialogHtml(libelle)}</strong>`, fullWidth: true },
+      { label: "Compte / Moyen", value: `<span class="status-pill blue">${escapeDialogHtml(compte)}</span>` },
+      { label: "Catégorie", value: escapeDialogHtml(categorie) },
+      { label: "Tiers / Bénéficiaire", value: escapeDialogHtml(tiers || '-') },
+      { label: "Réf. / Justificatif", value: `${escapeDialogHtml(refPiece || '-')}${receiptPhoto ? ' • 📷 Photo jointe' : ''}` },
+      { label: "Imputation", value: isEntree ? "+ Recette comptable" : "Comptabilité (non déduite de la caisse)", highlight: isEntree ? 'green' : 'red' }
     ],
     onConfirm: async () => {
       const payload = {
@@ -12660,22 +12762,24 @@ async function submitAccountingEntry() {
         tiers,
         reference_piece: refPiece,
         date,
-        notes
+        notes,
+        receipt_photo_url: receiptPhoto
       };
 
       const res = await api('/api/accounting/entries', 'POST', payload);
       if (res.success && res.entry) {
+        clearAccReceiptPhoto();
         closeAccountingModal();
         FormDraftManager.clear('accounting_entry');
         await refreshFinanceViews();
         showAppToast(
-          "Écriture Comptable Validée",
-          `Écriture ${res.entry.numero_ecriture} enregistrée (${libelle} : ${montant.toLocaleString()} FCFA).`,
+          isEntree ? "Recette enregistrée" : "Dépense enregistrée",
+          `${res.entry.numero_ecriture} — ${libelle} (${montant.toLocaleString()} FCFA)${receiptPhoto ? ' avec photo du reçu' : ''}.`,
           "success",
           4000
         );
       } else {
-        showAppToast("Erreur", res.message || "Erreur lors de l'enregistrement de l'écriture.", "error");
+        showAppToast("Erreur", res.message || "Erreur lors de l'enregistrement.", "error");
       }
     }
   });

@@ -7377,6 +7377,7 @@ app.get('/api/cashflow/sorties', (req, res) => {
       mode_label: e.compte_label || formatCashflowModeLabel(modeNorm),
       montant: amt,
       user_name: e.enregistre_par || 'Direction',
+      receipt_photo_url: e.receipt_photo_url || '',
       can_cancel_entry: true
     });
   });
@@ -8473,9 +8474,6 @@ app.get('/api/accounting/summary', (req, res) => {
 
 app.post('/api/accounting/entries', (req, res) => {
   const authUser = getAuthUser(req);
-  if (!isPartnerOrHigher(authUser) && !userHasPermission(authUser, 'accounting.view')) {
-    return res.status(403).json({ success: false, message: "Accès non autorisé pour enregistrer une écriture comptable." });
-  }
   const {
     type,
     libelle,
@@ -8487,8 +8485,11 @@ app.post('/api/accounting/entries', (req, res) => {
     date,
     notes,
     financement_mode,
-    partner_id
+    partner_id,
+    receipt_photo_url
   } = req.body;
+
+  const normalizedType = (type || 'SORTIE').toUpperCase() === 'ENTREE' ? 'ENTREE' : 'SORTIE';
 
   // VERROUILLAGE STRICT : Seul le Super Admin peut enregistrer un montant/contribution partenaire
   const isPartnerMoneyEntry = Boolean(
@@ -8504,6 +8505,21 @@ app.post('/api/accounting/entries', (req, res) => {
     });
   }
 
+  // Droits d'accès :
+  // - Dépense courante (SORTIE non-partenaire) : formulaire unifié accessible à toute l'équipe boutique (employé, directeur, partenaire, admin)
+  // - Entrée comptable (recette manuelle) : réservée aux rôles avec droit Comptabilité / Partenaire+
+  if (normalizedType === 'ENTREE') {
+    if (!isPartnerOrHigher(authUser) && !userHasPermission(authUser, 'accounting.view')) {
+      return res.status(403).json({ success: false, message: "Accès non autorisé pour enregistrer une recette comptable." });
+    }
+  } else {
+    const canRecordExpense = isDirectorOrHigher(authUser) || isPartnerOrHigher(authUser) ||
+      userHasPermission(authUser, 'accounting.view') || userHasPermission(authUser, 'caisse.manage') || userHasPermission(authUser, 'pos.sell');
+    if (!canRecordExpense) {
+      return res.status(403).json({ success: false, message: "Accès non autorisé pour enregistrer une dépense." });
+    }
+  }
+
   if (!libelle || !libelle.trim()) {
     return res.status(400).json({ success: false, message: "Le libellé de l'opération est obligatoire." });
   }
@@ -8513,7 +8529,16 @@ app.post('/api/accounting/entries', (req, res) => {
     return res.status(400).json({ success: false, message: "Le montant doit être un nombre positif supérieur à zéro." });
   }
 
-  const normalizedType = (type || 'SORTIE').toUpperCase() === 'ENTREE' ? 'ENTREE' : 'SORTIE';
+  let cleanReceiptPhoto = '';
+  if (receipt_photo_url && typeof receipt_photo_url === 'string') {
+    const trimmed = receipt_photo_url.trim();
+    if (trimmed.startsWith('data:image/') && trimmed.length <= 600000) {
+      cleanReceiptPhoto = trimmed;
+    } else if (trimmed.length > 600000) {
+      return res.status(400).json({ success: false, message: "La photo du reçu est trop lourde. Veuillez réessayer." });
+    }
+  }
+
   const entries = DB.getAccountingEntries();
   const company = DB.getCompany();
   const year = new Date().getFullYear();
@@ -8551,6 +8576,7 @@ app.post('/api/accounting/entries', (req, res) => {
     categorie_label: CATEGORIE_LABELS[categorie] || categorie || 'Divers',
     tiers: tiers ? tiers.trim() : "",
     reference_piece: reference_piece ? reference_piece.trim() : "",
+    receipt_photo_url: cleanReceiptPhoto,
     enregistre_par: authUser ? authUser.name : "Employée Boutique",
     statut: "VALIDE",
     financement_mode: financement_mode || (String(effectiveCompte).startsWith('cca_') ? 'FONDS_PROPRES_ASSOCIE' : 'TRESORERIE_SOCIETE'),
@@ -8561,17 +8587,10 @@ app.post('/api/accounting/entries', (req, res) => {
   entries.push(newEntry);
   DB.saveAccountingEntries(entries);
 
-  // Synchronisation avec session de caisse si paiement en espèces boutique
-  if (normalizedType === 'SORTIE' && effectiveCompte === 'caisse_especes') {
-    const cashSessions = DB.getCashSessions();
-    const activeSession = cashSessions.find(s => s.statut === 'OUVERTE');
-    if (activeSession) {
-      activeSession.total_depenses += montantNum;
-      DB.saveCashSessions(cashSessions);
-    }
-  }
+  // Note métier : les dépenses enregistrées ici sont comptabilisées dans Sorties & Comptabilité
+  // sans être déduites automatiquement du tiroir-caisse journalier.
 
-  const auditDetails = `Écriture ${numEcriture} [${normalizedType}] : ${libelle} - ${montantNum.toLocaleString()} FCFA (${COMPTE_LABELS[effectiveCompte] || effectiveCompte}). Financement: ${newEntry.financement_mode}${effectivePartnerId ? ` (Associé: ${effectivePartnerId})` : ''}. Tiers: ${tiers || 'N/A'}.`;
+  const auditDetails = `Écriture ${numEcriture} [${normalizedType}] : ${libelle} - ${montantNum.toLocaleString()} FCFA (${COMPTE_LABELS[effectiveCompte] || effectiveCompte}). Financement: ${newEntry.financement_mode}${effectivePartnerId ? ` (Associé: ${effectivePartnerId})` : ''}${cleanReceiptPhoto ? ' [Photo reçu jointe]' : ''}. Tiers: ${tiers || 'N/A'}.`;
   DB.logAudit(
     authUser,
     normalizedType === 'ENTREE' ? 'ENTREE_COMPTABLE' : 'SORTIE_COMPTABLE',

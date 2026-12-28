@@ -2028,8 +2028,8 @@
           <button class="btn btn-sm btn-outline-primary" onclick="openFeatureGuideModal('caisse')" title="Comprendre le fonctionnement de la caisse">
             <i class="fa-solid fa-circle-question"></i> Guide & Explication
           </button>
-          <button class="btn btn-warning" onclick="openExpenseModal()">
-            <i class="fa-solid fa-minus-circle"></i> Petite Dépense (Dockers / Carburant)
+          <button class="btn btn-warning" onclick="openUnifiedExpenseModal()">
+            <i class="fa-solid fa-plus-circle"></i> + Nouvelle Dépense
           </button>
           <button class="btn btn-danger" onclick="openCloseCashModal()">
             <i class="fa-solid fa-lock"></i> Clôture Caisse & Billetage FCFA
@@ -2155,14 +2155,14 @@
           </div>
         </div>
 
-        <div class="shortcut-action-card red" onclick="openExpenseModal()" title="Enregistrer une sortie d'argent pour dockers, transport ou carburant">
+        <div class="shortcut-action-card red" onclick="openUnifiedExpenseModal()" title="Enregistrer une nouvelle dépense (comptabilité & justificatif photo)">
           <div class="shortcut-icon"><i class="fa-solid fa-minus-circle"></i></div>
           <div class="shortcut-body">
             <div class="shortcut-header-row">
-              <span class="shortcut-title">Petite Dépense</span>
+              <span class="shortcut-title">Nouvelle Dépense</span>
               <span class="shortcut-badge">SORTIE</span>
             </div>
-            <div class="shortcut-desc">Dockers, taxi, carburant</div>
+            <div class="shortcut-desc">Frais, dockers, carburant, reçu photo</div>
           </div>
         </div>
 
@@ -3742,11 +3742,8 @@
           <button type="button" class="btn btn-outline-secondary btn-sm" onclick="switchTab('tab-entrees')" title="Basculer vers la page Entrées">
             <i class="fa-solid fa-arrow-trend-up text-success"></i> Voir les Entrées
           </button>
-          <button type="button" class="btn btn-warning btn-sm" onclick="openExpenseModal()" title="Enregistrer une petite dépense de caisse (dockers, carburant, transport...)">
-            <i class="fa-solid fa-coins"></i> + Dépense Caisse
-          </button>
-          <button type="button" id="btnNewAccountingOutflow" class="btn btn-danger" onclick="openNewAccountingEntryModal('SORTIE')">
-            <i class="fa-solid fa-minus-circle"></i> + Charge / Sortie
+          <button type="button" id="btnNewUnifiedExpense" class="btn btn-danger" onclick="openUnifiedExpenseModal()" title="Enregistrer une dépense avec justificatif photo (comptabilité)">
+            <i class="fa-solid fa-plus-circle"></i> + Nouvelle Dépense
           </button>
           <button type="button" class="btn btn-secondary" onclick="exportData('sorties')" title="Exporter les sorties en Excel">
             <i class="fa-solid fa-file-excel text-success"></i> Export Excel
@@ -5570,8 +5567,8 @@
       </div>
       <div class="modal-body">
         
-        <!-- Sélecteur Type de Flux : Entrée vs Sortie -->
-        <div style="display:flex; gap:12px; margin-bottom:14px;">
+        <!-- Sélecteur Type de Flux : Entrée vs Sortie (masqué en mode + Nouvelle Dépense) -->
+        <div id="accTypeRadioRow" style="display:flex; gap:12px; margin-bottom:14px;">
           <label style="flex:1; cursor:pointer; padding:10px; border-radius:6px; border:2px solid #22c55e; background:#f0fdf4; display:flex; align-items:center; gap:8px;">
             <input type="radio" name="accTypeRadio" value="ENTREE" id="accTypeRadioEntree" onchange="onAccTypeChanged()">
             <strong style="color:#166534;"><i class="fa-solid fa-arrow-down"></i> Entrée de Fonds (+) (Recette / Apport)</strong>
@@ -5638,6 +5635,31 @@
         <div class="form-group" style="margin-top:10px;">
           <label class="form-label">Notes complémentaires / Justification :</label>
           <textarea id="accNotesInput" class="form-control" rows="2" placeholder="Détails supplémentaires ou justification de la dépense..."></textarea>
+        </div>
+
+        <!-- Photo du reçu / justificatif (appareil photo ou fichier, compressé automatiquement) -->
+        <div class="form-group" style="margin-top:10px; padding:10px 12px; background:#f8fafc; border:1px dashed #cbd5e1; border-radius:8px;">
+          <label class="form-label" style="margin-bottom:6px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px;">
+            <span><i class="fa-solid fa-camera" style="color:#475569;"></i> Photo du reçu / justificatif (optionnel)</span>
+            <span id="accReceiptPhotoSizeHint" style="font-size:11px; color:#64748b; font-weight:500;"></span>
+          </label>
+          <input type="hidden" id="accReceiptPhotoData" value="">
+          <input type="file" id="accReceiptPhotoCamera" accept="image/*" capture="environment" style="display:none;" onchange="handleAccReceiptPhotoSelected(this)">
+          <input type="file" id="accReceiptPhotoFile" accept="image/*" style="display:none;" onchange="handleAccReceiptPhotoSelected(this)">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm btn-outline-primary" onclick="document.getElementById('accReceiptPhotoCamera').click()">
+              <i class="fa-solid fa-camera"></i> Prendre une photo
+            </button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" onclick="document.getElementById('accReceiptPhotoFile').click()">
+              <i class="fa-regular fa-image"></i> Choisir un fichier
+            </button>
+            <button type="button" id="btnClearAccReceiptPhoto" class="btn btn-sm btn-outline-danger" style="display:none;" onclick="clearAccReceiptPhoto()">
+              <i class="fa-solid fa-trash"></i> Retirer
+            </button>
+          </div>
+          <div id="accReceiptPhotoPreviewWrap" style="display:none; margin-top:8px;">
+            <img id="accReceiptPhotoPreviewImg" src="" alt="Aperçu du reçu" style="max-height:130px; max-width:100%; border-radius:8px; border:1px solid #cbd5e1; cursor:zoom-in; object-fit:contain;" onclick="openProductPhotoLightbox(this.src, 'Photo du reçu / justificatif')" title="Cliquer pour agrandir">
+          </div>
         </div>
 
       </div>
