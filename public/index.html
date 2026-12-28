@@ -484,8 +484,6 @@
     </nav>
 
     <div class="sidebar-footer">
-      <div id="sidebarFooterCompany">GRUND MATERIALS • Douala</div>
-      <div style="font-size:10px; opacity:0.8; margin-top:2px; margin-bottom:10px;">Carreaux & Tôles Bac Alu</div>
       <button type="button" id="btnPwaInstallSidebar" class="sidebar-pwa-install-btn" onclick="triggerPwaInstall()" title="Installer GRUND MATERIALS sur votre téléphone ou ordinateur (application PWA)">
         <i class="fa-solid fa-download"></i>
         <span>Télécharger l'application</span>
@@ -571,10 +569,14 @@
               <i class="fa-regular fa-id-card text-primary"></i>
               <span>Ma fiche &amp; parrainage</span>
             </button>
-            <button class="popover-action-btn" onclick="openProfileEditModal()" style="margin-bottom:8px;">
+            <button class="popover-action-btn" onclick="openProfileEditModal()" style="margin-bottom:6px;">
               <i class="fa-solid fa-pen-to-square text-primary"></i>
               <span>Modifier mon profil & mot de passe</span>
             </button>
+            <a href="/docs/reglement-interieur-grund-materials.pdf" target="_blank" rel="noopener" class="popover-action-btn" style="margin-bottom:8px; text-decoration:none; color:inherit;" onclick="const p=document.getElementById('profileDropdownPopover'); if(p) p.style.display='none';">
+              <i class="fa-solid fa-file-contract" style="color:#334155;"></i>
+              <span>Règlement intérieur (PDF)</span>
+            </a>
 
             <!-- Aperçu par Rôle : STRICTEMENT RÉSERVÉ AU SUPER ADMIN (maintient son compte et rôle principal) -->
             <div id="popoverSwitchProfileSection" style="display:none;">
@@ -6919,6 +6921,20 @@
           <div id="commercialProfileDetails" style="display:none; background:#f0f9ff; border:1px solid #bae6fd; border-radius:8px; padding:10px; margin-bottom:6px;">
             <div style="font-size:11px; font-weight:700; color:#0369a1; text-transform:uppercase;">Code Parrainage Commercial :</div>
             <div style="font-size:15px; font-weight:900; color:#0284c7; font-family:monospace; margin-top:3px;" id="profileCodePromoDisplay">---</div>
+          </div>
+          <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:9px 11px; margin-top:10px; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+            <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+              <i class="fa-solid fa-file-pdf" style="color:#1e293b; font-size:15px;"></i>
+              <div style="font-size:12px; font-weight:700; color:#0f172a;">Règlement intérieur officiel</div>
+            </div>
+            <div style="display:flex; gap:6px;">
+              <a href="/docs/reglement-interieur-grund-materials.pdf" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary" style="font-size:11px; padding:3px 9px; text-decoration:none;">
+                <i class="fa-regular fa-eye"></i> Lire
+              </a>
+              <a href="/docs/reglement-interieur-grund-materials.pdf" download="Règlement Intérieur - GRUND MATERIALS.pdf" class="btn btn-sm btn-outline-primary" style="font-size:11px; padding:3px 9px; text-decoration:none;">
+                <i class="fa-solid fa-download"></i> PDF
+              </a>
+            </div>
           </div>
         </form>
       </div>

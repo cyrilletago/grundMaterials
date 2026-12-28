@@ -4255,9 +4255,6 @@ function applyCompanyBranding(comp) {
   const elSidebarName = document.getElementById('sidebarCompanyName');
   if (elSidebarName) elSidebarName.innerText = companyName;
 
-  const elFooterCompany = document.getElementById('sidebarFooterCompany');
-  if (elFooterCompany) elFooterCompany.innerText = `${companyName} • Douala`;
-
   const elShowroomPhone = document.getElementById('cardShowroomPhone');
   if (elShowroomPhone && comp.phone) elShowroomPhone.innerText = comp.phone.split('/')[0].trim();
 
