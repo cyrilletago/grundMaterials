@@ -11727,100 +11727,100 @@ async function loadPartnersAccounting() {
     const diffColor = diffPct > 0 ? '#166534' : (diffPct < 0 ? '#92400e' : '#374151');
 
     return `
-      <div class="card" style="padding:18px; border-radius:16px; border:1px solid #f3f4f6; border-top:4px solid ${cardBorder}; background:#ffffff; box-shadow:0 10px 15px -3px rgba(0,0,0,0.08), 0 4px 6px -4px rgba(0,0,0,0.05);">
-        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom:12px;">
+      <div class="card" style="padding:11px 13px; border-radius:10px; border:1px solid #e2e8f0; border-top:3px solid ${cardBorder}; background:#ffffff; box-shadow:0 1px 4px rgba(15,23,42,0.05);">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:6px; margin-bottom:7px;">
           <div style="min-width:0;">
-            <div style="font-weight:800; font-size:15px; color:#1f2937; display:flex; align-items:center; gap:7px; flex-wrap:wrap;">
-              <i class="fa-solid fa-handshake" style="color:${cardBorder};"></i>
+            <div style="font-weight:800; font-size:13.5px; color:#1f2937; display:flex; align-items:center; gap:6px; flex-wrap:wrap; line-height:1.2;">
+              <i class="fa-solid fa-handshake" style="color:${cardBorder}; font-size:12px;"></i>
               <span>${p.name}</span>
             </div>
-            <div style="font-size:11.5px; color:#6b7280; margin-top:2px;">
+            <div style="font-size:11px; color:#6b7280; margin-top:1px;">
               ${p.role || 'Partenaire / Actionnaire'}${p.phone ? ' • ' + p.phone : ''}
             </div>
-            <div style="margin-top:5px; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+            <div style="margin-top:4px; display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
               ${p.linked_user ? `
-                <a href="/utilisateur/${encodeURIComponent(p.linked_user.id)}" class="status-pill blue" style="font-size:10px; padding:2px 8px; text-decoration:none;" onclick="event.preventDefault(); navigateTo('user-detail', { id: '${escapeHtmlAttr(p.linked_user.id)}' });" title="Ouvrir la fiche profil & parrainage">
+                <a href="/utilisateur/${encodeURIComponent(p.linked_user.id)}" class="status-pill blue" style="font-size:9.5px; padding:1px 7px; text-decoration:none;" onclick="event.preventDefault(); navigateTo('user-detail', { id: '${escapeHtmlAttr(p.linked_user.id)}' });" title="Ouvrir la fiche profil & parrainage">
                   <i class="fa-solid fa-key"></i> ${escapeDialogHtml(p.linked_user.username)} (${(p.linked_user.roles || [p.linked_user.role]).map(r => getRoleDisplayMeta(r).shortTag).join(' + ')})
                 </a>
               ` : `
-                <span class="status-pill gray" style="font-size:10px; padding:2px 8px;">
+                <span class="status-pill gray" style="font-size:9.5px; padding:1px 7px;">
                   <i class="fa-solid fa-user-slash"></i> Sans compte d'accès
                 </span>
               `}
               ${p.code_promo ? `
-                <code style="font-size:10.5px; background:#f1f5f9; color:#0f172a; padding:2px 6px; border-radius:4px; font-weight:700; cursor:pointer;" onclick="copyPromoCodeText('${escapeHtmlAttr(p.code_promo)}')" title="Cliquer pour copier le code parrainage">${escapeDialogHtml(p.code_promo)}</code>
+                <code style="font-size:10px; background:#f1f5f9; color:#0f172a; padding:1px 5px; border-radius:4px; font-weight:700; cursor:pointer;" onclick="copyPromoCodeText('${escapeHtmlAttr(p.code_promo)}')" title="Cliquer pour copier le code parrainage">${escapeDialogHtml(p.code_promo)}</code>
               ` : ''}
             </div>
           </div>
-          <div style="display:flex; align-items:center; gap:5px; flex-shrink:0;">
+          <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
             ${isSuperAdmin ? `
-              <button type="button" class="btn btn-sm btn-outline-primary" style="padding:4px 9px; font-size:11px; border-radius:8px;" onclick="openAddPartnerModal('${p.id}')" title="Modifier l'actionnaire, son % final ou son compte lié (Super Admin)">
+              <button type="button" class="btn btn-sm btn-outline-primary" style="padding:3px 7px; font-size:10.5px; border-radius:6px;" onclick="openAddPartnerModal('${p.id}')" title="Modifier l'actionnaire, son % final ou son compte lié (Super Admin)">
                 <i class="fa-solid fa-pen"></i>
               </button>
-              <button type="button" class="btn btn-sm btn-danger" style="padding:4px 9px; font-size:11px; border-radius:8px;" onclick="deletePartner('${p.id}', '${String(p.name || '').replace(/'/g, "\\'")}')" title="Supprimer cet actionnaire (aucun compte utilisateur supprimé)">
+              <button type="button" class="btn btn-sm btn-danger" style="padding:3px 7px; font-size:10.5px; border-radius:6px;" onclick="deletePartner('${p.id}', '${String(p.name || '').replace(/'/g, "\\'")}')" title="Supprimer cet actionnaire (aucun compte utilisateur supprimé)">
                 <i class="fa-solid fa-trash"></i>
               </button>
             ` : ''}
           </div>
         </div>
 
-        <!-- DISTINCTION VISUELLE DES 2 POURCENTAGES (Pastel LanguageFlow) -->
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:10px;">
-          <div style="background:#dbeafe; padding:10px 12px; border-radius:12px;">
-            <div style="font-size:10.5px; font-weight:700; color:#2563eb;">
+        <!-- DISTINCTION VISUELLE DES 2 POURCENTAGES -->
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:6px;">
+          <div style="background:#dbeafe; padding:6px 9px; border-radius:8px;">
+            <div style="font-size:10px; font-weight:700; color:#2563eb; line-height:1.2;">
               <i class="fa-solid fa-coins"></i> % Argent Donné
             </div>
-            <div style="font-size:20px; font-weight:800; color:#1e40af; margin-top:2px;">
+            <div style="font-size:16px; font-weight:800; color:#1e40af; line-height:1.15; margin-top:1px;">
               ${contribPct}%
             </div>
-            <div style="font-size:10px; color:#1d4ed8;">Calculé sur l'apport réel</div>
+            <div style="font-size:9.5px; color:#1d4ed8;">Sur l'apport réel</div>
           </div>
-          <div style="background:#f3e8ff; padding:10px 12px; border-radius:12px;">
-            <div style="font-size:10.5px; font-weight:700; color:#9333ea;">
+          <div style="background:#f3e8ff; padding:6px 9px; border-radius:8px;">
+            <div style="font-size:10px; font-weight:700; color:#9333ea; line-height:1.2;">
               <i class="fa-solid fa-scale-balanced"></i> % Final Attribué
             </div>
-            <div style="font-size:20px; font-weight:800; color:#6b21a8; margin-top:2px;">
+            <div style="font-size:16px; font-weight:800; color:#6b21a8; line-height:1.15; margin-top:1px;">
               ${finalPct}%
             </div>
-            <div style="font-size:10px; color:#7e22ce;">Droits finaux (actionnariat)</div>
+            <div style="font-size:9.5px; color:#7e22ce;">Droits finaux</div>
           </div>
         </div>
 
         <!-- Écart / Bonus Droits / Travail -->
-        <div style="background:${diffBg}; color:${diffColor}; padding:6px 10px; border-radius:6px; font-size:11px; margin-bottom:8px; display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
-          <span><strong>Écart Droits / Travail :</strong> ${diffSign}</span>
-          ${p.motif_ajustement ? `<span style="font-style:italic;">« ${p.motif_ajustement} »</span>` : `<span style="opacity:0.8;">${diffPct !== 0 ? 'Droits ajustés par le Super Admin' : 'Proportionnel au montant donné'}</span>`}
+        <div style="background:${diffBg}; color:${diffColor}; padding:4px 8px; border-radius:6px; font-size:10.5px; margin-bottom:6px; display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+          <span><strong>Écart Droits :</strong> ${diffSign}</span>
+          ${p.motif_ajustement ? `<span style="font-style:italic;">« ${p.motif_ajustement} »</span>` : `<span style="opacity:0.8;">${diffPct !== 0 ? 'Ajusté Super Admin' : 'Proportionnel'}</span>`}
         </div>
 
         <!-- Montant Total Contribué -->
-        <div style="background:#f8fafc; border:1px solid #e2e8f0; padding:8px 10px; border-radius:6px; margin-bottom:8px;">
+        <div style="background:#f8fafc; border:1px solid #e2e8f0; padding:5px 8px; border-radius:6px; margin-bottom:6px;">
           <div style="display:flex; justify-content:space-between; align-items:center;">
-            <span style="font-size:11px; font-weight:700; color:#334155;">Montant Total Contribué :</span>
-            <span style="font-size:14px; font-weight:900; color:#0b2545;">${Number(p.total_contribue_fcfa || 0).toLocaleString()} FCFA</span>
+            <span style="font-size:10.5px; font-weight:700; color:#334155;">Total Contribué :</span>
+            <span style="font-size:13px; font-weight:900; color:#0b2545;">${Number(p.total_contribue_fcfa || 0).toLocaleString()} FCFA</span>
           </div>
-          <div style="display:flex; justify-content:space-between; align-items:center; font-size:10.5px; color:#64748b; margin-top:2px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; font-size:10px; color:#64748b; margin-top:1px;">
             <span>Apports: <strong>${Number(p.total_apports_cca_fcfa || 0).toLocaleString()} F</strong> • Dépenses: <strong>${Number(p.total_depenses_directes_fcfa || 0).toLocaleString()} F</strong></span>
           </div>
         </div>
 
-        <div style="background:#f0fdf4; border:1px solid #bbf7d0; padding:7px 10px; border-radius:6px; margin-bottom:10px; display:flex; justify-content:space-between; align-items:center;">
-          <span style="font-size:11px; font-weight:700; color:#166534;">Solde Net CCA (dû) :</span>
-          <span style="font-size:12.5px; font-weight:800; color:#15803d;">
+        <div style="background:#f0fdf4; border:1px solid #bbf7d0; padding:5px 8px; border-radius:6px; margin-bottom:7px; display:flex; justify-content:space-between; align-items:center;">
+          <span style="font-size:10.5px; font-weight:700; color:#166534;">Solde Net CCA (dû) :</span>
+          <span style="font-size:12px; font-weight:800; color:#15803d;">
             ${Number(p.solde_cca_fcfa || 0).toLocaleString()} FCFA
           </span>
         </div>
 
-        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+        <div style="display:flex; gap:5px; flex-wrap:wrap;">
           ${isSuperAdmin ? `
-            <button class="btn btn-sm btn-success" style="flex:1; font-size:11px; padding:5px 8px;" onclick="openPartnerExpenseModal('${p.id}', 'APPORT_CASH')">
+            <button class="btn btn-sm btn-success" style="flex:1; font-size:10.5px; padding:4px 7px;" onclick="openPartnerExpenseModal('${p.id}', 'APPORT_CASH')">
               <i class="fa-solid fa-plus"></i> Contribution
             </button>
-            <button class="btn btn-sm btn-primary" style="flex:1; font-size:11px; padding:5px 8px;" onclick="openPartnerExpenseModal('${p.id}', 'DEPENSE_DIRECTE')">
+            <button class="btn btn-sm btn-primary" style="flex:1; font-size:10.5px; padding:4px 7px;" onclick="openPartnerExpenseModal('${p.id}', 'DEPENSE_DIRECTE')">
               <i class="fa-solid fa-receipt"></i> Dépense
             </button>
           ` : ''}
-          <button class="btn btn-sm btn-secondary" style="${isSuperAdmin ? '' : 'width:100%;'} font-size:11px; padding:5px 8px;" onclick="openPartnerHistoryPanel('${p.id}')" title="Voir tout l'historique détaillé de ce partenaire">
-            <i class="fa-solid fa-list"></i> Suivi & Historique (${p.entries_count || 0})
+          <button class="btn btn-sm btn-secondary" style="${isSuperAdmin ? '' : 'width:100%;'} font-size:10.5px; padding:4px 7px;" onclick="openPartnerHistoryPanel('${p.id}')" title="Voir tout l'historique détaillé de ce partenaire">
+            <i class="fa-solid fa-list"></i> Suivi (${p.entries_count || 0})
           </button>
         </div>
       </div>
