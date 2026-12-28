@@ -4136,7 +4136,12 @@ function switchTab(tabId, preserveSubView = false) {
     if (typeof initPosCartSessionsIfNeeded === 'function') initPosCartSessionsIfNeeded();
   }
   if (tabId === 'tab-orders') loadSupplierOrders();
-  if (tabId === 'tab-commerciaux') loadCommerciaux();
+  if (tabId === 'tab-commerciaux') {
+    if (!preserveSubView && typeof showCommerciauxGlobalList === 'function') {
+      showCommerciauxGlobalList();
+    }
+    loadCommerciaux();
+  }
   if (tabId === 'tab-quotes') loadQuotes();
   if (tabId === 'tab-whatsapp') refreshWhatsappHub();
   if (tabId === 'tab-stock') {
@@ -4163,7 +4168,22 @@ function switchTab(tabId, preserveSubView = false) {
   }
   if (tabId === 'tab-stock-history') loadStockMovements();
   if (tabId === 'tab-caisse') loadDailyCash();
-  if (tabId === 'tab-partners') { loadClients(); loadClientCredits(); }
+  if (tabId === 'tab-partners') {
+    if (!preserveSubView) {
+      const listHeader = document.getElementById('partnersListScreenHeader');
+      const subtabsBar = document.getElementById('partnersSubtabsBar');
+      const detailView = document.getElementById('viewPartnersClientDetail');
+      if (detailView && detailView.style.display !== 'none') {
+        detailView.style.display = 'none';
+        if (listHeader) listHeader.style.display = 'flex';
+        if (subtabsBar) subtabsBar.style.display = 'flex';
+        const cliView = document.getElementById('viewPartnersClients');
+        if (cliView) cliView.style.display = 'block';
+      }
+    }
+    loadClients();
+    loadClientCredits();
+  }
   if (tabId === 'tab-suppliers') {
     if (!preserveSubView) {
       const supHeader = document.getElementById('suppliersListScreenHeader');
@@ -4215,7 +4235,7 @@ function switchTab(tabId, preserveSubView = false) {
     'tab-settings-permissions': '/parametres-droits'
   };
   const targetPath = routeAliases[tabId] || ('/' + tabId);
-  if (!isRestoringFromPopState && !isDetailPath(window.location.pathname) && window.location.pathname !== targetPath) {
+  if (!isRestoringFromPopState && !preserveSubView && window.location.pathname !== targetPath) {
     pushAppPath(targetPath);
   }
 }
@@ -5874,14 +5894,14 @@ function handleAppRouting() {
       break;
 
     case 'credits':
-      switchTab('tab-partners');
-      switchPartnersSubtab('credits');
+      switchTab('tab-partners', true);
+      switchPartnersSubtab('credits', false);
       break;
 
     case 'layaways':
     case 'mensualites':
-      switchTab('tab-partners');
-      switchPartnersSubtab('layaways');
+      switchTab('tab-partners', true);
+      switchPartnersSubtab('layaways', false);
       break;
 
     case 'fournisseurs':
@@ -15365,8 +15385,8 @@ function openCommercialDetailPage(commId, pushHash = true) {
 
   activeDetailCommercialId = c.id;
 
-  // S'assurer qu'on est sur l'écran tab-commerciaux
-  switchTab('tab-commerciaux');
+  // S'assurer qu'on est sur l'écran tab-commerciaux sans écraser l'URL de la fiche détail
+  switchTab('tab-commerciaux', true);
 
   // Masquer la vue liste / kpis globaux
   const globalHeader = document.getElementById('commerciauxGlobalHeader');
@@ -15511,8 +15531,8 @@ function openClientDetailPage(clientId, pushHash = true) {
 
   activeDetailClientId = client.id;
 
-  // Basculer sur l'écran tab-partners
-  switchTab('tab-partners');
+  // Basculer sur l'écran tab-partners sans écraser l'URL de la fiche client
+  switchTab('tab-partners', true);
 
   // Masquer l'en-tête et les sous-onglets génériques (Crédits Clients / Mensualités) pour garder la fiche individuelle 100% épurée
   const listHeader = document.getElementById('partnersListScreenHeader');
@@ -16302,7 +16322,7 @@ async function loadClientCredits() {
   }
 }
 
-function switchPartnersSubtab(subtab) {
+function switchPartnersSubtab(subtab, pushUrl = true) {
   if (subtab === 'suppliers') {
     switchTab('tab-suppliers');
     return;
@@ -16338,14 +16358,17 @@ function switchPartnersSubtab(subtab) {
   if (subtab === 'clients') {
     document.getElementById('viewPartnersClients').style.display = 'block';
     document.getElementById('btnSubtabClients').classList.replace('btn-outline-primary', 'btn-primary');
+    if (pushUrl) pushAppPath('/clients');
   } else if (subtab === 'credits') {
     document.getElementById('viewPartnersCredits').style.display = 'block';
     document.getElementById('btnSubtabCredits').classList.replace('btn-outline-primary', 'btn-primary');
     renderCreditsTable();
+    if (pushUrl) pushAppPath('/credits');
   } else if (subtab === 'layaways') {
     document.getElementById('viewPartnersLayaways').style.display = 'block';
     document.getElementById('btnSubtabLayaways').classList.replace('btn-outline-primary', 'btn-primary');
     renderLayawaysTable();
+    if (pushUrl) pushAppPath('/mensualites');
   } else if (subtab === 'suppliers') {
     document.getElementById('viewPartnersSuppliers').style.display = 'block';
     document.getElementById('btnSubtabSuppliers').classList.replace('btn-outline-primary', 'btn-primary');
