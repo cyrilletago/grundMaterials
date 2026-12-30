@@ -12984,9 +12984,11 @@ function renderInvoiceBrandHeader({ comp, docBadge, docNumber, docDateStr, selle
   const compName = escapeDialogHtml(comp.name || 'GRUND MATERIALS');
   const slogan = escapeDialogHtml(comp.slogan || 'Matériaux de Construction, Carrelage & Couverture');
   const site = escapeDialogHtml(comp.physical_site || (typeof getDefaultPhysicalSite === 'function' ? getDefaultPhysicalSite() : '') || '');
-  const address = escapeDialogHtml(comp.address || 'Douala, Cameroun');
-  const fullLoc = site && !address.toLowerCase().includes(site.toLowerCase()) ? `${site} • ${address}` : (site || address);
-  const phone = escapeDialogHtml(comp.phone || '');
+  const address = escapeDialogHtml(comp.address || 'Commissariat Barrière (Avant la station Green Oil), Yaoundé, Cameroun');
+  const fullLoc = (site && address && !address.toLowerCase().includes(site.toLowerCase()) && !site.toLowerCase().includes(address.toLowerCase()))
+    ? `${site} • ${address}`
+    : (address || site);
+  const phone = escapeDialogHtml(comp.phone || '+237 697 69 61 63 / +237 680 30 39 67');
   const email = escapeDialogHtml(comp.email || '');
   const fiscalParts = [];
   if (comp.niu) fiscalParts.push(`<strong>NIU :</strong> ${escapeDialogHtml(comp.niu)}`);
@@ -21930,14 +21932,17 @@ function buildFacturierCss(opts) {
 function buildSingleFacturierSheetHtml(opts, invoiceNumberStr, copyLabel) {
   const comp = companySettings || {};
   const compName = escapeDialogHtml(comp.name || 'GRUND MATERIALS');
-  const slogan = escapeDialogHtml(comp.slogan || 'Spécialiste Carrelage Grand Format & Tôles Bac Alu au Cameroun');
-  const siteLine = escapeDialogHtml(comp.physical_site || comp.depot_principal || 'Commissariat Barrière avant station Green Oil');
-  const addrLine = escapeDialogHtml(comp.address || '');
-  const fullLoc = addrLine && !addrLine.toLowerCase().includes(siteLine.toLowerCase())
+  const slogan = escapeDialogHtml(comp.slogan || 'Carreaux (Twyford Cameroun & Importés) • Tôles & Accessoires');
+  const siteLine = escapeDialogHtml(comp.physical_site || comp.depot_principal || 'Commissariat Barrière (Avant la station Green Oil), Yaoundé');
+  const addrLine = escapeDialogHtml(comp.address || 'Commissariat Barrière (Avant la station Green Oil), Yaoundé, Cameroun');
+  const fullLoc = (siteLine && addrLine && !addrLine.toLowerCase().includes(siteLine.toLowerCase()) && !siteLine.toLowerCase().includes(addrLine.toLowerCase()))
     ? `${siteLine} • ${addrLine}`
-    : siteLine;
+    : (addrLine || siteLine);
   const phone = escapeDialogHtml(comp.phone || '+237 697 69 61 63 / +237 680 30 39 67');
   const email = escapeDialogHtml(comp.email || '');
+  const webSite = 'grundmaterials.com';
+  const hasRealMomo = /\d{6,}/.test(String(comp.momo_merchant || ''));
+  const hasRealOm = /\d{6,}/.test(String(comp.om_merchant || ''));
   const fiscalParts = [];
   if (comp.rccm) fiscalParts.push(`RCCM : ${escapeDialogHtml(comp.rccm)}`);
   if (comp.niu) fiscalParts.push(`NIU : ${escapeDialogHtml(comp.niu)}`);
@@ -21965,7 +21970,7 @@ function buildSingleFacturierSheetHtml(opts, invoiceNumberStr, copyLabel) {
               <div class="fact-slogan">${slogan}</div>
               <div class="fact-contact">
                 <div>${fullLoc}</div>
-                <div>Tél. : <strong>${phone}</strong>${email ? ` &nbsp;|&nbsp; ${email}` : ''}</div>
+                <div>Tél. / WhatsApp : <strong>${phone}</strong> &nbsp;|&nbsp; ${webSite}${email ? ` • ${email}` : ''}</div>
                 ${fiscalParts.length ? `<div>${fiscalParts.join(' &nbsp;•&nbsp; ')}</div>` : ''}
               </div>
             </div>
@@ -22055,7 +22060,7 @@ function buildSingleFacturierSheetHtml(opts, invoiceNumberStr, copyLabel) {
 
         <div class="fact-legal">
           <div>${legalFooter}</div>
-          ${(comp.momo_merchant || comp.om_merchant) ? `<div style="margin-top:2px;"><strong>Paiements Mobile :</strong> ${comp.momo_merchant ? `MTN MoMo : ${escapeDialogHtml(comp.momo_merchant)}` : ''}${comp.momo_merchant && comp.om_merchant ? ' • ' : ''}${comp.om_merchant ? `Orange Money : ${escapeDialogHtml(comp.om_merchant)}` : ''}</div>` : ''}
+          ${(hasRealMomo || hasRealOm) ? `<div style="margin-top:2px;"><strong>Paiements Mobile :</strong> ${hasRealMomo ? `MTN MoMo : ${escapeDialogHtml(comp.momo_merchant)}` : ''}${hasRealMomo && hasRealOm ? ' • ' : ''}${hasRealOm ? `Orange Money : ${escapeDialogHtml(comp.om_merchant)}` : ''}</div>` : ''}
         </div>
 
         <div class="fact-sigs">
