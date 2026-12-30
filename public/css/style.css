@@ -8170,3 +8170,50 @@ body.auth-locked.show-public-landing .gm-landing-screen {
     gap: 6px;
   }
 }
+
+/* Modales Codes-Barres & Facturier : boutons d'impression toujours visibles sur mobile */
+@media (max-width: 900px) {
+  #modalBarcodePrint .modal-header,
+  #modalFacturier .modal-header {
+    padding: 10px 12px !important;
+  }
+  #modalBarcodePrint .modal-title,
+  #modalFacturier .modal-title {
+    font-size: 13.5px !important;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #modalBarcodePrint .barcode-modal-body,
+  #modalFacturier .barcode-modal-body {
+    padding: 10px 12px 14px !important;
+  }
+  #modalBarcodePrint .barcode-filter-panel,
+  #modalFacturier .barcode-filter-panel {
+    padding: 8px 10px !important;
+    margin-bottom: 8px !important;
+  }
+  #modalBarcodePrint .barcode-filter-panel .form-row,
+  #modalFacturier .barcode-filter-panel .form-row {
+    gap: 6px !important;
+  }
+  #modalBarcodePrint #barcodePrintPreviewArea,
+  #modalFacturier #facturierPreviewArea {
+    max-height: 44vh !important;
+    padding: 8px !important;
+  }
+  #modalBarcodePrint .barcode-modal-footer,
+  #modalFacturier .barcode-modal-footer {
+    padding: 8px 12px !important;
+  }
+  #modalBarcodePrint .barcode-modal-footer-actions,
+  #modalFacturier .barcode-modal-footer-actions {
+    width: 100%;
+    margin-left: 0 !important;
+  }
+  #modalBarcodePrint .barcode-modal-footer-actions .btn-primary,
+  #modalFacturier .barcode-modal-footer-actions .btn-primary {
+    flex: 1;
+    justify-content: center;
+  }
+}

@@ -338,11 +338,12 @@ function openBarcodePrintModal(singleProductId = null) {
     });
   }
 
-  // Remplir le sélecteur d'article individuel
+  // Remplir le sélecteur d'article individuel (uniquement les articles actifs)
+  const activeProds = (productsList || []).filter(p => !p.archived);
   const prodSel = document.getElementById('barcodePrintSingleProduct');
   if (prodSel) {
     prodSel.innerHTML = '<option value="">-- Tous selon la catégorie ci-dessus --</option>';
-    (productsList || []).forEach(p => {
+    activeProds.forEach(p => {
       const opt = document.createElement('option');
       opt.value = p.id;
       opt.innerText = `[${p.code}] ${p.name} (CB: ${p.barcode || p.code})`;
@@ -369,15 +370,16 @@ function closeBarcodePrintModal() {
 function getSelectedBarcodeProducts() {
   const singleId = document.getElementById('barcodePrintSingleProduct')?.value || '';
   const catId = document.getElementById('barcodePrintCatFilter')?.value || 'ALL';
+  const activeProds = (productsList || []).filter(p => !p.archived);
 
   if (singleId) {
     const p = (productsList || []).find(it => it.id === singleId);
     return p ? [p] : [];
   }
   if (catId && catId !== 'ALL') {
-    return (productsList || []).filter(p => p.category_id === catId);
+    return activeProds.filter(p => p.category_id === catId);
   }
-  return productsList || [];
+  return activeProds;
 }
 
 function renderBarcodePrintPreview() {
@@ -481,35 +483,83 @@ function executeBarcodePrint() {
   const preview = document.getElementById('barcodePrintPreviewArea');
   if (!preview || !preview.innerHTML.trim()) return;
   const printCompanyName = (typeof companySettings !== 'undefined' && companySettings && companySettings.name) ? companySettings.name : 'GRUND MATERIALS';
-  const win = window.open('', '_blank', 'width=960,height=720');
-  if (!win) {
-    showAppToast("Popup bloquée", "Autorisez l'ouverture de fenêtre d'impression dans votre navigateur.", "warning", 4000);
-    return;
-  }
-  win.document.write(`
+  const printHtml = `
     <!DOCTYPE html>
     <html lang="fr">
     <head>
       <meta charset="UTF-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1.0">
       <title>Impression Codes-Barres — ${printCompanyName}</title>
       <style>
         * { box-sizing: border-box; font-family: Arial, Helvetica, sans-serif; }
         body { margin: 12mm; background: #ffffff; color: #0f172a; }
+        .mobile-print-bar {
+          position: sticky; top: 0; z-index: 50;
+          display: flex; justify-content: space-between; align-items: center; gap: 8px;
+          background: #0f172a; color: #ffffff; padding: 10px 14px; margin: -12mm -12mm 12px -12mm;
+        }
+        .mobile-print-bar button {
+          background: #2563eb; color: #fff; border: none; border-radius: 6px;
+          padding: 8px 14px; font-size: 13px; font-weight: 700; cursor: pointer;
+        }
+        .mobile-print-bar button.btn-close-tab {
+          background: #475569;
+        }
         @media print {
           body { margin: 8mm; }
-          .no-print { display: none !important; }
+          .no-print, .mobile-print-bar { display: none !important; }
         }
       </style>
     </head>
     <body>
+      <div class="mobile-print-bar no-print">
+        <span style="font-size:13px; font-weight:700;">Codes-Barres — ${printCompanyName}</span>
+        <div style="display:flex; gap:8px;">
+          <button type="button" onclick="window.print()">🖨️ Imprimer / PDF</button>
+          <button type="button" class="btn-close-tab" onclick="window.close()">Fermer</button>
+        </div>
+      </div>
       ${preview.innerHTML}
       <script>
         window.onload = function() {
-          setTimeout(function() { window.print(); }, 250);
+          setTimeout(function() { try { window.print(); } catch (e) {} }, 280);
         };
       </script>
     </body>
     </html>
-  `);
-  win.document.close();
+  `;
+
+  const isMobileViewport = window.innerWidth <= 900 || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+  const win = !isMobileViewport ? window.open('', '_blank', 'width=960,height=720') : window.open('', '_blank');
+
+  if (win) {
+    win.document.open();
+    win.document.write(printHtml);
+    win.document.close();
+    return;
+  }
+
+  // Fallback mobile / PWA si les popups sont bloquées : impression directe via iframe caché
+  try {
+    let iframe = document.getElementById('hiddenBarcodePrintFrame');
+    if (iframe) iframe.remove();
+    iframe = document.createElement('iframe');
+    iframe.id = 'hiddenBarcodePrintFrame';
+    iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;';
+    document.body.appendChild(iframe);
+    const doc = iframe.contentWindow.document;
+    doc.open();
+    doc.write(printHtml);
+    doc.close();
+    setTimeout(() => {
+      try {
+        iframe.contentWindow.focus();
+        iframe.contentWindow.print();
+      } catch (err) {
+        showAppToast("Impression bloquée", "Autorisez les popups ou l'impression dans votre navigateur mobile.", "warning", 4000);
+      }
+    }, 350);
+  } catch (err) {
+    showAppToast("Popup bloquée", "Autorisez l'ouverture de fenêtre d'impression dans votre navigateur.", "warning", 4000);
+  }
 }

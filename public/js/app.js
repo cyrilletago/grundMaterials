@@ -21519,3 +21519,711 @@ if (document.readyState === 'loading') {
 } else {
   initPwaSupport();
 }
+
+/* ============================================================================
+   GÉNÉRATEUR DE FACTURIER VIERGE (FORMAT STANDARD CAMEROUN — PDF / IMPRIMERIE)
+   Basé fidèlement sur la structure des reçus GRUND MATERIALS
+   ============================================================================ */
+function openFacturierModal() {
+  const modal = document.getElementById('modalFacturier');
+  if (!modal) return;
+  const yr = new Date().getFullYear();
+  const prefixEl = document.getElementById('facturierPrefixInput');
+  if (prefixEl && !prefixEl.value.trim()) prefixEl.value = `FAC-${yr}-`;
+  modal.style.display = 'flex';
+  renderFacturierPreview();
+}
+
+function closeFacturierModal() {
+  const modal = document.getElementById('modalFacturier');
+  if (modal) modal.style.display = 'none';
+  const prev = document.getElementById('facturierPreviewArea');
+  if (prev) prev.innerHTML = '';
+}
+
+function onFacturierFormatChanged() {
+  const fmt = document.getElementById('facturierFormatSelect')?.value || 'A5_2UP';
+  const rowsEl = document.getElementById('facturierRowsInput');
+  const countEl = document.getElementById('facturierCountInput');
+  if (rowsEl) {
+    rowsEl.value = fmt === 'A4_SINGLE' ? 14 : 10;
+  }
+  if (countEl) {
+    const cur = parseInt(countEl.value, 10) || 2;
+    if (fmt === 'A5_2UP' && cur === 1) countEl.value = 2;
+  }
+  renderFacturierPreview();
+}
+
+function getFacturierOptions() {
+  const format = document.getElementById('facturierFormatSelect')?.value || 'A5_2UP';
+  const colorMode = document.getElementById('facturierColorSelect')?.value || 'bw';
+  const copyMode = document.getElementById('facturierCopyModeSelect')?.value || 'SIMPLE';
+  const prefix = (document.getElementById('facturierPrefixInput')?.value ?? 'FAC-2026-');
+  const startNum = Math.max(1, parseInt(document.getElementById('facturierStartNumInput')?.value || '1', 10));
+  const count = Math.max(1, Math.min(100, parseInt(document.getElementById('facturierCountInput')?.value || '2', 10)));
+  const rowsCount = Math.max(5, Math.min(20, parseInt(document.getElementById('facturierRowsInput')?.value || '10', 10)));
+  const showCutLine = document.getElementById('facturierShowCutLine')?.checked !== false;
+  return { format, colorMode, copyMode, prefix, startNum, count, rowsCount, showCutLine };
+}
+
+function buildFacturierCss(opts) {
+  const isBw = opts.colorMode === 'bw';
+  const isA4 = opts.format === 'A4_SINGLE';
+  const is2Up = opts.format === 'A5_2UP';
+  const accent = isBw ? '#111111' : '#1e3a8a';
+  const accentSoft = isBw ? '#f4f4f4' : '#f8fafc';
+  const numColor = isBw ? '#111111' : '#b91c1c';
+  const borderCol = isBw ? '#999999' : '#94a3b8';
+  const pageRule = is2Up
+    ? '@page { size: A4 landscape; margin: 6mm; }'
+    : (isA4 ? '@page { size: A4 portrait; margin: 10mm; }' : '@page { size: A5 portrait; margin: 6mm; }');
+
+  return `
+    ${pageRule}
+    * { box-sizing: border-box; }
+    .fact-pages-root {
+      font-family: 'Segoe UI', Arial, Helvetica, sans-serif;
+      color: #0f172a;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .fact-print-page {
+      background: #ffffff;
+      margin: 0 auto 14px auto;
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.14);
+      page-break-after: always;
+      break-after: page;
+    }
+    .fact-print-page:last-child {
+      page-break-after: auto;
+      break-after: auto;
+      margin-bottom: 0;
+    }
+    .fact-page-a5-2up {
+      width: 285mm;
+      min-height: 198mm;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      position: relative;
+    }
+    .fact-page-a5-single {
+      width: 136mm;
+      min-height: 198mm;
+    }
+    .fact-page-a4-single {
+      width: 190mm;
+      min-height: 277mm;
+    }
+    .fact-slot {
+      padding: ${is2Up ? '3mm 4.5mm' : '0'};
+      position: relative;
+      display: flex;
+      flex-direction: column;
+    }
+    .fact-page-a5-2up.with-cutline .fact-slot:first-child {
+      border-right: 1px dashed #64748b;
+    }
+    .fact-sheet {
+      position: relative;
+      background: #ffffff;
+      border: 1.4px solid ${accent};
+      border-top: 4px solid ${accent};
+      border-radius: 4px;
+      padding: ${isA4 ? '14px 18px' : '9px 11px'};
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      overflow: hidden;
+      font-size: ${isA4 ? '11.5px' : '9.5px'};
+      line-height: 1.32;
+    }
+    .fact-sheet.with-binding {
+      padding-left: ${isA4 ? '24px' : '17px'};
+    }
+    .fact-binding-gutter {
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: ${isA4 ? '12px' : '9px'};
+      border-right: 1px dashed #94a3b8;
+      background: repeating-linear-gradient(180deg, transparent 0, transparent 10px, rgba(100,116,139,0.16) 10px, rgba(100,116,139,0.16) 12px);
+    }
+    .fact-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+      padding-bottom: ${isA4 ? '9px' : '6px'};
+      border-bottom: 1.5px solid ${accent};
+    }
+    .fact-brand {
+      display: flex;
+      align-items: flex-start;
+      gap: ${isA4 ? '10px' : '7px'};
+      min-width: 0;
+      flex: 1;
+    }
+    .fact-logo {
+      width: ${isA4 ? '54px' : '38px'};
+      height: auto;
+      object-fit: contain;
+      flex-shrink: 0;
+    }
+    .fact-company-name {
+      margin: 0;
+      font-size: ${isA4 ? '17px' : '12.5px'};
+      font-weight: 900;
+      color: ${accent};
+      letter-spacing: 0.4px;
+      line-height: 1.1;
+    }
+    .fact-slogan {
+      font-size: ${isA4 ? '10px' : '8.2px'};
+      font-weight: 700;
+      color: #334155;
+      margin-top: 2px;
+    }
+    .fact-contact {
+      font-size: ${isA4 ? '9.5px' : '7.6px'};
+      color: #475569;
+      margin-top: 2px;
+      line-height: 1.3;
+    }
+    .fact-meta {
+      text-align: right;
+      flex-shrink: 0;
+      min-width: ${isA4 ? '170px' : '126px'};
+    }
+    .fact-pill {
+      display: inline-block;
+      border: 1.8px solid ${accent};
+      border-radius: 999px;
+      padding: ${isA4 ? '3px 14px' : '2px 10px'};
+      font-size: ${isA4 ? '13px' : '10.5px'};
+      font-weight: 900;
+      letter-spacing: 0.8px;
+      color: ${accent};
+      background: ${accentSoft};
+      text-transform: uppercase;
+    }
+    .fact-copy-tag {
+      font-size: ${isA4 ? '8.5px' : '7.2px'};
+      font-weight: 800;
+      letter-spacing: 0.5px;
+      color: #475569;
+      text-transform: uppercase;
+      margin-top: 2px;
+    }
+    .fact-number {
+      margin-top: 4px;
+      font-family: 'Courier New', Courier, monospace;
+      font-size: ${isA4 ? '13.5px' : '10.5px'};
+      font-weight: 800;
+      color: ${numColor};
+    }
+    .fact-meta-line {
+      margin-top: 3px;
+      font-size: ${isA4 ? '10.5px' : '8.4px'};
+      color: #1e293b;
+    }
+    .fact-client-box {
+      margin-top: ${isA4 ? '8px' : '5px'};
+      padding: ${isA4 ? '7px 10px' : '5px 7px'};
+      background: ${accentSoft};
+      border: 1px solid ${borderCol};
+      border-radius: 4px;
+      display: flex;
+      flex-direction: column;
+      gap: ${isA4 ? '5px' : '3.5px'};
+    }
+    .fact-field-row {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      flex-wrap: nowrap;
+    }
+    .fact-field-lbl {
+      font-size: ${isA4 ? '10px' : '8px'};
+      font-weight: 800;
+      text-transform: uppercase;
+      color: #334155;
+      white-space: nowrap;
+    }
+    .fact-dots {
+      flex: 1;
+      border-bottom: 1px dotted #475569;
+      min-width: 32px;
+      height: ${isA4 ? '13px' : '10px'};
+    }
+    .fact-pay-modes {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      flex-wrap: wrap;
+      font-size: ${isA4 ? '9.5px' : '7.8px'};
+      color: #1e293b;
+      padding-top: 2px;
+      border-top: 1px dashed ${borderCol};
+    }
+    .fact-chk {
+      display: inline-block;
+      width: ${isA4 ? '10px' : '8.5px'};
+      height: ${isA4 ? '10px' : '8.5px'};
+      border: 1px solid #334155;
+      margin-right: 3px;
+      vertical-align: -1px;
+    }
+    .fact-table-wrap {
+      position: relative;
+      margin: ${isA4 ? '8px 0' : '5px 0'};
+      flex: 1;
+    }
+    .fact-watermark {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      opacity: 0.055;
+      pointer-events: none;
+      z-index: 0;
+    }
+    .fact-watermark img {
+      width: ${isA4 ? '110px' : '72px'};
+      height: auto;
+    }
+    .fact-watermark-txt {
+      font-size: ${isA4 ? '20px' : '13px'};
+      font-weight: 900;
+      letter-spacing: 2px;
+      color: #0f172a;
+      margin-top: 3px;
+    }
+    .fact-table {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      border-collapse: collapse;
+      background: transparent;
+    }
+    .fact-table thead th {
+      background: ${accent};
+      color: #ffffff;
+      border: 1px solid ${accent};
+      padding: ${isA4 ? '6px 8px' : '4px 5px'};
+      font-size: ${isA4 ? '10px' : '8px'};
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.3px;
+    }
+    .fact-table tbody td {
+      border: 1px solid ${borderCol};
+      height: ${isA4 ? '24px' : '18.5px'};
+      padding: 0 5px;
+      background: rgba(255, 255, 255, 0.45);
+    }
+    .fact-summary {
+      display: flex;
+      justify-content: space-between;
+      align-items: stretch;
+      gap: ${isA4 ? '12px' : '8px'};
+      margin-top: 4px;
+    }
+    .fact-words-box {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 4px;
+      font-size: ${isA4 ? '9.8px' : '7.8px'};
+      color: #1e293b;
+    }
+    .fact-words-line {
+      border-bottom: 1px dotted #475569;
+      height: ${isA4 ? '17px' : '13px'};
+      width: 100%;
+    }
+    .fact-status-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 10px;
+      font-size: ${isA4 ? '9px' : '7.4px'};
+      font-weight: 700;
+      margin-top: 2px;
+    }
+    .fact-totals {
+      width: ${isA4 ? '220px' : '152px'};
+      flex-shrink: 0;
+      border: 1.3px solid ${accent};
+      border-radius: 4px;
+      overflow: hidden;
+      background: #ffffff;
+    }
+    .fact-total-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: ${isA4 ? '5px 8px' : '3.5px 6px'};
+      border-bottom: 1px solid ${borderCol};
+      font-size: ${isA4 ? '10px' : '8px'};
+    }
+    .fact-total-row:last-child {
+      border-bottom: none;
+    }
+    .fact-total-row.grand {
+      background: ${accent};
+      color: #ffffff;
+      font-weight: 900;
+      font-size: ${isA4 ? '10.8px' : '8.6px'};
+    }
+    .fact-total-row.paid {
+      background: ${accentSoft};
+      font-weight: 700;
+    }
+    .fact-total-row.due {
+      font-weight: 800;
+    }
+    .fact-legal {
+      margin-top: ${isA4 ? '7px' : '4px'};
+      padding-top: ${isA4 ? '5px' : '3.5px'};
+      border-top: 1px dashed ${borderCol};
+      font-size: ${isA4 ? '8.8px' : '7px'};
+      color: #334155;
+      line-height: 1.3;
+    }
+    .fact-sigs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-top: ${isA4 ? '8px' : '5px'};
+    }
+    .fact-sig-col {
+      border: 1px solid ${borderCol};
+      border-radius: 4px;
+      padding: ${isA4 ? '5px 8px' : '3.5px 6px'};
+      min-height: ${isA4 ? '54px' : '36px'};
+      text-align: center;
+    }
+    .fact-sig-title {
+      font-size: ${isA4 ? '9.5px' : '7.8px'};
+      font-weight: 800;
+      text-transform: uppercase;
+      color: #0f172a;
+    }
+    .fact-sig-sub {
+      font-size: ${isA4 ? '8.2px' : '6.8px'};
+      color: #64748b;
+    }
+    @media print {
+      body { margin: 0 !important; background: #ffffff !important; }
+      .fact-print-page { box-shadow: none !important; margin: 0 !important; }
+      .no-print, .mobile-print-bar { display: none !important; }
+    }
+  `;
+}
+
+function buildSingleFacturierSheetHtml(opts, invoiceNumberStr, copyLabel) {
+  const comp = companySettings || {};
+  const compName = escapeDialogHtml(comp.name || 'GRUND MATERIALS');
+  const slogan = escapeDialogHtml(comp.slogan || 'Spécialiste Carrelage Grand Format & Tôles Bac Alu au Cameroun');
+  const siteLine = escapeDialogHtml(comp.physical_site || comp.depot_principal || 'Commissariat Barrière avant station Green Oil');
+  const addrLine = escapeDialogHtml(comp.address || '');
+  const fullLoc = addrLine && !addrLine.toLowerCase().includes(siteLine.toLowerCase())
+    ? `${siteLine} • ${addrLine}`
+    : siteLine;
+  const phone = escapeDialogHtml(comp.phone || '+237 697 69 61 63 / +237 680 30 39 67');
+  const email = escapeDialogHtml(comp.email || '');
+  const fiscalParts = [];
+  if (comp.rccm) fiscalParts.push(`RCCM : ${escapeDialogHtml(comp.rccm)}`);
+  if (comp.niu) fiscalParts.push(`NIU : ${escapeDialogHtml(comp.niu)}`);
+  if (comp.centre_impots) fiscalParts.push(`CDI : ${escapeDialogHtml(comp.centre_impots)}`);
+  const legalFooter = escapeDialogHtml(comp.ticket_footer || 'Les marchandises enlevées ne sont ni reprises ni échangées après contrôle à la sortie du dépôt. Merci de votre confiance !');
+  const logoUrl = `${window.location.origin}/img/logo-grund.png`;
+
+  const blankRows = Array.from({ length: opts.rowsCount })
+    .map(() => '<tr><td></td><td></td><td></td><td></td></tr>')
+    .join('');
+
+  const numDisplay = opts.copyMode === 'BLANK_NUM'
+    ? 'N° ________________'
+    : `N° ${escapeDialogHtml(invoiceNumberStr)}`;
+
+  return `
+    <div class="fact-sheet${opts.showCutLine ? ' with-binding' : ''}">
+      ${opts.showCutLine ? '<div class="fact-binding-gutter"></div>' : ''}
+      <div>
+        <div class="fact-header">
+          <div class="fact-brand">
+            <img class="fact-logo" src="${logoUrl}" alt="${compName}" onerror="this.style.display='none'">
+            <div style="min-width:0;">
+              <h2 class="fact-company-name">${compName}</h2>
+              <div class="fact-slogan">${slogan}</div>
+              <div class="fact-contact">
+                <div>${fullLoc}</div>
+                <div>Tél. : <strong>${phone}</strong>${email ? ` &nbsp;|&nbsp; ${email}` : ''}</div>
+                ${fiscalParts.length ? `<div>${fiscalParts.join(' &nbsp;•&nbsp; ')}</div>` : ''}
+              </div>
+            </div>
+          </div>
+          <div class="fact-meta">
+            <div class="fact-pill">FACTURE</div>
+            ${copyLabel ? `<div class="fact-copy-tag">${escapeDialogHtml(copyLabel)}</div>` : ''}
+            <div class="fact-number">${numDisplay}</div>
+            <div class="fact-meta-line">Date : ____ / ____ / 20____</div>
+            <div class="fact-meta-line">Réf. Vendeur : _________</div>
+          </div>
+        </div>
+
+        <div class="fact-client-box">
+          <div class="fact-field-row">
+            <span class="fact-field-lbl">DOIT / Client :</span>
+            <span class="fact-dots"></span>
+          </div>
+          <div class="fact-field-row">
+            <span class="fact-field-lbl">Tél. :</span>
+            <span class="fact-dots" style="flex:0.75;"></span>
+            <span class="fact-field-lbl">Adresse / Chantier :</span>
+            <span class="fact-dots" style="flex:1.25;"></span>
+          </div>
+          <div class="fact-pay-modes">
+            <span>
+              <strong>Règlement :</strong>
+              <span class="fact-chk"></span>Espèces &nbsp;
+              <span class="fact-chk"></span>MTN MoMo &nbsp;
+              <span class="fact-chk"></span>Orange Money &nbsp;
+              <span class="fact-chk"></span>Virement
+            </span>
+            <span>Bon sortie N° : __________</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="fact-table-wrap">
+        <div class="fact-watermark">
+          <img src="${logoUrl}" alt="" onerror="this.style.display='none'">
+          <div class="fact-watermark-txt">${compName}</div>
+        </div>
+        <table class="fact-table">
+          <thead>
+            <tr>
+              <th style="text-align:left; width:48%;">Désignations / Réf. &amp; Format</th>
+              <th style="text-align:center; width:14%;">Qté</th>
+              <th style="text-align:right; width:18%;">P.U (FCFA)</th>
+              <th style="text-align:right; width:20%;">P. Total (FCFA)</th>
+            </tr>
+          </thead>
+          <tbody>${blankRows}</tbody>
+        </table>
+      </div>
+
+      <div>
+        <div class="fact-summary">
+          <div class="fact-words-box">
+            <div><strong>Arrêtée la présente facture à la somme de :</strong></div>
+            <div class="fact-words-line"></div>
+            <div style="display:flex; align-items:flex-end; gap:6px;">
+              <div class="fact-words-line"></div>
+              <strong style="white-space:nowrap;">FCFA</strong>
+            </div>
+            <div class="fact-status-row">
+              <span><span class="fact-chk"></span>PAYÉ &amp; LIVRÉ</span>
+              <span><span class="fact-chk"></span>AVANCE</span>
+              <span><span class="fact-chk"></span>NON LIVRÉ</span>
+              <span>Échéance : ___/___/20___</span>
+            </div>
+          </div>
+          <div class="fact-totals">
+            <div class="fact-total-row grand">
+              <span>TOTAL NET</span>
+              <span>FCFA</span>
+            </div>
+            <div class="fact-total-row paid">
+              <span>Avance / Versé</span>
+              <span>FCFA</span>
+            </div>
+            <div class="fact-total-row due">
+              <span>Reste à Payer</span>
+              <span>FCFA</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="fact-legal">
+          <div>${legalFooter}</div>
+          ${(comp.momo_merchant || comp.om_merchant) ? `<div style="margin-top:2px;"><strong>Paiements Mobile :</strong> ${comp.momo_merchant ? `MTN MoMo : ${escapeDialogHtml(comp.momo_merchant)}` : ''}${comp.momo_merchant && comp.om_merchant ? ' • ' : ''}${comp.om_merchant ? `Orange Money : ${escapeDialogHtml(comp.om_merchant)}` : ''}</div>` : ''}
+        </div>
+
+        <div class="fact-sigs">
+          <div class="fact-sig-col">
+            <div class="fact-sig-title">Le Client</div>
+            <div class="fact-sig-sub">Lu et approuvé — Signature</div>
+          </div>
+          <div class="fact-sig-col">
+            <div class="fact-sig-title">Le Vendeur / Cachet</div>
+            <div class="fact-sig-sub">${compName}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function buildFacturierPagesHtml(opts, maxSheetsForPreview = null) {
+  const formatNum = (n) => `${opts.prefix}${String(n).padStart(4, '0')}`;
+  const pages = [];
+
+  if (opts.format === 'A5_2UP') {
+    if (opts.copyMode === 'DUPLICATA') {
+      const totalInvoices = maxSheetsForPreview ? Math.min(opts.count, maxSheetsForPreview) : opts.count;
+      for (let i = 0; i < totalInvoices; i++) {
+        const numStr = formatNum(opts.startNum + i);
+        const left = buildSingleFacturierSheetHtml(opts, numStr, 'ORIGINAL — CLIENT');
+        const right = buildSingleFacturierSheetHtml(opts, numStr, 'DUPLICATA — SOUCHE');
+        pages.push(`
+          <div class="fact-print-page fact-page-a5-2up${opts.showCutLine ? ' with-cutline' : ''}">
+            <div class="fact-slot">${left}</div>
+            <div class="fact-slot">${right}</div>
+          </div>
+        `);
+      }
+    } else {
+      const totalSheets = maxSheetsForPreview ? Math.min(opts.count, maxSheetsForPreview * 2) : opts.count;
+      for (let i = 0; i < totalSheets; i += 2) {
+        const left = buildSingleFacturierSheetHtml(opts, formatNum(opts.startNum + i), '');
+        const hasRight = (i + 1) < totalSheets;
+        const right = hasRight
+          ? buildSingleFacturierSheetHtml(opts, formatNum(opts.startNum + i + 1), '')
+          : '<div style="height:100%;"></div>';
+        pages.push(`
+          <div class="fact-print-page fact-page-a5-2up${opts.showCutLine ? ' with-cutline' : ''}">
+            <div class="fact-slot">${left}</div>
+            <div class="fact-slot">${right}</div>
+          </div>
+        `);
+      }
+    }
+  } else {
+    const pageClass = opts.format === 'A4_SINGLE' ? 'fact-page-a4-single' : 'fact-page-a5-single';
+    const totalSheets = maxSheetsForPreview ? Math.min(opts.count, maxSheetsForPreview) : opts.count;
+    for (let i = 0; i < totalSheets; i++) {
+      const numStr = formatNum(opts.startNum + i);
+      if (opts.copyMode === 'DUPLICATA') {
+        pages.push(`<div class="fact-print-page ${pageClass}"><div class="fact-slot">${buildSingleFacturierSheetHtml(opts, numStr, 'ORIGINAL — CLIENT')}</div></div>`);
+        pages.push(`<div class="fact-print-page ${pageClass}"><div class="fact-slot">${buildSingleFacturierSheetHtml(opts, numStr, 'DUPLICATA — SOUCHE')}</div></div>`);
+      } else {
+        pages.push(`<div class="fact-print-page ${pageClass}"><div class="fact-slot">${buildSingleFacturierSheetHtml(opts, numStr, '')}</div></div>`);
+      }
+    }
+  }
+
+  return `<div class="fact-pages-root">${pages.join('')}</div>`;
+}
+
+function renderFacturierPreview() {
+  const container = document.getElementById('facturierPreviewArea');
+  if (!container) return;
+  const opts = getFacturierOptions();
+
+  const totalPages = opts.format === 'A5_2UP'
+    ? (opts.copyMode === 'DUPLICATA' ? opts.count : Math.ceil(opts.count / 2))
+    : (opts.copyMode === 'DUPLICATA' ? opts.count * 2 : opts.count);
+  const fmtLabel = opts.format === 'A5_2UP'
+    ? 'page(s) A4 Paysage (2×A5)'
+    : (opts.format === 'A4_SINGLE' ? 'page(s) A4 Portrait' : 'page(s) A5 Portrait');
+
+  const badge = document.getElementById('facturierSummaryBadge');
+  if (badge) {
+    badge.innerText = `${opts.count} facture(s) → ${totalPages} ${fmtLabel}`;
+  }
+
+  const previewHtml = buildFacturierPagesHtml(opts, 1);
+  const extraHint = totalPages > 1
+    ? `<div style="text-align:center; font-size:11.5px; font-weight:700; color:#334155; margin-top:8px;">Aperçu de la page 1 sur ${totalPages} — Cliquez sur « Imprimer / Exporter PDF » pour générer l'ensemble des ${opts.count} factures.</div>`
+    : '';
+
+  container.innerHTML = `<style>${buildFacturierCss(opts)}</style>${previewHtml}${extraHint}`;
+}
+
+function printFacturierPdf() {
+  const opts = getFacturierOptions();
+  const compName = (companySettings && companySettings.name) ? companySettings.name : 'GRUND MATERIALS';
+  const allPagesHtml = buildFacturierPagesHtml(opts, null);
+  const fullHtml = `
+    <!DOCTYPE html>
+    <html lang="fr">
+    <head>
+      <meta charset="UTF-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1.0">
+      <title>Facturier — ${escapeDialogHtml(compName)}</title>
+      <style>
+        body { margin: 0; padding: 10px; background: #e2e8f0; }
+        .mobile-print-bar {
+          position: sticky; top: 0; z-index: 50;
+          display: flex; justify-content: space-between; align-items: center; gap: 8px;
+          background: #0f172a; color: #ffffff; padding: 10px 14px; margin: -10px -10px 12px -10px;
+          font-family: 'Segoe UI', Arial, sans-serif;
+        }
+        .mobile-print-bar button {
+          background: #2563eb; color: #fff; border: none; border-radius: 6px;
+          padding: 8px 14px; font-size: 13px; font-weight: 700; cursor: pointer;
+        }
+        .mobile-print-bar button.btn-close-tab { background: #475569; }
+        ${buildFacturierCss(opts)}
+      </style>
+    </head>
+    <body>
+      <div class="mobile-print-bar no-print">
+        <span style="font-size:13px; font-weight:700;">Facturier ${escapeDialogHtml(compName)} (${opts.count} facture${opts.count > 1 ? 's' : ''})</span>
+        <div style="display:flex; gap:8px;">
+          <button type="button" onclick="window.print()">🖨️ Imprimer / Enregistrer en PDF</button>
+          <button type="button" class="btn-close-tab" onclick="window.close()">Fermer</button>
+        </div>
+      </div>
+      ${allPagesHtml}
+      <script>
+        window.onload = function() {
+          setTimeout(function() { try { window.print(); } catch (e) {} }, 300);
+        };
+      </script>
+    </body>
+    </html>
+  `;
+
+  const isMobileViewport = window.innerWidth <= 900 || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+  const win = !isMobileViewport ? window.open('', '_blank', 'width=1080,height=780') : window.open('', '_blank');
+  if (win) {
+    win.document.open();
+    win.document.write(fullHtml);
+    win.document.close();
+    return;
+  }
+
+  // Fallback mobile / PWA si popups bloquées
+  try {
+    let iframe = document.getElementById('hiddenFacturierPrintFrame');
+    if (iframe) iframe.remove();
+    iframe = document.createElement('iframe');
+    iframe.id = 'hiddenFacturierPrintFrame';
+    iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;';
+    document.body.appendChild(iframe);
+    const doc = iframe.contentWindow.document;
+    doc.open();
+    doc.write(fullHtml);
+    doc.close();
+    setTimeout(() => {
+      try {
+        iframe.contentWindow.focus();
+        iframe.contentWindow.print();
+      } catch (e) {
+        showAppToast("Impression bloquée", "Autorisez les popups ou l'impression dans votre navigateur.", "warning", 4000);
+      }
+    }, 350);
+  } catch (e) {
+    showAppToast("Popup bloquée", "Autorisez l'ouverture de fenêtre d'impression dans votre navigateur.", "warning", 4000);
+  }
+}

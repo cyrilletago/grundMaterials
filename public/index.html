@@ -4057,7 +4057,10 @@
           <h2>⚙️ Paramètres & Administration</h2>
           <p>Choisissez une rubrique pour ouvrir sa page de gestion dédiée.</p>
         </div>
-        <div style="display:flex; gap:8px; align-items:center;">
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <button type="button" class="btn btn-sm btn-primary" onclick="openFacturierModal()" title="Générer et imprimer en PDF le facturier vierge au format standard Cameroun">
+            <i class="fa-solid fa-book-open"></i> Facturier (PDF)
+          </button>
           <button class="btn btn-sm btn-outline-primary" onclick="openFeatureGuideModal('settings')" title="Comprendre les paramètres">
             <i class="fa-solid fa-circle-question"></i> Guide & Explication
           </button>
@@ -4151,6 +4154,21 @@
             <div class="settings-hub-footer">
               <span class="status-pill amber" id="hubPartnersCountBadge">Actionnariat</span>
               <span class="settings-hub-link">Ouvrir la page <i class="fa-solid fa-arrow-right"></i></span>
+            </div>
+          </div>
+        </a>
+
+        <!-- Carte -> Facturier Vierge PDF (Format Standard Cameroun) -->
+        <a href="#facturier" id="hubCardFacturierLink" class="settings-hub-card teal" onclick="event.preventDefault(); openFacturierModal();">
+          <div class="settings-hub-icon teal">
+            <i class="fa-solid fa-book-open"></i>
+          </div>
+          <div class="settings-hub-body">
+            <h3>Facturier Vierge (PDF Cameroun)</h3>
+            <p>Générer et imprimer en PDF un carnet facturier physique au format standard Cameroun (A5 double / A5 / A4) basé sur la structure exacte de vos reçus.</p>
+            <div class="settings-hub-footer">
+              <span class="status-pill teal">Prêt imprimerie &amp; PDF</span>
+              <span class="settings-hub-link">Ouvrir le facturier <i class="fa-solid fa-arrow-right"></i></span>
             </div>
           </div>
         </a>
@@ -7198,18 +7216,112 @@
   </div>
 
   <!-- ====================================================================
+       MODAL : GÉNÉRATEUR DE FACTURIER VIERGE (FORMAT STANDARD CAMEROUN PDF)
+       ==================================================================== -->
+  <div id="modalFacturier" class="modal-backdrop" style="display:none; z-index:1250;">
+    <div class="modal-content" style="max-width:980px;">
+      <div class="modal-header" style="gap:8px; flex-wrap:nowrap;">
+        <div class="modal-title" style="min-width:0; font-size:15px;">
+          <i class="fa-solid fa-book-open text-primary"></i> Facturier Vierge — Format Standard Cameroun (PDF)
+        </div>
+        <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+          <button type="button" class="btn btn-sm btn-primary" onclick="printFacturierPdf()" style="white-space:nowrap;">
+            <i class="fa-solid fa-print"></i> Imprimer / PDF
+          </button>
+          <button type="button" class="btn btn-sm btn-secondary" onclick="closeFacturierModal()" aria-label="Fermer"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+      </div>
+      <div class="modal-body barcode-modal-body">
+        <div class="barcode-filter-panel" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px 12px; margin-bottom:10px;">
+          <div class="form-row">
+            <div>
+              <label class="form-label" style="font-size:11px;">Format papier (Standard Cameroun) :</label>
+              <select id="facturierFormatSelect" class="form-control" onchange="onFacturierFormatChanged()">
+                <option value="A5_2UP" selected>📒 Carnet A5 — 2 factures / page A4 Paysage (Standard Cameroun)</option>
+                <option value="A5_SINGLE">📄 Carnet A5 — 1 facture / page A5 (Prêt imprimerie)</option>
+                <option value="A4_SINGLE">📃 Grande Facture A4 — 1 facture / page A4 Portrait</option>
+              </select>
+            </div>
+            <div>
+              <label class="form-label" style="font-size:11px;">Style d'impression :</label>
+              <select id="facturierColorSelect" class="form-control" onchange="renderFacturierPreview()">
+                <option value="bw" selected>Noir &amp; Blanc (Logo couleur uniquement — éco imprimerie)</option>
+                <option value="color">Couleur (Identique aux reçus numériques)</option>
+              </select>
+            </div>
+            <div>
+              <label class="form-label" style="font-size:11px;">Type de feuillet / Exemplaire :</label>
+              <select id="facturierCopyModeSelect" class="form-control" onchange="renderFacturierPreview()">
+                <option value="SIMPLE" selected>Numéros consécutifs (0001, 0002, ...)</option>
+                <option value="DUPLICATA">Paire Original + Souche (même N° par page A4)</option>
+                <option value="BLANK_NUM">Numéro vierge à remplir à la main (N° _______)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-row" style="margin-top:8px;">
+            <div>
+              <label class="form-label" style="font-size:11px;">Préfixe N° :</label>
+              <input type="text" id="facturierPrefixInput" class="form-control" value="FAC-2026-" placeholder="Ex: FAC-2026-" oninput="renderFacturierPreview()">
+            </div>
+            <div>
+              <label class="form-label" style="font-size:11px;">N° de départ :</label>
+              <input type="number" id="facturierStartNumInput" class="form-control" value="1" min="1" max="99999" oninput="renderFacturierPreview()">
+            </div>
+            <div>
+              <label class="form-label" style="font-size:11px;">Nombre de factures à imprimer :</label>
+              <input type="number" id="facturierCountInput" class="form-control" value="2" min="1" max="100" oninput="renderFacturierPreview()">
+            </div>
+            <div>
+              <label class="form-label" style="font-size:11px;">Lignes d'articles par facture :</label>
+              <input type="number" id="facturierRowsInput" class="form-control" value="10" min="5" max="20" oninput="renderFacturierPreview()">
+            </div>
+          </div>
+
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-top:8px;">
+            <label style="font-size:11.5px; font-weight:600; display:flex; align-items:center; gap:6px; cursor:pointer;">
+              <input type="checkbox" id="facturierShowCutLine" checked onchange="renderFacturierPreview()"> Trait de découpe / marge de reliure carnet
+            </label>
+            <span id="facturierSummaryBadge" class="status-pill blue" style="font-size:11px;">Aperçu : 2 factures (1 page A4 Paysage)</span>
+          </div>
+        </div>
+
+        <div id="facturierPreviewArea" style="max-height:460px; overflow:auto; -webkit-overflow-scrolling:touch; border:1px solid #cbd5e1; border-radius:8px; padding:12px; background:#cbd5e1;">
+          <!-- Aperçu dynamique du facturier -->
+        </div>
+      </div>
+      <div class="modal-footer barcode-modal-footer" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <div class="d-none-mobile" style="font-size:11px; color:#475569;">
+          <i class="fa-solid fa-circle-info text-primary"></i> Dans la fenêtre d'impression, choisissez <strong>Enregistrer en PDF</strong> (Activez « Graphiques d'arrière-plan »).
+        </div>
+        <div class="barcode-modal-footer-actions" style="display:flex; gap:8px; margin-left:auto;">
+          <button type="button" class="btn btn-secondary" onclick="closeFacturierModal()">Fermer</button>
+          <button type="button" class="btn btn-primary" onclick="printFacturierPdf()">
+            <i class="fa-solid fa-file-pdf"></i> Imprimer / Exporter PDF
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ====================================================================
        MODAL : IMPRESSION ÉTIQUETTES AUTOCOLLANTES & CATALOGUE COMPTOIR CODES-BARRES
        ==================================================================== -->
   <div id="modalBarcodePrint" class="modal-backdrop" style="display:none; z-index:1240;">
     <div class="modal-content" style="max-width:920px;">
-      <div class="modal-header">
-        <div class="modal-title">
-          <i class="fa-solid fa-barcode text-primary"></i> Codes-Barres Fixes (Code 128) — Étiquettes & Fiche Comptoir
+      <div class="modal-header" style="gap:8px; flex-wrap:nowrap;">
+        <div class="modal-title" style="min-width:0; font-size:15px;">
+          <i class="fa-solid fa-barcode text-primary"></i> Codes-Barres &amp; Étiquettes
         </div>
-        <button class="btn btn-sm btn-secondary" onclick="closeBarcodePrintModal()"><i class="fa-solid fa-xmark"></i></button>
+        <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+          <button type="button" class="btn btn-sm btn-primary" onclick="executeBarcodePrint()" title="Imprimer ou exporter en PDF l'ensemble des codes-barres sélectionnés" style="white-space:nowrap;">
+            <i class="fa-solid fa-print"></i> Imprimer / PDF
+          </button>
+          <button type="button" class="btn btn-sm btn-secondary" onclick="closeBarcodePrintModal()" aria-label="Fermer"><i class="fa-solid fa-xmark"></i></button>
+        </div>
       </div>
-      <div class="modal-body">
-        <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px; margin-bottom:14px;">
+      <div class="modal-body barcode-modal-body">
+        <div class="barcode-filter-panel" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px 12px; margin-bottom:10px;">
           <div class="form-row">
             <div>
               <label class="form-label" style="font-size:11px;">Format d'impression :</label>
@@ -7231,31 +7343,31 @@
               </select>
             </div>
           </div>
-          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-top:10px;">
-            <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-top:8px;">
+            <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
               <label style="font-size:12px; font-weight:600; display:flex; align-items:center; gap:6px;">
-                Copies par article (Étiquettes) :
-                <input type="number" id="barcodePrintCopies" class="form-control" value="1" min="1" max="40" style="width:68px; padding:3px 6px;" oninput="renderBarcodePrintPreview()">
+                Copies :
+                <input type="number" id="barcodePrintCopies" class="form-control" value="1" min="1" max="40" style="width:62px; padding:3px 6px;" oninput="renderBarcodePrintPreview()">
               </label>
               <label style="font-size:12px; font-weight:600; display:flex; align-items:center; gap:6px; cursor:pointer;">
-                <input type="checkbox" id="barcodePrintShowPrice" checked onchange="renderBarcodePrintPreview()"> Afficher les prix TTC
+                <input type="checkbox" id="barcodePrintShowPrice" checked onchange="renderBarcodePrintPreview()"> Prix TTC
               </label>
             </div>
             <span id="barcodePrintCountLabel" class="status-pill blue" style="font-size:11px;">0 article(s)</span>
           </div>
         </div>
 
-        <div id="barcodePrintPreviewArea" style="max-height:420px; overflow-y:auto; border:1px solid #cbd5e1; border-radius:8px; padding:12px; background:#e2e8f0;">
+        <div id="barcodePrintPreviewArea" style="max-height:420px; overflow:auto; -webkit-overflow-scrolling:touch; border:1px solid #cbd5e1; border-radius:8px; padding:10px; background:#e2e8f0;">
           <!-- Aperçu généré dynamiquement -->
         </div>
       </div>
-      <div class="modal-footer" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-        <div style="font-size:11px; color:#475569;">
+      <div class="modal-footer barcode-modal-footer" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <div class="d-none-mobile" style="font-size:11px; color:#475569;">
           <i class="fa-solid fa-lock text-success"></i> Codes permanents Code 128 compatibles douchettes USB/Bluetooth et caméras smartphones.
         </div>
-        <div style="display:flex; gap:8px;">
-          <button class="btn btn-secondary" onclick="closeBarcodePrintModal()">Fermer</button>
-          <button class="btn btn-primary" onclick="executeBarcodePrint()">
+        <div class="barcode-modal-footer-actions" style="display:flex; gap:8px; margin-left:auto;">
+          <button type="button" class="btn btn-secondary" onclick="closeBarcodePrintModal()">Fermer</button>
+          <button type="button" class="btn btn-primary" onclick="executeBarcodePrint()">
             <i class="fa-solid fa-print"></i> Imprimer / Exporter PDF
           </button>
         </div>
