@@ -2355,7 +2355,7 @@ app.delete('/api/products/:id', (req, res) => {
   }
   const prod = products[idx];
   // Bloquer la suppression si une commande fournisseur en cours (non clôturée) référence cet article
-  const activeOrders = (DB.getSupplierOrders() || []).filter(o =>
+  const activeOrders = getUnifiedSupplierOrders().filter(o =>
     !o.cloture && o.statut !== 'RECU' &&
     (o.articles || []).some(a => a.product_id === prod.id)
   );
@@ -3198,7 +3198,7 @@ app.delete('/api/suppliers/:id', (req, res) => {
   const idx = suppliers.findIndex(s => s.id === req.params.id);
   if (idx === -1) return res.status(404).json({ success: false, message: "Fournisseur introuvable." });
   const targetSup = suppliers[idx];
-  const openOrders = (DB.getSupplierOrders() || []).filter(o =>
+  const openOrders = getUnifiedSupplierOrders().filter(o =>
     o.supplier_id === targetSup.id && !o.cloture && o.statut !== 'RECU'
   );
   if (openOrders.length > 0) {
@@ -3549,7 +3549,7 @@ app.post('/api/sales/direct', (req, res) => {
     const defaultSupId = prodObj ? (prodObj.fournisseur_id || (Array.isArray(prodObj.supplier_ids) && prodObj.supplier_ids[0]) || '') : '';
     const itemDeliveryStatus = isService
       ? 'LIVRE'
-      : (manquant > 0 ? 'A_COMMANDER' : 'LIVRE');
+      : (manquant > 0 ? 'COMMANDE' : 'LIVRE');
 
     const unitComm = Math.max(0, Math.round(Number(it.commission_unitaire_fcfa) || 0));
     const lineComm = Math.round(unitComm * requestedQty);
@@ -3756,15 +3756,22 @@ app.post('/api/sales/direct', (req, res) => {
       }
     ] : [],
     has_backorder: total_a_commander > 0,
-    statut_livraison_global: total_a_commander > 0 ? (total_dispo_boutique > 0 ? "PARTIEL" : "A_COMMANDER") : "LIVRE",
+    statut_livraison_global: total_a_commander > 0 ? "COMMANDE" : "LIVRE",
     total_dispo_boutique: total_dispo_boutique,
     total_a_commander: total_a_commander,
     besoins_fournisseur: besoinsFournisseur,
+    supplier_orders: [],
     commercial: commercialData,
     bon_sortie_id: exitNumber,
     pickup_code: pickupSecurityCode,
     type_vente: isCredit ? "VENTE_CREDIT" : (total_a_commander > 0 ? "VENTE_MIXTE_STOCK_COMMANDE" : "VENTE_DIRECTE_COMPTOIR")
   };
+
+  // Règle métier : dès qu'il manque du stock à la vente, les articles sont immédiatement considérés COMMANDÉS
+  // et rattachés à la vente (source de vérité unique, zéro duplication d'articles).
+  if (total_a_commander > 0) {
+    initializeSaleSupplierOrdersOnCreate(sale, authUser, nowISO);
+  }
 
   const exitOrder = {
     id: "EXIT-" + Date.now(),
@@ -4342,35 +4349,209 @@ app.post('/api/orders/:id/deliver-client', (req, res) => {
   });
 });
 
+// ============================================================================
+// SOURCE DE VÉRITÉ UNIQUE : COMMANDES FOURNISSEURS RATTACHÉES À LA VENTE
+// Les quantités, prix d'achat unitaires et statuts vivent UNIQUEMENT dans sale.items[].
+// sale.supplier_orders[] ne stocke que les pointeurs (item_indices) + fournisseur + transport + avances.
+// ============================================================================
+function materializeSaleSupplierOrders(sale) {
+  if (!sale || !Array.isArray(sale.supplier_orders) || sale.supplier_orders.length === 0) return [];
+  const items = Array.isArray(sale.items) ? sale.items : [];
+  return sale.supplier_orders.map((ord) => {
+    const indices = Array.isArray(ord.item_indices)
+      ? ord.item_indices.map(Number).filter(i => !isNaN(i) && i >= 0 && i < items.length)
+      : [];
+    const articles = indices.map((i) => {
+      const it = items[i];
+      const qty = Number(it.quantite) || Number(it.quantite_demandee) || 0;
+      const isTileM2 = it.is_tile_m2 === true;
+      const m2F = isTileM2 ? (Number(it.surface_par_carton_m2) > 0 ? Number(it.surface_par_carton_m2) : getStoredItemM2FactorBackend(it)) : 1;
+      const unitBuy = Math.max(0, Number(it.prix_achat_unitaire) || Number(it.prix_achat_ht) || 0);
+      const lineTotal = Math.round(qty * m2F * unitBuy);
+      return {
+        item_index: i,
+        product_id: it.product_id || '',
+        name: it.name || 'Article',
+        code: it.code || '',
+        format: it.format || '',
+        unite: it.unite_vente || '',
+        is_tile_m2: isTileM2,
+        surface_par_carton_m2: m2F,
+        surface_totale_m2: isTileM2 ? Math.round(qty * m2F * 100) / 100 : null,
+        quantite: qty,
+        prix_achat_unitaire: unitBuy,
+        prix_vente_unitaire: Number(it.prix_unitaire_ttc) || 0,
+        total_achat: lineTotal
+      };
+    });
+    const totalHt = articles.reduce((sum, a) => sum + (Number(a.total_achat) || 0), 0);
+    const fraisTransport = Math.max(0, Math.round(Number(ord.frais_transport) || 0));
+    const pays = Array.isArray(ord.paiements_fournisseur) ? ord.paiements_fournisseur : [];
+    const advancePaid = pays.length > 0
+      ? pays.reduce((sum, p) => sum + Math.round(Number(p.montant) || 0), 0)
+      : Math.max(0, Math.round(Number(ord.montant_avance_verse) || 0));
+    const allDelivered = indices.length > 0 && indices.every(i => String(items[i].statut_livraison || '').toUpperCase() === 'LIVRE');
+    const isSaleDelivered = String(sale.statut_livraison_global || '').toUpperCase() === 'LIVRE';
+    const closed = allDelivered || isSaleDelivered;
+
+    return {
+      id: ord.id,
+      order_number: ord.order_number || ord.id,
+      embedded_in_sale: true,
+      sale_id: sale.id,
+      invoice_number: sale.invoice_number || sale.id,
+      client_id: sale.client ? (sale.client.id || '') : '',
+      client_name: sale.client ? (sale.client.name || 'Client') : 'Client',
+      client_phone: sale.client ? (sale.client.phone || '') : '',
+      supplier_id: ord.supplier_id || '',
+      supplier_name: ord.supplier_name || 'Fournisseur à préciser',
+      item_indices: indices,
+      date_commande: ord.date_commande || sale.date,
+      statut: closed ? 'RECU' : 'COMMANDE',
+      statut_livraison_client: closed ? 'LIVRE_CLOTURE' : 'EN_ATTENTE',
+      cloture: closed,
+      motif: ord.motif || `Commande client ${sale.client ? sale.client.name : ''} (${sale.invoice_number || sale.id})`,
+      articles,
+      total_ht: totalHt,
+      frais_transport: fraisTransport,
+      total_cout_avec_transport: totalHt + fraisTransport,
+      montant_avance_verse: advancePaid,
+      paiements_fournisseur: pays,
+      livraison_prevue: ord.livraison_prevue || '',
+      cree_par: ord.cree_par || sale.vendeur_name || 'Boutique',
+      cree_par_id: ord.cree_par_id || sale.vendeur_id || null,
+      cree_par_code: ord.cree_par_code || sale.vendeur_code || ''
+    };
+  });
+}
+
+function getUnifiedSupplierOrders(salesOverride = null) {
+  const sales = Array.isArray(salesOverride) ? salesOverride : (DB.getSales() || []);
+  const legacyOrders = DB.getSupplierOrders ? (DB.getSupplierOrders() || []) : [];
+  const salesById = new Map(sales.map(s => [s.id, s]));
+  const salesWithEmbedded = new Set();
+  const embeddedOrderIds = new Set();
+  const result = [];
+
+  sales.forEach(s => {
+    if (Array.isArray(s.supplier_orders) && s.supplier_orders.length > 0) {
+      salesWithEmbedded.add(s.id);
+      materializeSaleSupplierOrders(s).forEach(mo => {
+        embeddedOrderIds.add(mo.id);
+        result.push(mo);
+      });
+    }
+  });
+
+  legacyOrders.forEach(o => {
+    if (!o || o.statut === 'ANNULE' || o.linked_sale_cancelled) return;
+    if (embeddedOrderIds.has(o.id)) return;
+    if (o.sale_id && salesWithEmbedded.has(o.sale_id)) return;
+    if (o.sale_id && !salesById.has(o.sale_id)) return; // Ne jamais exposer une commande orpheline de vente supprimée
+    result.push(o);
+  });
+
+  return result;
+}
+
+function initializeSaleSupplierOrdersOnCreate(sale, authUser, nowISO) {
+  const items = Array.isArray(sale.items) ? sale.items : [];
+  const suppliers = DB.getSuppliers ? (DB.getSuppliers() || []) : [];
+  const grouped = new Map();
+
+  items.forEach((it, idx) => {
+    if (it.is_prestation || Number(it.quantite_a_commander || 0) <= 0) return;
+    it.statut_livraison = 'COMMANDE';
+    const supId = String(it.supplier_id || '').trim() || 'UNASSIGNED';
+    const supRec = suppliers.find(s => s.id === supId);
+    const supName = (it.supplier_name && String(it.supplier_name).trim()) || (supRec ? supRec.name : 'Fournisseur à préciser');
+    if (!grouped.has(supId)) {
+      grouped.set(supId, {
+        supplier_id: supId === 'UNASSIGNED' ? '' : supId,
+        supplier_name: supName,
+        item_indices: []
+      });
+    }
+    grouped.get(supId).item_indices.push(idx);
+  });
+
+  if (grouped.size === 0) return;
+
+  const existingCount = getUnifiedSupplierOrders().length;
+  const dt = new Date(nowISO || Date.now());
+  const year = dt.getFullYear();
+  const month = String(dt.getMonth() + 1).padStart(2, '0');
+  const embedded = [];
+  let seq = 0;
+
+  grouped.forEach((g) => {
+    seq++;
+    const orderId = `SF-${Date.now()}-${seq}`;
+    const orderNum = `CMD-FOURN-${year}${month}-${String(existingCount + seq).padStart(3, '0')}`;
+    embedded.push({
+      id: orderId,
+      order_number: orderNum,
+      supplier_id: g.supplier_id,
+      supplier_name: g.supplier_name,
+      item_indices: g.item_indices,
+      date_commande: nowISO,
+      frais_transport: 0,
+      montant_avance_verse: 0,
+      paiements_fournisseur: [],
+      livraison_prevue: '',
+      motif: `Commande client ${sale.client ? sale.client.name : ''} (${sale.invoice_number})`,
+      cree_par: authUser ? authUser.name : 'Boutique',
+      cree_par_id: authUser ? authUser.id : null,
+      cree_par_code: resolveUserAcronym(authUser)
+    });
+    g.item_indices.forEach(i => {
+      items[i].supplier_id = g.supplier_id;
+      items[i].supplier_name = g.supplier_name;
+      items[i].supplier_order_id = orderId;
+      items[i].supplier_order_number = orderNum;
+      items[i].statut_livraison = 'COMMANDE';
+    });
+  });
+
+  sale.supplier_orders = embedded;
+  if (Array.isArray(sale.besoins_fournisseur)) {
+    sale.besoins_fournisseur.forEach(b => {
+      const matched = embedded.find(o => o.item_indices.some(i => items[i] && items[i].product_id === b.product_id));
+      b.statut = 'COMMANDE_CHEZ_FOURNISSEUR';
+      if (matched) {
+        b.supplier_order_id = matched.id;
+        b.fournisseur_cmd_id = matched.order_number;
+        b.supplier_name = matched.supplier_name;
+      }
+    });
+  }
+}
+
 function recomputeSaleDeliveryState(sale) {
   if (!sale || !Array.isArray(sale.items)) return sale;
   let delivered = 0;
-  let ready = 0;
   let ordered = 0;
-  let toOrder = 0;
   sale.items.forEach(it => {
     if (!it.statut_livraison) {
-      it.statut_livraison = (it.is_prestation || Number(it.quantite_a_commander || 0) === 0) ? 'LIVRE' : 'A_COMMANDER';
+      it.statut_livraison = (it.is_prestation || Number(it.quantite_a_commander || 0) === 0) ? 'LIVRE' : 'COMMANDE';
     }
     const st = String(it.statut_livraison).toUpperCase();
-    if (st === 'LIVRE') delivered++;
-    else if (st === 'PRET_A_LIVRER') ready++;
-    else if (st === 'COMMANDE') ordered++;
-    else toOrder++;
+    if (st === 'LIVRE') {
+      delivered++;
+    } else {
+      // Tout article non encore livré est unifié sous le statut unique COMMANDÉ
+      if (st === 'A_COMMANDER') it.statut_livraison = 'COMMANDE';
+      ordered++;
+    }
   });
   const total = sale.items.length;
   if (total === 0 || delivered === total) {
     sale.statut_livraison_global = 'LIVRE';
-  } else if (delivered > 0) {
-    sale.statut_livraison_global = 'PARTIEL';
-  } else if (ready === total) {
-    sale.statut_livraison_global = 'PRET_A_LIVRER';
-  } else if (ordered > 0 || ready > 0) {
-    sale.statut_livraison_global = 'COMMANDE';
+    sale.has_backorder = false;
   } else {
-    sale.statut_livraison_global = 'A_COMMANDER';
+    sale.statut_livraison_global = 'COMMANDE';
+    sale.has_backorder = true;
   }
-  sale.has_backorder = (toOrder + ordered + ready) > 0;
   return sale;
 }
 
@@ -4387,15 +4568,16 @@ app.get('/api/sales/:id', (req, res) => {
   const sales = DB.getSales();
   const sale = sales.find(s => s.id === req.params.id || s.invoice_number === req.params.id);
   if (!sale) return res.status(404).json({ success: false, message: "Facture introuvable" });
-  const supplierOrders = DB.getSupplierOrders().filter(o => o.sale_id === sale.id || o.invoice_number === sale.invoice_number);
+  const supplierOrders = getUnifiedSupplierOrders(sales).filter(o => o.sale_id === sale.id || o.invoice_number === sale.invoice_number);
   res.json({ success: true, sale, linked_supplier_orders: supplierOrders });
 });
 
-// Dispatch multi-fournisseurs immédiatement après une vente (1 vente -> 1 ou plusieurs commandes fournisseurs)
+// Enregistrement / mise à jour des infos fournisseur (fournisseur, transport, avance, date prévue, notes)
+// directement sur la Vente (source de vérité unique — ne modifie PAS le prix d'achat côté employé)
 app.post('/api/sales/:id/dispatch-supplier-orders', (req, res) => {
   const authUser = getAuthUser(req);
   if (!userHasPermission(authUser, 'orders.manage') && !userHasPermission(authUser, 'pos.sell')) {
-    return res.status(403).json({ success: false, message: "Accès non autorisé pour passer une commande fournisseur." });
+    return res.status(403).json({ success: false, message: "Accès non autorisé pour enregistrer une commande fournisseur." });
   }
   const sales = DB.getSales();
   const saleIdx = sales.findIndex(s => s.id === req.params.id || s.invoice_number === req.params.id);
@@ -4418,99 +4600,84 @@ app.post('/api/sales/:id/dispatch-supplier-orders', (req, res) => {
   }
 
   const suppliers = DB.getSuppliers();
-  const supplierOrders = DB.getSupplierOrders();
+  const existingEmbedded = Array.isArray(sale.supplier_orders) ? sale.supplier_orders : [];
+  const baseOrderCount = getUnifiedSupplierOrders(sales).length;
   const nowISO = new Date().toISOString();
   const year = new Date().getFullYear();
   const month = String(new Date().getMonth() + 1).padStart(2, '0');
 
-  // Regrouper les articles par fournisseur distinct
+  // Regrouper les indices d'articles par fournisseur choisi (sans dupliquer ni modifier prix_achat_unitaire)
   const grouped = new Map();
+  const assignedIndices = new Set();
+
   assignments.forEach((a) => {
+    let idx = Number(a.item_index);
+    if (isNaN(idx) || !sale.items || !sale.items[idx]) {
+      idx = (sale.items || []).findIndex(it => it.product_id === a.product_id);
+    }
+    if (idx < 0 || !sale.items || !sale.items[idx]) return;
+    assignedIndices.add(idx);
+
     const supId = String(a.supplier_id || '').trim() || 'UNASSIGNED';
     const supRec = suppliers.find(s => s.id === supId);
     const supName = (a.supplier_name && String(a.supplier_name).trim()) || (supRec ? supRec.name : 'Fournisseur Usine');
     if (!grouped.has(supId)) {
-      grouped.set(supId, { supplier_id: supId, supplier_name: supName, rows: [] });
+      grouped.set(supId, { supplier_id: supId === 'UNASSIGNED' ? '' : supId, supplier_name: supName, key: supId, item_indices: [] });
     }
-    grouped.get(supId).rows.push(a);
+    if (!grouped.get(supId).item_indices.includes(idx)) {
+      grouped.get(supId).item_indices.push(idx);
+    }
   });
 
-  const createdOrders = [];
+  if (grouped.size === 0) {
+    return res.status(400).json({ success: false, message: "Aucun article valide trouvé dans la vente." });
+  }
+
+  // Conserver les commandes embarquées existantes dont aucun article n'est réassigné
+  const keptEmbedded = existingEmbedded
+    .map(ord => ({
+      ...ord,
+      item_indices: (ord.item_indices || []).filter(i => !assignedIndices.has(Number(i)))
+    }))
+    .filter(ord => ord.item_indices.length > 0);
+
   let seqOffset = 0;
+  const updatedOrders = [];
 
-  grouped.forEach((group, supId) => {
+  grouped.forEach((group) => {
     seqOffset++;
-    const numCmd = `CMD-FOURN-${year}${month}-${String(supplierOrders.length + seqOffset).padStart(3, '0')}`;
-    const articles = [];
-    let totalAchat = 0;
+    // Réutiliser un n° de commande existant de cette vente si disponible
+    const reusable = existingEmbedded.find(o =>
+      (o.supplier_id && o.supplier_id === group.supplier_id) ||
+      (o.item_indices || []).some(i => group.item_indices.includes(Number(i)))
+    );
+    const orderId = (reusable && !keptEmbedded.some(k => k.id === reusable.id))
+      ? reusable.id
+      : `SF-${Date.now()}-${seqOffset}`;
+    const numCmd = (reusable && !keptEmbedded.some(k => k.id === reusable.id) && reusable.order_number)
+      ? reusable.order_number
+      : `CMD-FOURN-${year}${month}-${String(baseOrderCount + seqOffset).padStart(3, '0')}`;
 
-    group.rows.forEach((row) => {
-      const idx = Number(row.item_index);
-      const saleItem = (Array.isArray(sale.items) && !isNaN(idx) && sale.items[idx])
-        ? sale.items[idx]
-        : (sale.items || []).find(it => it.product_id === row.product_id);
-      const allProds = DB.getProducts();
-      const allCats = DB.getCategories ? DB.getCategories() : [];
-      const prodRec = allProds.find(p => p.id === (row.product_id || (saleItem ? saleItem.product_id : '')));
-      const qty = Math.max(0.01, Number(row.quantite) || (saleItem ? (Number(saleItem.quantite_a_commander) || Number(saleItem.quantite) || 1) : 1));
-      const unitBuy = Math.max(0, Number(row.prix_achat_unitaire) || (saleItem ? (Number(saleItem.prix_achat_unitaire) || Number(saleItem.prix_achat_ht) || 0) : 0));
-      const isTileM2 = Boolean(
-        row.is_tile_m2 === true ||
-        (saleItem && saleItem.is_tile_m2 === true) ||
-        (row.is_tile_m2 !== false && (!saleItem || saleItem.is_tile_m2 !== false) && prodRec && isTileProductBackend(prodRec, allCats))
-      );
-      const m2Factor = isTileM2
-        ? (Number(row.surface_par_carton_m2) || (saleItem && Number(saleItem.surface_par_carton_m2)) || getProductM2PerCartonBackend(prodRec, allCats) || 1)
-        : 1;
-      const lineTotal = Math.round(qty * m2Factor * unitBuy);
-      totalAchat += lineTotal;
+    const rawAdvance = supplierAdvances[group.key] !== undefined
+      ? Number(supplierAdvances[group.key])
+      : (supplierAdvances[group.supplier_id] !== undefined ? Number(supplierAdvances[group.supplier_id]) : 0);
+    const advancePaid = Math.max(0, Math.round(isNaN(rawAdvance) ? 0 : rawAdvance));
 
-      articles.push({
-        item_index: !isNaN(idx) ? idx : null,
-        product_id: row.product_id || (saleItem ? saleItem.product_id : ''),
-        name: row.name || (saleItem ? saleItem.name : 'Article'),
-        code: saleItem ? (saleItem.code || '') : '',
-        format: saleItem ? (saleItem.format || '') : '',
-        unite: saleItem ? (saleItem.unite_vente || '') : '',
-        is_tile_m2: isTileM2,
-        surface_par_carton_m2: m2Factor,
-        surface_totale_m2: isTileM2 ? Math.round(qty * m2Factor * 100) / 100 : null,
-        quantite: qty,
-        prix_achat_unitaire: unitBuy,
-        prix_vente_unitaire: saleItem ? (Number(saleItem.prix_unitaire_ttc) || 0) : 0,
-        total_achat: lineTotal
-      });
-    });
-
-    const rawAdvance = supplierAdvances[supId] !== undefined
-      ? Number(supplierAdvances[supId])
-      : Number(group.rows[0] && group.rows[0].montant_avance_fournisseur);
-    const advancePaid = Math.max(0, isNaN(rawAdvance) ? 0 : rawAdvance);
-    const rawTransport = supplierTransports[supId] !== undefined
-      ? Number(supplierTransports[supId])
-      : (seqOffset === 1 ? globalTransport : 0);
+    const rawTransport = supplierTransports[group.key] !== undefined
+      ? Number(supplierTransports[group.key])
+      : (supplierTransports[group.supplier_id] !== undefined
+        ? Number(supplierTransports[group.supplier_id])
+        : (seqOffset === 1 ? globalTransport : 0));
     const fraisTransport = Math.max(0, Math.round(isNaN(rawTransport) ? 0 : rawTransport));
-    const orderId = `SF-${Date.now()}-${seqOffset}`;
 
-    const newOrder = {
+    const orderEntry = {
       id: orderId,
       order_number: numCmd,
-      sale_id: sale.id,
-      invoice_number: sale.invoice_number,
-      client_id: sale.client ? (sale.client.id || '') : '',
-      client_name: sale.client ? (sale.client.name || 'Client') : 'Client',
-      client_phone: sale.client ? (sale.client.phone || '') : '',
-      supplier_id: group.supplier_id === 'UNASSIGNED' ? '' : group.supplier_id,
+      supplier_id: group.supplier_id,
       supplier_name: group.supplier_name,
-      date_commande: nowISO,
-      statut: 'COMMANDE',
-      statut_livraison_client: 'EN_ATTENTE',
-      cloture: false,
-      motif: globalNotes || `Commande client ${sale.client ? sale.client.name : ''} (${sale.invoice_number})`,
-      articles,
-      total_ht: totalAchat,
+      item_indices: group.item_indices,
+      date_commande: (reusable && reusable.date_commande) || sale.date || nowISO,
       frais_transport: fraisTransport,
-      total_cout_avec_transport: totalAchat + fraisTransport,
       montant_avance_verse: advancePaid,
       paiements_fournisseur: advancePaid > 0 ? [{
         numero: 1,
@@ -4522,62 +4689,61 @@ app.post('/api/sales/:id/dispatch-supplier-orders', (req, res) => {
         user_name: authUser ? authUser.name : 'Boutique'
       }] : [],
       livraison_prevue: livraisonPrevue,
-      besoins_clients_inclus: articles.map(a => a.product_id).filter(Boolean),
+      motif: globalNotes || `Commande client ${sale.client ? sale.client.name : ''} (${sale.invoice_number})`,
       cree_par: authUser ? authUser.name : 'Boutique',
       cree_par_id: authUser ? authUser.id : null,
       cree_par_code: resolveUserAcronym(authUser)
     };
 
-    supplierOrders.push(newOrder);
-    createdOrders.push(newOrder);
+    keptEmbedded.push(orderEntry);
+    updatedOrders.push(orderEntry);
 
-    // Mettre à jour les lignes de la vente liées à cette commande fournisseur
-    articles.forEach((art) => {
-      const targetItem = (art.item_index !== null && sale.items && sale.items[art.item_index])
-        ? sale.items[art.item_index]
-        : (sale.items || []).find(it => it.product_id === art.product_id);
-      if (targetItem) {
-        targetItem.statut_livraison = 'COMMANDE';
-        targetItem.supplier_id = newOrder.supplier_id;
-        targetItem.supplier_name = newOrder.supplier_name;
-        targetItem.supplier_order_id = newOrder.id;
-        targetItem.supplier_order_number = newOrder.order_number;
-        if (art.prix_achat_unitaire > 0) {
-          targetItem.prix_achat_unitaire = art.prix_achat_unitaire;
-          const m2F = art.is_tile_m2 ? (Number(art.surface_par_carton_m2) || 1) : getStoredItemM2FactorBackend(targetItem);
-          targetItem.cout_achat_total = Math.round(art.prix_achat_unitaire * (Number(targetItem.quantite) || art.quantite) * m2F);
-        }
-      }
+    group.item_indices.forEach((i) => {
+      const targetItem = sale.items[i];
+      if (!targetItem) return;
+      targetItem.statut_livraison = 'COMMANDE';
+      targetItem.supplier_id = group.supplier_id;
+      targetItem.supplier_name = group.supplier_name;
+      targetItem.supplier_order_id = orderId;
+      targetItem.supplier_order_number = numCmd;
       if (Array.isArray(sale.besoins_fournisseur)) {
         sale.besoins_fournisseur.forEach(b => {
-          if (b.product_id === art.product_id) {
+          if (b.product_id === targetItem.product_id) {
             b.statut = 'COMMANDE_CHEZ_FOURNISSEUR';
-            b.fournisseur_cmd_id = newOrder.order_number;
-            b.supplier_order_id = newOrder.id;
-            b.supplier_name = newOrder.supplier_name;
+            b.fournisseur_cmd_id = numCmd;
+            b.supplier_order_id = orderId;
+            b.supplier_name = group.supplier_name;
           }
         });
       }
     });
-
-    DB.logAudit(
-      authUser,
-      'COMMANDE_FOURNISSEUR_VENTE',
-      `Commande ${numCmd} (${newOrder.supplier_name}) générée pour ${sale.invoice_number} (${sale.client ? sale.client.name : ''}) — Achat: ${totalAchat.toLocaleString()} F, Avance fournisseur: ${advancePaid.toLocaleString()} F`,
-      'STOCK'
-    );
   });
 
+  sale.supplier_orders = keptEmbedded;
   recomputeSaleDeliveryState(sale);
   sales[saleIdx] = sale;
-  DB.saveSupplierOrders(supplierOrders);
   DB.saveSales(sales);
+
+  // Nettoyer toute ancienne commande legacy liée à cette vente pour garantir zéro doublon
+  const legacyOrders = DB.getSupplierOrders ? (DB.getSupplierOrders() || []) : [];
+  const cleanedLegacy = legacyOrders.filter(o => o.sale_id !== sale.id);
+  if (cleanedLegacy.length !== legacyOrders.length) {
+    DB.saveSupplierOrders(cleanedLegacy);
+  }
+
+  const materialized = materializeSaleSupplierOrders(sale);
+  DB.logAudit(
+    authUser,
+    'COMMANDE_FOURNISSEUR_VENTE',
+    `Commande(s) rattachée(s) à ${sale.invoice_number} (${sale.client ? sale.client.name : ''}) : ${materialized.map(o => `${o.order_number} ${o.supplier_name} [Transport: ${o.frais_transport.toLocaleString()} F, Avance: ${o.montant_avance_verse.toLocaleString()} F]`).join(' ; ')}`,
+    'VENTE'
+  );
 
   res.json({
     success: true,
-    created_orders: createdOrders,
+    created_orders: materialized,
     sale,
-    message: `${createdOrders.length} commande(s) fournisseur(s) enregistrée(s) en statut COMMANDÉ.`
+    message: `Commande fournisseur enregistrée — Vente ${sale.invoice_number} en statut COMMANDÉ.`
   });
 });
 
@@ -5142,7 +5308,10 @@ app.put('/api/sales/:id', (req, res) => {
     motif_remise,
     date_echeance,
     observations,
-    items: updatedItems
+    statut_livraison,
+    sync_catalog_purchase_price = true,
+    items: updatedItems,
+    supplier_orders: updatedSupplierOrders
   } = req.body || {};
 
   if (client_id && String(client_id).trim()) {
@@ -5162,6 +5331,9 @@ app.put('/api/sales/:id', (req, res) => {
   const products = DB.getProducts();
   const stockMovements = DB.getStockMovements();
   let stockChanged = false;
+  let catalogPriceChanged = false;
+  let updatedCatalogPriceCount = 0;
+  const oldIndexToNewIndex = new Map();
 
   if (Array.isArray(updatedItems) && updatedItems.length > 0) {
     const oldByProd = new Map();
@@ -5180,11 +5352,16 @@ app.put('/api/sales/:id', (req, res) => {
       const qty = Math.max(0.01, Number(row.quantite) || 0);
       const unitTtc = Math.max(0, Math.round(Number(row.prix_unitaire_ttc) || 0));
       const unitHt = company.tva_active ? Math.round(unitTtc / tvaFactor) : unitTtc;
-      const orig = (sale.items || []).find((x, i) =>
-        (row.item_index !== undefined && i === Number(row.item_index)) ||
-        (row.product_id && x.product_id === row.product_id && x.name === row.name)
-      ) || {};
-      const prodObj = !orig.is_prestation && row.product_id ? products.find(p => p.id === row.product_id) : null;
+      let origIdx = -1;
+      if (row.item_index !== undefined && !isNaN(Number(row.item_index)) && sale.items && sale.items[Number(row.item_index)]) {
+        origIdx = Number(row.item_index);
+      } else if (Array.isArray(sale.items)) {
+        origIdx = sale.items.findIndex(x => row.product_id && x.product_id === row.product_id && x.name === row.name);
+      }
+      const orig = (origIdx >= 0 && sale.items && sale.items[origIdx]) ? sale.items[origIdx] : {};
+      const prodObj = !orig.is_prestation && (row.product_id || orig.product_id)
+        ? products.find(p => p.id === (row.product_id || orig.product_id))
+        : null;
       const isService = Boolean(row.is_prestation !== undefined ? row.is_prestation : orig.is_prestation);
       const isTileM2 = !isService && Boolean(
         row.is_tile_m2 !== undefined ? row.is_tile_m2 : orig.is_tile_m2
@@ -5192,9 +5369,18 @@ app.put('/api/sales/:id', (req, res) => {
       const m2Factor = isTileM2
         ? (Number(row.surface_par_carton_m2) || Number(orig.surface_par_carton_m2) || getProductM2PerCartonBackend(prodObj) || 1)
         : 1;
+      const prevUnitBuy = Math.max(0, Number(orig.prix_achat_unitaire || orig.prix_achat_ht || (prodObj ? (prodObj.prix_achat_ht || prodObj.pump || 0) : 0)) || 0);
       const unitBuy = isService
         ? 0
-        : Math.max(0, Number(row.prix_achat_unitaire !== undefined ? row.prix_achat_unitaire : (orig.prix_achat_unitaire || orig.prix_achat_ht || (prodObj ? (prodObj.prix_achat_ht || prodObj.pump || 0) : 0))) || 0);
+        : Math.max(0, Number(row.prix_achat_unitaire !== undefined ? row.prix_achat_unitaire : prevUnitBuy) || 0);
+
+      // Si le prix d'achat unitaire a été modifié dans Modifier la Vente -> synchroniser aussi le prix d'achat global de l'article
+      if (!isService && prodObj && sync_catalog_purchase_price !== false && unitBuy > 0 && unitBuy !== prevUnitBuy) {
+        prodObj.prix_achat_ht = unitBuy;
+        prodObj.dernier_prix_achat = unitBuy;
+        catalogPriceChanged = true;
+        updatedCatalogPriceCount++;
+      }
 
       const mergedItem = {
         ...orig,
@@ -5222,7 +5408,10 @@ app.put('/api/sales/:id', (req, res) => {
       if (isFromStock && mergedItem.product_id) {
         mergedItem.quantite_dispo = qty;
         newByProd.set(mergedItem.product_id, (newByProd.get(mergedItem.product_id) || 0) + qty);
+      } else if (!isService && Number(mergedItem.quantite_a_commander || 0) > 0) {
+        mergedItem.quantite_a_commander = qty;
       }
+      if (origIdx >= 0) oldIndexToNewIndex.set(origIdx, nextItems.length);
       nextItems.push(mergedItem);
     }
 
@@ -5251,6 +5440,111 @@ app.put('/api/sales/:id', (req, res) => {
     });
 
     sale.items = nextItems;
+
+    // Remapper les item_indices des commandes embarquées si des lignes ont été retirées
+    if (Array.isArray(sale.supplier_orders)) {
+      sale.supplier_orders = sale.supplier_orders
+        .map(ord => ({
+          ...ord,
+          item_indices: (ord.item_indices || [])
+            .map(oldI => oldIndexToNewIndex.get(Number(oldI)))
+            .filter(newI => newI !== undefined)
+        }))
+        .filter(ord => ord.item_indices.length > 0);
+    }
+  }
+
+  // Migrer d'éventuelles anciennes commandes legacy de cette vente dans sale.supplier_orders[] (source unique)
+  const legacyOrdersAll = DB.getSupplierOrders ? (DB.getSupplierOrders() || []) : [];
+  const legacyForThisSale = legacyOrdersAll.filter(o => o && o.sale_id === sale.id && !o.linked_sale_cancelled);
+  if ((!Array.isArray(sale.supplier_orders) || sale.supplier_orders.length === 0) && legacyForThisSale.length > 0) {
+    sale.supplier_orders = legacyForThisSale.map(lo => {
+      const indices = [];
+      (sale.items || []).forEach((it, idx) => {
+        if (it.supplier_order_id === lo.id || (lo.articles || []).some(a => a.product_id === it.product_id)) {
+          indices.push(idx);
+        }
+      });
+      return {
+        id: lo.id,
+        order_number: lo.order_number || lo.id,
+        supplier_id: lo.supplier_id || '',
+        supplier_name: lo.supplier_name || 'Fournisseur',
+        item_indices: indices,
+        date_commande: lo.date_commande || sale.date,
+        frais_transport: Math.max(0, Math.round(Number(lo.frais_transport) || 0)),
+        montant_avance_verse: Math.max(0, Math.round(Number(lo.montant_avance_verse) || 0)),
+        paiements_fournisseur: Array.isArray(lo.paiements_fournisseur) ? lo.paiements_fournisseur : [],
+        livraison_prevue: lo.livraison_prevue || '',
+        motif: lo.motif || '',
+        cree_par: lo.cree_par || sale.vendeur_name || 'Boutique',
+        cree_par_id: lo.cree_par_id || sale.vendeur_id || null,
+        cree_par_code: lo.cree_par_code || sale.vendeur_code || ''
+      };
+    }).filter(o => o.item_indices.length > 0);
+  }
+  if (legacyForThisSale.length > 0 && Array.isArray(sale.supplier_orders) && sale.supplier_orders.length > 0) {
+    DB.saveSupplierOrders(legacyOrdersAll.filter(o => o.sale_id !== sale.id));
+  }
+
+  // Appliquer les modifications de commandes fournisseurs liées (fournisseur, transport, avance, date prévue, notes)
+  if (Array.isArray(updatedSupplierOrders) && Array.isArray(sale.supplier_orders)) {
+    const suppliers = DB.getSuppliers ? (DB.getSuppliers() || []) : [];
+    updatedSupplierOrders.forEach(upd => {
+      if (!upd || !upd.id) return;
+      const target = sale.supplier_orders.find(o => o.id === upd.id);
+      if (!target) return;
+      if (upd.supplier_id !== undefined) {
+        const supRec = suppliers.find(s => s.id === upd.supplier_id);
+        target.supplier_id = String(upd.supplier_id || '').trim();
+        target.supplier_name = supRec ? supRec.name : (String(upd.supplier_name || '').trim() || target.supplier_name || 'Fournisseur à préciser');
+        (target.item_indices || []).forEach(i => {
+          if (sale.items && sale.items[i]) {
+            sale.items[i].supplier_id = target.supplier_id;
+            sale.items[i].supplier_name = target.supplier_name;
+          }
+        });
+      }
+      if (upd.frais_transport !== undefined) {
+        target.frais_transport = Math.max(0, Math.round(Number(upd.frais_transport) || 0));
+      }
+      if (upd.livraison_prevue !== undefined) {
+        target.livraison_prevue = String(upd.livraison_prevue || '').trim();
+      }
+      if (upd.motif !== undefined) {
+        target.motif = String(upd.motif || '').trim();
+      }
+      if (upd.montant_avance_verse !== undefined) {
+        const nextAdv = Math.max(0, Math.round(Number(upd.montant_avance_verse) || 0));
+        const prevAdv = Math.max(0, Math.round(Number(target.montant_avance_verse) || 0));
+        target.montant_avance_verse = nextAdv;
+        if (nextAdv !== prevAdv) {
+          target.paiements_fournisseur = nextAdv > 0 ? [{
+            numero: 1,
+            date: nowISO,
+            montant: nextAdv,
+            mode: upd.mode_reglement || (sale.reglement && sale.reglement.mode) || 'especes',
+            motif: `Règlement fournisseur mis à jour (${sale.invoice_number})`,
+            user_id: authUser ? authUser.id : null,
+            user_name: authUser ? authUser.name : 'Direction'
+          }] : [];
+        }
+      }
+    });
+  }
+
+  // Statut livraison global unifié (COMMANDE / LIVRE) si transmis depuis Modifier la Vente
+  if (statut_livraison && ['COMMANDE', 'LIVRE'].includes(String(statut_livraison).toUpperCase())) {
+    const nextDeliv = String(statut_livraison).toUpperCase();
+    (sale.items || []).forEach(it => {
+      if (nextDeliv === 'LIVRE') {
+        it.statut_livraison = 'LIVRE';
+        it.date_livraison = it.date_livraison || nowISO;
+      } else if (!it.is_prestation && (it.supplier_order_id || Number(it.quantite_a_commander || 0) > 0)) {
+        it.statut_livraison = 'COMMANDE';
+        it.date_livraison = null;
+      }
+    });
   }
 
   const grossTtc = (sale.items || []).reduce((sum, it) => sum + (Number(it.total_ttc) || Math.round((Number(it.prix_unitaire_ttc) || 0) * (Number(it.quantite) || 0))), 0);
@@ -5283,8 +5577,10 @@ app.put('/api/sales/:id', (req, res) => {
   recomputeSaleDeliveryState(sale);
   sales[saleIdx] = sale;
   DB.saveSales(sales);
-  if (stockChanged) {
+  if (stockChanged || catalogPriceChanged) {
     DB.saveProducts(products);
+  }
+  if (stockChanged) {
     DB.saveStockMovements(stockMovements);
   }
 
@@ -5303,11 +5599,17 @@ app.put('/api/sales/:id', (req, res) => {
   DB.logAudit(
     authUser,
     "MODIFICATION_VENTE",
-    `Modification de la vente ${sale.invoice_number} (${sale.client ? sale.client.name : ''}) : ${oldTotal.toLocaleString()} F -> ${totalTtc.toLocaleString()} FCFA.`,
+    `Modification de la vente ${sale.invoice_number} (${sale.client ? sale.client.name : ''}) : ${oldTotal.toLocaleString()} F -> ${totalTtc.toLocaleString()} FCFA${updatedCatalogPriceCount > 0 ? ` (${updatedCatalogPriceCount} prix d'achat catalogue synchronisé(s))` : ''}.`,
     "VENTE"
   );
 
-  res.json({ success: true, sale, message: `Vente ${sale.invoice_number} modifiée avec succès.` });
+  res.json({
+    success: true,
+    sale,
+    linked_supplier_orders: materializeSaleSupplierOrders(sale),
+    updated_catalog_prices_count: updatedCatalogPriceCount,
+    message: `Vente ${sale.invoice_number} et ses commandes liées modifiées avec succès.`
+  });
 });
 
 // Annuler / Supprimer une vente (Réservé Directeur et au-dessus)
@@ -5375,39 +5677,23 @@ app.delete('/api/sales/:id', (req, res) => {
     DB.saveExitOrders(keptExits);
   }
 
-  // 3. Traiter les commandes fournisseurs liées (zéro orphelin) :
-  // - Non réceptionnées et 0 F versé fournisseur -> supprimées proprement avec la vente
-  // - Déjà réceptionnées ou avance déjà versée -> détachées proprement (sale_id = null) pour préserver la traçabilité financière
+  // 3. Supprimer proprement toutes les commandes fournisseurs liées à cette vente (ZÉRO commande orpheline !)
+  // Les commandes embarquées dans sale.supplier_orders[] disparaissent déjà avec la vente ;
+  // on supprime également toute éventuelle ancienne commande legacy liée par sale_id ou invoice_number.
+  const embeddedRemovedCount = Array.isArray(sale.supplier_orders) ? sale.supplier_orders.length : 0;
   const supplierOrders = DB.getSupplierOrders() || [];
-  let ordersRemovedCount = 0;
-  let ordersDetachedCount = 0;
-  const keptSupplierOrders = [];
-  supplierOrders.forEach(o => {
-    const isLinked = (o.sale_id && o.sale_id === sale.id);
-    if (!isLinked) {
-      keptSupplierOrders.push(o);
-      return;
-    }
-    const advancePaid = Number(o.montant_avance_verse || 0);
-    const isReceived = o.statut === 'RECU';
-    if (!isReceived && advancePaid <= 0) {
-      ordersRemovedCount++;
-    } else {
-      o.sale_id = null;
-      o.linked_sale_cancelled = true;
-      o.motif = `[Vente ${sale.invoice_number || sale.id} annulée] ${o.motif || ''}`.trim();
-      keptSupplierOrders.push(o);
-      ordersDetachedCount++;
-    }
-  });
-  if (ordersRemovedCount > 0 || ordersDetachedCount > 0) {
+  const keptSupplierOrders = supplierOrders.filter(o =>
+    !(o && (o.sale_id === sale.id || (sale.invoice_number && o.invoice_number === sale.invoice_number && !o.is_stock_restock)))
+  );
+  const legacyRemovedCount = supplierOrders.length - keptSupplierOrders.length;
+  const totalOrdersRemoved = embeddedRemovedCount + legacyRemovedCount;
+  if (legacyRemovedCount > 0) {
     DB.saveSupplierOrders(keptSupplierOrders);
   }
 
   const cascadeSummary = [
     stockRestored ? 'stock réintégré' : '',
-    ordersRemovedCount > 0 ? `${ordersRemovedCount} commande(s) usine non payée(s) supprimée(s)` : '',
-    ordersDetachedCount > 0 ? `${ordersDetachedCount} commande(s) usine payée(s)/reçue(s) détachée(s)` : ''
+    totalOrdersRemoved > 0 ? `${totalOrdersRemoved} commande(s) fournisseur(s) liée(s) supprimée(s)` : ''
   ].filter(Boolean).join(', ');
 
   DB.logAudit(
@@ -6097,7 +6383,7 @@ app.get('/api/cash/status', (req, res) => {
   const active = sessions.find(s => s.statut === 'OUVERTE') || null;
   const allExpenses = DB.getCashExpenses();
   const sales = DB.getSales();
-  const supplierOrders = DB.getSupplierOrders();
+  const supplierOrders = getUnifiedSupplierOrders(sales);
   const customerOrders = DB.getCustomerOrders();
   const clientCredits = DB.getClientCredits();
   const products = DB.getProducts();
@@ -6656,7 +6942,7 @@ app.get('/api/dashboard/kpis', (req, res) => {
   const products = DB.getProducts() || [];
   const categories = DB.getCategories ? (DB.getCategories() || []) : [];
   const exitOrders = DB.getExitOrders() || [];
-  const supplierOrders = DB.getSupplierOrders() || [];
+  const supplierOrders = getUnifiedSupplierOrders(sales);
   const accountingEntries = DB.getAccountingEntries ? (DB.getAccountingEntries() || []) : [];
   const cashSessions = DB.getCashSessions ? (DB.getCashSessions() || []) : [];
   const clientCredits = DB.getClientCredits ? (DB.getClientCredits() || []) : [];
@@ -7343,7 +7629,7 @@ app.get('/api/cashflow/sorties', (req, res) => {
 
   const accountingEntries = DB.getAccountingEntries ? (DB.getAccountingEntries() || []) : [];
   const cashSessions = DB.getCashSessions ? (DB.getCashSessions() || []) : [];
-  const supplierOrders = DB.getSupplierOrders ? (DB.getSupplierOrders() || []) : [];
+  const supplierOrders = getUnifiedSupplierOrders();
 
   const pm = buildPeriodMatcher(req.query || {});
   const sourceFilter = String((req.query && req.query.source) || '').toUpperCase().trim();
@@ -7714,7 +8000,7 @@ app.get('/api/export/csv/:type', (req, res) => {
     });
   } else if (type === 'sorties') {
     const expenses = DB.getCashExpenses() || [];
-    const orders = DB.getSupplierOrders() || [];
+    const orders = getUnifiedSupplierOrders();
     const entries = (DB.getAccountingEntries() || []).filter(e => e && e.statut !== 'ANNULE' && e.type === 'SORTIE' && !e.partner_id && !['REMBOURSEMENT_ASSOCIE'].includes(e.categorie));
     const rows = [];
     expenses.forEach(ex => rows.push({ date: ex.date || '', source: 'DEPENSE_CAISSE', ref: ex.id, tiers: ex.beneficiaire || '', libelle: ex.motif || '', mode: 'especes', montant: Math.round(Number(ex.montant) || 0) }));
@@ -9044,8 +9330,8 @@ app.post('/api/commerciaux/:id/pay-commission', (req, res) => {
 // 11. COMMANDES FOURNISSEURS & BESOINS
 // ==========================================
 app.get('/api/supplier-orders', (req, res) => {
-  const supplierOrders = DB.getSupplierOrders();
   const sales = DB.getSales();
+  const supplierOrders = getUnifiedSupplierOrders(sales);
   const customerOrders = DB.getCustomerOrders();
   const products = DB.getProducts();
 
@@ -9319,21 +9605,48 @@ app.post('/api/supplier-orders/:id/receive', (req, res) => {
   res.json({ success: true, message: `Commande fournisseur ${order.order_number} réceptionnée avec succès ! Les articles sont prêts pour le client.`, order: order });
 });
 
-// Enregistrer une avance / règlement reversé au fournisseur sur une commande fournisseur
+  // Enregistrer une avance / règlement reversé au fournisseur (supporte les commandes embarquées dans la vente ET legacy)
 app.post('/api/supplier-orders/:id/payment', (req, res) => {
   const authUser = getAuthUser(req);
-  if (!userHasPermission(authUser, 'orders.manage') && !userHasPermission(authUser, 'caisse.manage')) {
+  if (!userHasPermission(authUser, 'orders.manage') && !userHasPermission(authUser, 'caisse.manage') && !userHasPermission(authUser, 'pos.sell')) {
     return res.status(403).json({ success: false, message: "Accès non autorisé." });
   }
-  const supplierOrders = DB.getSupplierOrders();
-  const order = supplierOrders.find(o => o.id === req.params.id || o.order_number === req.params.id);
-  if (!order) return res.status(404).json({ success: false, message: "Commande fournisseur introuvable." });
-
   const { montant, mode_reglement = 'especes', motif = '' } = req.body || {};
   const amount = Math.round(Number(montant) || 0);
   if (amount <= 0) return res.status(400).json({ success: false, message: "Montant invalide." });
 
   const nowISO = new Date().toISOString();
+
+  // 1. Chercher d'abord dans les commandes embarquées dans une vente (Source de Vérité Unique)
+  const sales = DB.getSales() || [];
+  for (let si = 0; si < sales.length; si++) {
+    const s = sales[si];
+    if (!Array.isArray(s.supplier_orders)) continue;
+    const emb = s.supplier_orders.find(o => o.id === req.params.id || o.order_number === req.params.id);
+    if (emb) {
+      emb.paiements_fournisseur = Array.isArray(emb.paiements_fournisseur) ? emb.paiements_fournisseur : [];
+      emb.paiements_fournisseur.push({
+        numero: emb.paiements_fournisseur.length + 1,
+        date: nowISO,
+        montant: amount,
+        mode: mode_reglement,
+        motif: String(motif || '').trim() || `Règlement fournisseur ${emb.supplier_name} (${s.invoice_number})`,
+        user_id: authUser ? authUser.id : null,
+        user_name: authUser ? authUser.name : 'Boutique'
+      });
+      emb.montant_avance_verse = emb.paiements_fournisseur.reduce((sum, p) => sum + Math.round(Number(p.montant) || 0), 0);
+      DB.saveSales(sales);
+      const matOrder = materializeSaleSupplierOrders(s).find(o => o.id === emb.id) || emb;
+      DB.logAudit(authUser, "PAIEMENT_FOURNISSEUR", `Versement de ${amount.toLocaleString()} FCFA à ${emb.supplier_name} (${emb.order_number} / ${s.invoice_number}). Total versé : ${emb.montant_avance_verse.toLocaleString()} FCFA.`, "FINANCE");
+      return res.json({ success: true, order: matOrder, sale: s, message: `Versement de ${amount.toLocaleString()} FCFA au fournisseur enregistré.` });
+    }
+  }
+
+  // 2. Fallback commandes legacy / réassort autonome
+  const supplierOrders = DB.getSupplierOrders();
+  const order = supplierOrders.find(o => o.id === req.params.id || o.order_number === req.params.id);
+  if (!order) return res.status(404).json({ success: false, message: "Commande fournisseur introuvable." });
+
   order.paiements_fournisseur = Array.isArray(order.paiements_fournisseur) ? order.paiements_fournisseur : [];
   order.paiements_fournisseur.push({
     numero: order.paiements_fournisseur.length + 1,
@@ -9399,11 +9712,22 @@ app.post('/api/supplier-orders/:id/deliver-client', (req, res) => {
   res.json({ success: true, order, message: `Commande ${order.order_number} marquée livrée au client et clôturée.` });
 });
 
-// Modifier une commande fournisseur (Réservé Directeur et au-dessus)
+// Modifier une commande fournisseur (Réservé Directeur+ — bloqué pour les commandes liées à une vente : passer par Modifier la vente !)
 app.put('/api/supplier-orders/:id', (req, res) => {
   const authUser = getAuthUser(req);
   if (!isDirectorOrHigher(authUser)) {
     return res.status(403).json({ success: false, message: "Modification d'une commande fournisseur réservée au Directeur et aux profils supérieurs." });
+  }
+
+  // Bloquer la modification isolée si la commande est liée à une vente (source de vérité unique = la vente)
+  const sales = DB.getSales() || [];
+  const parentSale = sales.find(s => Array.isArray(s.supplier_orders) && s.supplier_orders.some(o => o.id === req.params.id || o.order_number === req.params.id));
+  if (parentSale) {
+    return res.status(400).json({
+      success: false,
+      sale_id: parentSale.id,
+      message: `Cette commande est liée à la vente ${parentSale.invoice_number}. Utilisez « Modifier la vente » pour garantir la cohérence des prix et statuts.`
+    });
   }
 
   const supplierOrders = DB.getSupplierOrders();
@@ -9411,6 +9735,13 @@ app.put('/api/supplier-orders/:id', (req, res) => {
   if (idx === -1) return res.status(404).json({ success: false, message: "Commande fournisseur introuvable." });
 
   const order = supplierOrders[idx];
+  if (order.sale_id) {
+    return res.status(400).json({
+      success: false,
+      sale_id: order.sale_id,
+      message: `Cette commande est liée à la vente ${order.invoice_number || order.sale_id}. Utilisez « Modifier la vente » pour la modifier sans divergence.`
+    });
+  }
   const oldTotal = Number(order.total_ht) || 0;
   const oldTransport = Number(order.frais_transport) || 0;
   const nowISO = new Date().toISOString();
@@ -9790,17 +10121,10 @@ app.get('/api/dependencies/:entity/:id', (req, res) => {
       const cnt = Math.max(1, payments.length);
       warnings.push(`• ${cnt} paiement(s) client(s) encaissé(s) (${totalPaid.toLocaleString()} FCFA) seront retirés de l'historique.`);
     }
-    const linkedOrders = (DB.getSupplierOrders() || []).filter(o => o.sale_id && o.sale_id === sale.id);
+    const linkedOrders = getUnifiedSupplierOrders().filter(o => o.sale_id && o.sale_id === sale.id);
     if (linkedOrders.length > 0) {
-      const unpaidUnrec = linkedOrders.filter(o => o.statut !== 'RECU' && Number(o.montant_avance_verse || 0) <= 0);
-      const paidOrRec = linkedOrders.filter(o => o.statut === 'RECU' || Number(o.montant_avance_verse || 0) > 0);
-      if (unpaidUnrec.length > 0) {
-        warnings.push(`• ${unpaidUnrec.length} commande(s) fournisseur(s) non payée(s) et non reçue(s) (${unpaidUnrec.map(o => o.order_number).join(', ')}) seront supprimées avec la vente.`);
-      }
-      if (paidOrRec.length > 0) {
-        const sumAdv = paidOrRec.reduce((a, o) => a + Math.round(Number(o.montant_avance_verse || 0)), 0);
-        warnings.push(`• ${paidOrRec.length} commande(s) fournisseur(s) déjà payée(s) ou reçue(s) (avances : ${sumAdv.toLocaleString()} FCFA) seront détachées et conservées dans Sorties pour la traçabilité.`);
-      }
+      const sumAdv = linkedOrders.reduce((a, o) => a + Math.round(Number(o.montant_avance_verse || 0)), 0);
+      warnings.push(`• ${linkedOrders.length} commande(s) fournisseur(s) liée(s) (${linkedOrders.map(o => o.order_number).join(', ')}${sumAdv > 0 ? ` — avances : ${sumAdv.toLocaleString()} FCFA` : ''}) seront supprimées proprement avec la vente (aucune commande orpheline).`);
     }
     const linkedCredits = (DB.getClientCredits() || []).filter(c => c.sale_id === sale.id);
     if (linkedCredits.length > 0) {
@@ -9843,7 +10167,7 @@ app.get('/api/dependencies/:entity/:id', (req, res) => {
     const sup = (DB.getSuppliers() || []).find(s => s.id === id);
     if (!sup) return res.status(404).json({ success: false, message: "Fournisseur introuvable." });
     label = sup.name;
-    const allOrders = (DB.getSupplierOrders() || []).filter(o => o.supplier_id === sup.id);
+    const allOrders = getUnifiedSupplierOrders().filter(o => o.supplier_id === sup.id);
     const openOrders = allOrders.filter(o => !o.cloture && o.statut !== 'RECU');
     if (openOrders.length > 0) {
       can_delete = false;
@@ -9859,7 +10183,7 @@ app.get('/api/dependencies/:entity/:id', (req, res) => {
     const prod = (DB.getProducts() || []).find(p => p.id === id);
     if (!prod) return res.status(404).json({ success: false, message: "Article introuvable." });
     label = `${prod.name} (${prod.code || prod.id})`;
-    const openOrders = (DB.getSupplierOrders() || []).filter(o => !o.cloture && o.statut !== 'RECU' && (o.articles || []).some(a => a.product_id === prod.id));
+    const openOrders = getUnifiedSupplierOrders().filter(o => !o.cloture && o.statut !== 'RECU' && (o.articles || []).some(a => a.product_id === prod.id));
     if (openOrders.length > 0) {
       can_delete = false;
       recommend_archive = true;

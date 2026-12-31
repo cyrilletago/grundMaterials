@@ -435,14 +435,6 @@
         </div>
       </button>
 
-      <button class="nav-item" data-tab="tab-orders" onclick="switchTab('tab-orders')">
-        <div class="nav-item-content">
-          <i class="fa-solid fa-truck-ramp-box"></i>
-          <span>Commandes</span>
-        </div>
-        <span class="badge-count orange" id="badgeOrdersPending">0</span>
-      </button>
-
       <button class="nav-item" data-tab="tab-stock" data-nav-group="stocks" onclick="switchTab('tab-stock')">
         <div class="nav-item-content">
           <i class="fa-solid fa-boxes-stacked"></i>
@@ -665,8 +657,8 @@
           <button class="btn btn-secondary btn-sm" onclick="openServiceModal()">
             <i class="fa-solid fa-truck"></i> + Prestation / Transport
           </button>
-          <button class="btn btn-warning btn-sm" onclick="switchTab('tab-orders')">
-            <i class="fa-solid fa-calendar-days"></i> Grande Quantité ou Mensualités
+          <button class="btn btn-outline-primary btn-sm" onclick="openSalesFilteredByStatus('COMMANDE')">
+            <i class="fa-solid fa-truck-fast"></i> Ventes Commandées
           </button>
         </div>
       </div>
@@ -1686,8 +1678,13 @@
             <input type="text" id="searchSalesInput" placeholder="Rechercher par N° facture, client, vendeur..." oninput="onSalesSearchInput()">
           </div>
           <div class="table-toolbar-right">
-            <select id="salesPaymentStatusFilter" class="form-control" style="max-width:190px; padding:5px 10px; font-size:12px;" onchange="onSalesStatusFilterChange()">
-              <option value="all">Statut : Toutes les ventes</option>
+            <select id="salesDeliveryStatusFilter" class="form-control" style="max-width:175px; padding:5px 10px; font-size:12px;" onchange="onSalesStatusFilterChange()">
+              <option value="all">Livraison : Tous</option>
+              <option value="COMMANDE">⏳ Commandées</option>
+              <option value="LIVRE">✓ Livrées</option>
+            </select>
+            <select id="salesPaymentStatusFilter" class="form-control" style="max-width:185px; padding:5px 10px; font-size:12px;" onchange="onSalesStatusFilterChange()">
+              <option value="all">Paiement : Toutes</option>
               <option value="unpaid">Avec reste dû</option>
               <option value="paid">Soldées uniquement</option>
             </select>
@@ -1834,13 +1831,13 @@
             </div>
             <div style="display:flex; gap:6px; flex-wrap:wrap;">
               <button type="button" class="btn btn-sm btn-outline-primary" id="btnSaleDetailDispatchOrders" onclick="openPostSaleSupplierDispatchModal(activeDetailSaleId)">
-                <i class="fa-solid fa-truck-fast"></i> + Commander Usine
+                <i class="fa-solid fa-truck-fast"></i> Fournisseur / Transport
               </button>
               <button type="button" class="btn btn-sm btn-outline-secondary" onclick="markSelectedSaleItemsDelivered()">
                 <i class="fa-solid fa-check-double"></i> Livrer sélection
               </button>
               <button type="button" class="btn btn-sm btn-success" id="btnSaleDetailDeliverAll" onclick="markAllSaleItemsDelivered()">
-                <i class="fa-solid fa-box-open"></i> Tout Livrer
+                <i class="fa-solid fa-box-open"></i> Marquer Livré
               </button>
             </div>
           </div>
@@ -1871,8 +1868,8 @@
               <i class="fa-solid fa-industry" style="color:#475569;"></i> Commandes Fournisseurs Liées
               <span style="font-size:11.5px; color:#64748b; margin-left:6px; font-weight:500;" id="saleDetailOrdersCounter">0 commande(s)</span>
             </div>
-            <button type="button" class="btn btn-sm btn-outline-secondary" onclick="switchTab('tab-orders')">
-              <i class="fa-solid fa-arrow-up-right-from-square"></i> Toutes les Commandes
+            <button type="button" class="btn btn-sm btn-outline-primary" id="btnSaleDetailEditFromOrders" onclick="openEditSaleModal(activeDetailSaleId)" style="display:none;">
+              <i class="fa-solid fa-pen"></i> Modifier Vente &amp; Commandes
             </button>
           </div>
           <div class="table-responsive">
@@ -2650,8 +2647,8 @@
           <p>Répertoire dédié des usines, grossistes, contacts, catalogues fournis et historique des approvisionnements.</p>
         </div>
         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-          <button class="btn btn-sm btn-outline-primary" onclick="switchTab('tab-orders')">
-            <i class="fa-solid fa-truck-ramp-box"></i> Commandes Fournisseurs
+          <button class="btn btn-sm btn-outline-primary" onclick="openSalesFilteredByStatus('COMMANDE')">
+            <i class="fa-solid fa-truck-fast"></i> Ventes Commandées
           </button>
           <button class="btn btn-primary" data-perm="clients.manage" onclick="openQuickSupplierModal()">
             <i class="fa-solid fa-industry"></i> + Nouveau Fournisseur
@@ -6299,37 +6296,28 @@
        MODAL : DISPATCH COMMANDES FOURNISSEURS APRÈS VENTE (MULTI-FOURNISSEURS)
        ==================================================================== -->
   <div id="modalPostSaleSupplierDispatch" class="modal-backdrop" style="display:none; z-index:1220;">
-    <div class="modal-content" style="max-width:860px;">
+    <div class="modal-content" style="max-width:740px;">
       <div class="modal-header">
-        <div class="modal-title">
-          <i class="fa-solid fa-truck-fast text-primary"></i> Passer Commande(s) Fournisseur(s) — <span id="dispatchSaleInvoiceTitle">FAC-...</span>
+        <div class="modal-title" style="font-size:15px;">
+          <i class="fa-solid fa-truck-fast text-primary"></i> Commande Fournisseur — <span id="dispatchSaleInvoiceTitle">FAC-...</span>
         </div>
         <button class="btn btn-sm btn-secondary" onclick="closePostSaleSupplierDispatchModal()"><i class="fa-solid fa-xmark"></i></button>
       </div>
-      <div class="modal-body">
-        <div id="dispatchSaleSuccessBanner" style="display:none; background:#ecfdf5; border:1.5px solid #86efac; padding:11px 14px; border-radius:8px; margin-bottom:10px; font-size:13px; color:#166534;">
-          <!-- Signalement clair que la vente est enregistrée -->
+      <div class="modal-body" style="overflow-x:hidden;">
+        <div id="dispatchSaleSuccessBanner" style="display:none; background:#ecfdf5; border:1.5px solid #86efac; padding:10px 12px; border-radius:8px; margin-bottom:10px; font-size:12.5px; color:#166534;">
+          <!-- Signalement clair que la vente est enregistrée en statut Commandé -->
         </div>
-        <div id="dispatchSaleContextBanner" style="background:#eff6ff; border:1px solid #bfdbfe; padding:10px 14px; border-radius:8px; margin-bottom:12px; font-size:12.5px; color:#1e3a8a;">
+        <div id="dispatchSaleContextBanner" style="background:#eff6ff; border:1px solid #bfdbfe; padding:9px 12px; border-radius:8px; margin-bottom:10px; font-size:12px; color:#1e3a8a; line-height:1.45;">
           <!-- Rempli dynamiquement -->
         </div>
 
-        <div class="table-responsive" style="max-height:300px; overflow-y:auto; margin-bottom:12px;">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th style="width:32px; text-align:center;">Cmd</th>
-                <th>Article à Commander</th>
-                <th style="width:104px; text-align:center;">Qté</th>
-                <th style="width:215px;">Fournisseur / Usine</th>
-                <th style="width:120px; text-align:right;">P. Achat Unit. (F)</th>
-                <th style="width:110px; text-align:right;">Total Achat</th>
-              </tr>
-            </thead>
-            <tbody id="tbodyDispatchOrderRows">
-              <!-- Rempli dynamiquement -->
-            </tbody>
-          </table>
+        <!-- Cartes verticales articles (ZÉRO scroll horizontal, prix d'achat en lecture seule) -->
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:8px; flex-wrap:wrap;">
+          <div style="font-size:12px; font-weight:800; color:#0f172a;">Articles commandés chez le(s) fournisseur(s) :</div>
+          <span style="font-size:11px; color:#64748b;"><i class="fa-solid fa-lock"></i> Prix d'achat fixe (lié à la vente)</span>
+        </div>
+        <div id="dispatchOrderCardsList" style="display:flex; flex-direction:column; gap:8px; margin-bottom:12px;">
+          <!-- Cartes articles générées dynamiquement -->
         </div>
 
         <!-- Transport & Avances reversées directement à chaque fournisseur sélectionné -->
@@ -6344,7 +6332,7 @@
 
         <div class="form-row" style="margin-bottom:12px;">
           <div>
-            <label class="form-label" style="font-size:12px;">Date livraison prévue usine (Optionnel) :</label>
+            <label class="form-label" style="font-size:12px;">Date livraison prévue (Optionnel) :</label>
             <input type="date" id="dispatchDeliveryDateInput" class="form-control">
           </div>
           <div>
@@ -6469,14 +6457,14 @@
        MODAL : MODIFIER UNE VENTE (DIRECTEUR ET AU-DESSUS)
        ==================================================================== -->
   <div id="modalEditSale" class="modal-backdrop" style="display:none; z-index:1250;">
-    <div class="modal-content" style="max-width:790px;">
+    <div class="modal-content" style="max-width:760px;">
       <div class="modal-header">
-        <div class="modal-title">
+        <div class="modal-title" style="font-size:15px;">
           <i class="fa-solid fa-pen-to-square text-primary"></i> Modifier la Vente <span id="editSaleInvoiceTitle" style="color:#0f766e;"></span>
         </div>
         <button type="button" class="btn btn-sm btn-secondary" onclick="closeEditSaleModal()"><i class="fa-solid fa-xmark"></i></button>
       </div>
-      <div class="modal-body" style="max-height:76vh; overflow-y:auto;">
+      <div class="modal-body" style="max-height:76vh; overflow-y:auto; overflow-x:hidden;">
         <div class="form-row" style="margin-bottom:10px;">
           <div class="form-group">
             <label class="form-label">Client :</label>
@@ -6489,6 +6477,13 @@
               <option value="momo">MTN Mobile Money</option>
               <option value="orange_money">Orange Money</option>
               <option value="virement">Virement / Chèque</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Statut Livraison :</label>
+            <select id="editSaleDeliveryStatus" class="form-control">
+              <option value="COMMANDE">⏳ Commandé</option>
+              <option value="LIVRE">✓ Livré</option>
             </select>
           </div>
         </div>
@@ -6504,24 +6499,24 @@
         </div>
         <div class="form-group" style="margin-bottom:12px;">
           <label class="form-label">Observations / Motif de modification :</label>
-          <input type="text" id="editSaleObsInput" class="form-control" placeholder="Ex: Correction quantité ou prix négocié">
+          <input type="text" id="editSaleObsInput" class="form-control" placeholder="Ex: Correction quantité, prix négocié ou prix d'achat">
         </div>
 
-        <div style="font-weight:700; font-size:12.5px; margin-bottom:6px; color:#0f172a;">Articles de la vente :</div>
-        <div class="table-responsive" style="border:1px solid #e2e8f0; border-radius:8px; margin-bottom:12px;">
-          <table class="data-table" style="font-size:12px;">
-            <thead>
-              <tr>
-                <th>Article</th>
-                <th style="width:85px; text-align:center;">Qté</th>
-                <th style="width:115px; text-align:right;">P.U. Vente (F)</th>
-                <th style="width:115px; text-align:right;">P.U. Achat (F)</th>
-                <th style="width:110px; text-align:right;">Total Ligne</th>
-                <th style="width:42px; text-align:center;"></th>
-              </tr>
-            </thead>
-            <tbody id="tbodyEditSaleItems"></tbody>
-          </table>
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
+          <div style="font-weight:800; font-size:12.5px; color:#0f172a;">Articles de la vente :</div>
+          <label style="font-size:11px; color:#334155; display:flex; align-items:center; gap:5px; cursor:pointer; font-weight:600;">
+            <input type="checkbox" id="editSaleSyncCatalogPrice" checked> Synchroniser le prix d'achat modifié sur le catalogue
+          </label>
+        </div>
+        <!-- Cartes verticales articles (ZÉRO scroll horizontal) -->
+        <div id="editSaleItemsCards" style="display:flex; flex-direction:column; gap:8px; margin-bottom:12px;"></div>
+
+        <!-- Commandes fournisseurs liées à cette vente (Source de Vérité Unique) -->
+        <div id="editSaleLinkedOrdersSection" style="display:none; background:#fffbeb; border:1px solid #fde68a; border-radius:8px; padding:10px 12px; margin-bottom:12px;">
+          <div style="font-weight:800; font-size:12.5px; color:#92400e; margin-bottom:8px;">
+            <i class="fa-solid fa-industry"></i> Commandes fournisseurs liées à cette vente (totaux recalculés en direct) :
+          </div>
+          <div id="editSaleLinkedOrdersList" style="display:flex; flex-direction:column; gap:8px;"></div>
         </div>
 
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px 14px;">
@@ -6537,7 +6532,7 @@
       <div class="modal-footer">
         <button type="button" class="btn btn-secondary" onclick="closeEditSaleModal()">Annuler</button>
         <button type="button" class="btn btn-primary" onclick="submitEditSale()">
-          <i class="fa-solid fa-floppy-disk"></i> Enregistrer les modifications
+          <i class="fa-solid fa-floppy-disk"></i> Enregistrer la vente &amp; commandes
         </button>
       </div>
     </div>
@@ -7708,9 +7703,9 @@
       <i class="fa-solid fa-cash-register"></i>
       <span>Vendre</span>
     </button>
-    <button type="button" class="mbn-item" data-mbn-tab="tab-orders" onclick="switchTab('tab-orders')">
-      <i class="fa-solid fa-truck-ramp-box"></i>
-      <span>Commandes</span>
+    <button type="button" class="mbn-item" data-mbn-tab="tab-sales-history" onclick="switchTab('tab-sales-history')">
+      <i class="fa-solid fa-receipt"></i>
+      <span>Ventes</span>
     </button>
     <button type="button" class="mbn-item" data-mbn-tab="tab-stock" onclick="switchTab('tab-stock')">
       <i class="fa-solid fa-boxes-stacked"></i>
