@@ -22498,9 +22498,11 @@ async function loadCreancesPage() {
   const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.innerText = v; };
   setTxt('kpiCreancesTotalDue', Number(s.total_creances_fcfa || 0).toLocaleString() + ' FCFA');
   setTxt('kpiCreancesCount', String(Number(s.dossiers_count || 0)));
-  setTxt('kpiCreancesClientsSub', `${Number(s.clients_count || 0)} client(s) concerné(s)`);
+  setTxt('kpiCreancesClientsSub', `(${Number(s.clients_count || 0)} client${Number(s.clients_count || 0) > 1 ? 's' : ''})`);
   setTxt('kpiCreancesTotalFacture', Number(s.total_facture_fcfa || 0).toLocaleString() + ' FCFA');
   setTxt('kpiCreancesTotalPaye', Number(s.total_encaisse_fcfa || 0).toLocaleString() + ' FCFA');
+  const dueWrap = document.getElementById('kpiCreancesTotalDueWrap');
+  if (dueWrap) dueWrap.classList.toggle('has-due', Number(s.total_creances_fcfa || 0) > 0);
 
   renderCreancesTable();
 }
@@ -22863,15 +22865,17 @@ function renderSalariesViews() {
   });
 
   const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.innerText = v; };
-  setTxt('kpiSalBrutLabel', isAnnual ? `Total Salaires ${salaryState.year} (Avant retenue)` : `Total Salaires ${SAL_MONTH_NAMES[salaryState.month - 1]} (Avant retenue)`);
+  setTxt('kpiSalBrutLabel', isAnnual ? `Brut ${salaryState.year}` : `Brut ${SAL_MONTH_SHORT[salaryState.month - 1]}`);
   setTxt('kpiSalBrut', totalBrutSal.toLocaleString() + ' FCFA');
-  setTxt('kpiSalBrutSub', `Fixe + Primes (${scopeRecords.filter(r => r.type !== 'AVANCE').length} paie(s))`);
+  setTxt('kpiSalBrutSub', '');
   setTxt('kpiSalRetenues', totalRetenues.toLocaleString() + ' FCFA');
-  setTxt('kpiSalRetenuesSub', `Avances versées : ${totalAvancesVersees.toLocaleString()} F`);
+  setTxt('kpiSalRetenuesSub', totalAvancesVersees > 0 ? `(av. ${totalAvancesVersees.toLocaleString()} F)` : '');
   setTxt('kpiSalNet', totalNetDecaisse.toLocaleString() + ' FCFA');
-  setTxt('kpiSalNetSub', `Enregistré en Sorties (${scopeRecords.length} opération(s))`);
-  setTxt('kpiSalStatus', `${countConf} / ${scopeRecords.length}`);
-  setTxt('kpiSalStatusSub', `${countWait} en attente • ${countDisp} écart(s)`);
+  setTxt('kpiSalNetSub', `(${scopeRecords.length} op.)`);
+  setTxt('kpiSalStatus', `${countConf}/${scopeRecords.length}`);
+  setTxt('kpiSalStatusSub', countDisp > 0 ? `(${countDisp} écart!)` : (countWait > 0 ? `(${countWait} att.)` : ''));
+  const stWrap = document.getElementById('kpiSalStatusWrap');
+  if (stWrap) stWrap.classList.toggle('has-due', countDisp > 0);
 
   // 3. Grille de paie mensuelle par employé (Directeur+)
   const rosterCard = document.getElementById('salairesStaffRosterCard');
@@ -22911,7 +22915,11 @@ function renderSalariesViews() {
                 <strong>${escapeDialogHtml(u.name)}</strong>
                 <div style="font-size:10.5px; color:#64748b;">${escapeDialogHtml(u.poste_intitule || u.roleLabel || u.role)}</div>
               </td>
-              <td style="text-align:right; font-weight:600;">${fixeShow.toLocaleString()} F</td>
+              <td style="text-align:right; font-weight:600;">
+                ${u.can_edit_fixed
+                  ? `<button type="button" class="btn btn-xs" style="background:${fixeShow > 0 ? '#f8fafc' : '#eff6ff'}; border:1px solid ${fixeShow > 0 ? '#e2e8f0' : '#93c5fd'}; color:${fixeShow > 0 ? '#0f172a' : '#1d4ed8'}; padding:2px 7px; border-radius:6px; font-weight:700; font-size:12px; cursor:pointer;" onclick="openEditFixedSalaryModal('${escapeHtmlAttr(u.id)}')" title="Cliquer pour configurer le salaire fixe mensuel (pré-rempli chaque mois)">${fixeShow > 0 ? `${fixeShow.toLocaleString()} F` : 'Définir fixe'} <i class="fa-solid fa-pen" style="font-size:10px; margin-left:3px; opacity:0.75;"></i></button>`
+                  : `${fixeShow.toLocaleString()} F`}
+              </td>
               <td style="text-align:right; color:#0f766e;">${primeShow > 0 ? `+${primeShow.toLocaleString()} F` : '—'}</td>
               <td style="text-align:right; font-weight:700;">${brutShow.toLocaleString()} F</td>
               <td style="text-align:right; color:${retShow > 0 ? '#b45309' : '#64748b'};">${retShow > 0 ? `-${retShow.toLocaleString()} F` : '—'}</td>

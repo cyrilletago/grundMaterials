@@ -3543,15 +3543,15 @@
         <div id="salairesDisputesAlertList" style="font-size:12.5px; color:#7f1d1d; display:flex; flex-direction:column; gap:4px;"></div>
       </div>
 
-      <!-- Barre de filtres : Année, Mois, Vue Mensuelle / Annuelle -->
-      <div class="card" style="padding:10px 14px; margin-bottom:12px;">
-        <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
-          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-            <label style="font-size:12px; font-weight:700; color:#334155;">Année :</label>
-            <select id="salaryYearSelect" class="form-control" style="width:95px; padding:5px 8px; font-size:12.5px; font-weight:700;" onchange="onSalaryPeriodChange()"></select>
+      <!-- Barre de filtres compacte : Année, Mois, Vue Mensuelle / Annuelle -->
+      <div class="card" style="padding:7px 12px; margin-bottom:8px;">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+            <label style="font-size:11.5px; font-weight:700; color:#334155;">Année :</label>
+            <select id="salaryYearSelect" class="form-control" style="width:88px; padding:4px 7px; font-size:12px; font-weight:700;" onchange="onSalaryPeriodChange()"></select>
 
-            <label id="salaryMonthSelectLabel" style="font-size:12px; font-weight:700; color:#334155; margin-left:6px;">Mois :</label>
-            <select id="salaryMonthSelect" class="form-control" style="width:135px; padding:5px 8px; font-size:12.5px; font-weight:700;" onchange="onSalaryPeriodChange()">
+            <label id="salaryMonthSelectLabel" style="font-size:11.5px; font-weight:700; color:#334155; margin-left:4px;">Mois :</label>
+            <select id="salaryMonthSelect" class="form-control" style="width:125px; padding:4px 7px; font-size:12px; font-weight:700;" onchange="onSalaryPeriodChange()">
               <option value="1">Janvier</option>
               <option value="2">Février</option>
               <option value="3">Mars</option>
@@ -3577,27 +3577,30 @@
         </div>
       </div>
 
-      <!-- KPIs Salaires compacts -->
-      <div class="kpi-grid-4" style="margin-bottom:12px;">
-        <div class="kpi-card blue">
-          <div class="kpi-title" id="kpiSalBrutLabel">Total Salaires (Avant retenue)</div>
-          <div class="kpi-value" id="kpiSalBrut">0 FCFA</div>
-          <div class="kpi-sub" id="kpiSalBrutSub">Fixe + Primes</div>
+      <!-- Bandeau KPI Salaires ultra-compact (1 ligne max) -->
+      <div class="client-compact-summary-strip" style="margin-bottom:10px;">
+        <div class="ccs-item">
+          <span class="ccs-label" id="kpiSalBrutLabel">Total salaires (brut)</span>
+          <strong class="ccs-val" id="kpiSalBrut">0 FCFA</strong>
+          <span class="ccs-sub" id="kpiSalBrutSub"></span>
         </div>
-        <div class="kpi-card amber">
-          <div class="kpi-title">Retenues / Avances Déduites</div>
-          <div class="kpi-value" id="kpiSalRetenues">0 FCFA</div>
-          <div class="kpi-sub" id="kpiSalRetenuesSub">Avances versées : 0 F</div>
+        <span class="ccs-sep" aria-hidden="true"></span>
+        <div class="ccs-item">
+          <span class="ccs-label">Retenues / Avances</span>
+          <strong class="ccs-val" id="kpiSalRetenues">0 FCFA</strong>
+          <span class="ccs-sub" id="kpiSalRetenuesSub"></span>
         </div>
-        <div class="kpi-card green">
-          <div class="kpi-title">Total Net Décaissé</div>
-          <div class="kpi-value" id="kpiSalNet" style="color:#0f766e;">0 FCFA</div>
-          <div class="kpi-sub" id="kpiSalNetSub">Enregistré en Sorties</div>
+        <span class="ccs-sep" aria-hidden="true"></span>
+        <div class="ccs-item">
+          <span class="ccs-label">Net décaissé</span>
+          <strong class="ccs-val" id="kpiSalNet" style="color:#0f766e;">0 FCFA</strong>
+          <span class="ccs-sub" id="kpiSalNetSub"></span>
         </div>
-        <div class="kpi-card" style="border-left:4px solid #475569;">
-          <div class="kpi-title">Confirmations Employés</div>
-          <div class="kpi-value" id="kpiSalStatus">0 / 0</div>
-          <div class="kpi-sub" id="kpiSalStatusSub">0 en attente • 0 écart</div>
+        <span class="ccs-sep" aria-hidden="true"></span>
+        <div class="ccs-item" id="kpiSalStatusWrap">
+          <span class="ccs-label">Confirmations</span>
+          <strong class="ccs-val" id="kpiSalStatus">0 / 0</strong>
+          <span class="ccs-sub" id="kpiSalStatusSub"></span>
         </div>
       </div>
 
@@ -3709,26 +3712,27 @@
         </div>
       </div>
 
-      <div class="kpi-grid-4" style="margin-bottom:12px;">
-        <div class="kpi-card red">
-          <div class="kpi-title">Total Créances à Encaisser</div>
-          <div class="kpi-value" id="kpiCreancesTotalDue" style="color:#dc2626;">0 FCFA</div>
-          <div class="kpi-sub">Montant non compté dans le résultat net</div>
+      <!-- Bandeau KPI Créances ultra-compact (1 ligne max) -->
+      <div class="client-compact-summary-strip" style="margin-bottom:10px;">
+        <div class="ccs-item" id="kpiCreancesTotalDueWrap">
+          <span class="ccs-label">Total créances</span>
+          <strong class="ccs-val" id="kpiCreancesTotalDue" style="color:#dc2626;">0 FCFA</strong>
         </div>
-        <div class="kpi-card amber">
-          <div class="kpi-title">Dossiers Impayés</div>
-          <div class="kpi-value" id="kpiCreancesCount">0</div>
-          <div class="kpi-sub" id="kpiCreancesClientsSub">0 client(s) concerné(s)</div>
+        <span class="ccs-sep" aria-hidden="true"></span>
+        <div class="ccs-item">
+          <span class="ccs-label">Dossiers</span>
+          <strong class="ccs-val" id="kpiCreancesCount">0</strong>
+          <span class="ccs-sub" id="kpiCreancesClientsSub">(0 client)</span>
         </div>
-        <div class="kpi-card blue">
-          <div class="kpi-title">Total Facturé (ces dossiers)</div>
-          <div class="kpi-value" id="kpiCreancesTotalFacture">0 FCFA</div>
-          <div class="kpi-sub">Montant initial vendu</div>
+        <span class="ccs-sep" aria-hidden="true"></span>
+        <div class="ccs-item">
+          <span class="ccs-label">Total facturé</span>
+          <strong class="ccs-val" id="kpiCreancesTotalFacture">0 FCFA</strong>
         </div>
-        <div class="kpi-card green">
-          <div class="kpi-title">Déjà Encaissé (avances)</div>
-          <div class="kpi-value" id="kpiCreancesTotalPaye" style="color:#15803d;">0 FCFA</div>
-          <div class="kpi-sub">Part déjà réglée par les clients</div>
+        <span class="ccs-sep" aria-hidden="true"></span>
+        <div class="ccs-item">
+          <span class="ccs-label">Déjà encaissé</span>
+          <strong class="ccs-val" id="kpiCreancesTotalPaye" style="color:#15803d;">0 FCFA</strong>
         </div>
       </div>
 
