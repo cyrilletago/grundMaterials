@@ -410,7 +410,8 @@ const DEFAULT_COLLECTIONS = {
   accounting_entries: [],
   commerciaux: [],
   supplier_orders: [],
-  client_credits: []
+  client_credits: [],
+  salaries: []
 };
 
 function cloneDefault(key) {

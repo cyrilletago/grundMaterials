@@ -1406,6 +1406,8 @@ async function logoutCurrentUser() {
   } catch (_e) {}
   const popover = document.getElementById('profileDropdownPopover');
   if (popover) popover.style.display = 'none';
+  const salBanner = document.getElementById('pendingSalaryConfirmBanner');
+  if (salBanner) salBanner.style.display = 'none';
   localStorage.removeItem('bati_user_id');
   try { localStorage.removeItem('gm_has_session'); } catch (_) {}
   if (shouldPreferDirectLoginScreen()) {
@@ -3079,8 +3081,9 @@ function computeSaleFinancialsClient(sale, linkedOrders = null) {
   const coutAchatAvecTransport = coutAchat + fraisTransport;
   const verseFournisseurs = orders.reduce((acc, o) => acc + (Number(o.montant_avance_verse) || 0), 0);
   const margePotentielle = totalVente - coutAchatAvecTransport;
-  // Marge matérialisée : lorsque la vente est soldée par le client, la marge réalisée est exactement la marge nette (Total vente - Achat stock - Achat commandes - Transport).
-  // Tant que le client n'a pas soldé, elle reste en attente et on suit le net actuel en caisse (encaissé client - versé fournisseurs - transport).
+  // Marge nette sur encaissé : part uniquement du montant déjà encaissé (sans compter les créances impayées).
+  const margeEncaissee = montantPayeClient - coutAchatAvecTransport;
+  // Marge matérialisée : lorsque la vente est soldée par le client, la marge réalisée est exactement la marge nette.
   const margeMaterialisee = resteClient <= 0 ? margePotentielle : null;
   const netEnCaisse = montantPayeClient - verseFournisseurs - fraisTransport;
 
@@ -3105,6 +3108,7 @@ function computeSaleFinancialsClient(sale, linkedOrders = null) {
     coutAchatAvecTransport,
     verseFournisseurs,
     margePotentielle,
+    margeEncaissee,
     margeMaterialisee,
     netEnCaisse,
     linkedOrders: orders,
@@ -3315,7 +3319,7 @@ function openProductDetailPage(productId, pushHash = true) {
         const unitP = Number(item.prix_unitaire_ttc || item.prix_unitaire_ht || 0);
         const lineT = Number(item.total_ttc || (unitP * (Number(item.quantite) || 0)));
         return `
-          <tr class="clickable-detail-row" ondblclick="navigateTo('sale-detail', { id: '${sale.id}' })" title="Double-cliquer pour ouvrir la fiche complète de la vente">
+          <tr class="clickable-detail-row" onclick="navigateTo('sale-detail', { id: '${sale.id}' })" title="Cliquer pour ouvrir la fiche complète de la vente">
             <td>${renderSaleLink(sale, sale.invoice_number)}</td>
             <td><small>${new Date(sale.date).toLocaleDateString('fr-FR')}</small></td>
             <td>${renderClientLink(sale.client, sale.client ? sale.client.name : 'Client Comptoir')}</td>
@@ -3462,12 +3466,13 @@ const salesTableCtrl = createTableController({
     if (fin.totalItems > 0 && fin.deliveredCount < fin.totalItems) {
       delivBadge = `<span class="status-pill amber">⏳ Commandé${fin.deliveredCount > 0 ? ` (${fin.deliveredCount}/${fin.totalItems})` : ''}</span>`;
     }
-    const marginColor = fin.margePotentielle >= 0 ? '#0f766e' : '#dc2626';
+    const marginVal = fin.margeEncaissee;
+    const marginColor = marginVal >= 0 ? '#0f766e' : '#dc2626';
     const marginDisplay = fin.coutAchat > 0
-      ? (marginPrivacyHidden ? '<span class="revolut-dots" style="font-size:12px;">••••••</span>' : `<strong style="color:${marginColor};">${(fin.margePotentielle >= 0 ? '+' : '') + fin.margePotentielle.toLocaleString() + ' F'}</strong>`)
+      ? `<strong style="color:${marginColor};">${(marginVal >= 0 ? '+' : '') + marginVal.toLocaleString() + ' F'}</strong>${fin.resteClient > 0 ? `<div style="font-size:10px; color:#64748b;">(encaissé)</div>` : ''}`
       : '—';
     return `
-      <tr class="clickable-detail-row" ondblclick="navigateTo('sale-detail', { id: '${s.id}' })" title="Double-cliquer pour ouvrir le détail de la vente (articles, livraisons, marges)">
+      <tr class="clickable-detail-row" onclick="navigateTo('sale-detail', { id: '${s.id}' })" title="Cliquer pour ouvrir le détail de la vente (articles, livraisons, marges)">
         <td>${renderSaleLink(s, s.invoice_number)}</td>
         <td><small>${new Date(s.date).toLocaleString('fr-FR', { day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit' })}</small></td>
         <td>${renderClientLink(s.client, s.client ? s.client.name : 'Client Comptoir')}</td>
@@ -3919,6 +3924,8 @@ function canAccessTab(tabId) {
       'tab-actionnariat': hasPermission('actionnariat.view'),
       'tab-entrees': hasPermission('caisse.manage') || hasPermission('pos.sell') || hasPermission('accounting.view') || hasPermission('dashboard.view'),
       'tab-depenses': hasPermission('caisse.manage') || hasPermission('pos.sell') || hasPermission('accounting.view') || hasPermission('dashboard.view'),
+      'tab-creances': hasPermission('credits.collect') || hasPermission('caisse.manage') || hasPermission('pos.sell') || hasPermission('dashboard.view') || hasPermission('accounting.view'),
+      'tab-salaires': hasPermission('dashboard.view') || hasPermission('accounting.view'),
       'tab-comptabilite': hasPermission('accounting.view'),
       'tab-dashboard': hasPermission('dashboard.view'),
       'tab-audit': hasPermission('audit.view'),
@@ -3945,6 +3952,8 @@ function canAccessTab(tabId) {
     case 'tab-actionnariat': return hasPermission('actionnariat.view');
     case 'tab-entrees': return hasPermission('caisse.manage') || hasPermission('pos.sell') || hasPermission('accounting.view') || hasPermission('dashboard.view');
     case 'tab-depenses': return hasPermission('caisse.manage') || hasPermission('pos.sell') || hasPermission('accounting.view') || hasPermission('dashboard.view');
+    case 'tab-creances': return hasPermission('credits.collect') || hasPermission('caisse.manage') || hasPermission('pos.sell') || hasPermission('dashboard.view') || hasPermission('accounting.view');
+    case 'tab-salaires': return effRole !== 'commercial' || hasPermission('dashboard.view');
     case 'tab-comptabilite': return hasPermission('accounting.view');
     case 'tab-dashboard': return hasPermission('dashboard.view');
     case 'tab-audit': return hasPermission('audit.view');
@@ -4123,6 +4132,8 @@ function switchTab(tabId, preserveSubView = false) {
     'tab-actionnariat': '🤝 Actionnariat & Contributions des Partenaires',
     'tab-entrees': '📥 Entrées de Trésorerie (Ventes & Recettes)',
     'tab-depenses': '📤 Sorties de Trésorerie (Dépenses, Fournisseurs & Caisse)',
+    'tab-creances': '📋 Créances Clients (Impayés & Reliquats)',
+    'tab-salaires': isDirectorOrHigherUser() ? '💰 Salaires, Primes & Avances' : '💰 Mes Salaires & Confirmations',
     'tab-comptabilite': '📒 Comptabilité Générale & Trésorerie',
     'tab-dashboard': '📊 Tableau de Bord & Indicateurs',
     'tab-audit': '🛡️ Journal d\'Audit & Contrôle',
@@ -4207,6 +4218,8 @@ function switchTab(tabId, preserveSubView = false) {
   if (tabId === 'tab-actionnariat') loadActionnariatTab();
   if (tabId === 'tab-entrees') loadEntreesTab();
   if (tabId === 'tab-depenses') loadExpensesTab();
+  if (tabId === 'tab-creances') loadCreancesPage();
+  if (tabId === 'tab-salaires') loadSalariesPage();
   if (tabId === 'tab-comptabilite') loadAccounting();
   if (tabId === 'tab-dashboard') loadDashboard();
   if (tabId === 'tab-audit') loadAuditLogs();
@@ -4233,6 +4246,8 @@ function switchTab(tabId, preserveSubView = false) {
     'tab-actionnariat': '/actionnariat',
     'tab-entrees': '/entrees',
     'tab-depenses': '/sorties',
+    'tab-creances': '/creances',
+    'tab-salaires': '/salaires',
     'tab-comptabilite': '/comptabilite',
     'tab-dashboard': '/pilotage',
     'tab-audit': '/audit',
@@ -4576,6 +4591,7 @@ async function switchActiveUser(userId) {
   updateImpersonationBanner();
   updateUserSelectDropdowns();
   applyRolePermissions();
+  if (typeof refreshPendingSalaryBanner === 'function') refreshPendingSalaryBanner();
   showUserSwitchToast(currentUser);
 
   // Redirection / rafraîchissement automatique par profil
@@ -4674,6 +4690,10 @@ function applyRolePermissions() {
   const contactsLbl = document.getElementById('navItemContactsLabel');
   if (contactsLbl) {
     contactsLbl.innerText = (role === 'commercial' && !canAccessTab('tab-partners')) ? 'Mon Espace' : 'Contacts';
+  }
+  const salairesLbl = document.getElementById('navItemSalairesLabel');
+  if (salairesLbl) {
+    salairesLbl.innerText = isDirectorOrHigherUser() ? 'Salaires' : 'Mes Salaires';
   }
   const activePaneNow = document.querySelector('.tab-pane.active');
   if (activePaneNow && activePaneNow.id) {
@@ -5174,7 +5194,7 @@ function openUserDetailPage(userId, pushHash = true) {
       tbodyRec.innerHTML = recordedSales.map(s => {
         const fin = computeSaleFinancialsClient(s);
         return `
-          <tr class="clickable-detail-row" ondblclick="navigateTo('sale-detail', { id: '${escapeHtmlAttr(s.id)}' })">
+          <tr class="clickable-detail-row" onclick="navigateTo('sale-detail', { id: '${escapeHtmlAttr(s.id)}' })" title="Cliquer pour ouvrir la fiche vente">
             <td>${renderSaleLink(s, s.invoice_number)}</td>
             <td><small>${s.date ? new Date(s.date).toLocaleDateString('fr-FR') : '-'}</small></td>
             <td>${renderClientLink(s.client, s.client ? s.client.name : 'Client Comptoir')}</td>
@@ -5733,6 +5753,11 @@ async function loadInitialData() {
   // Vérifier et afficher les alertes de stock (pour employés et direction)
   checkStockAlerts();
 
+  // Vérifier si l'employé connecté a des salaires/avances en attente de confirmation
+  if (typeof refreshPendingSalaryBanner === 'function') {
+    refreshPendingSalaryBanner();
+  }
+
   // Routage initial basé sur l'URL ou selon rôle
   handleAppRouting();
 }
@@ -5792,6 +5817,8 @@ function buildCleanRoutePath(route, params = {}) {
   if (route === 'actionnariat' || route === 'tab-actionnariat') return '/actionnariat';
   if (route === 'entrees' || route === 'tab-entrees') return '/entrees';
   if (route === 'sorties' || route === 'depenses' || route === 'tab-depenses') return '/sorties';
+  if (route === 'creances' || route === 'tab-creances') return '/creances';
+  if (route === 'salaires' || route === 'paie' || route === 'tab-salaires') return '/salaires';
   if (route === 'comptabilite' || route === 'tab-comptabilite') return '/comptabilite';
   if (route === 'dashboard' || route === 'pilotage' || route === 'tab-dashboard') return '/pilotage';
   if (route === 'audit' || route === 'tab-audit') return '/audit';
@@ -5857,9 +5884,13 @@ function parseCurrentAppRoute() {
 function handleAppRouting() {
   const { routePart, params } = parseCurrentAppRoute();
   if (!routePart) {
-    // Page d'accueil à la connexion : Caisse du Jour (Admin / Directeur / Associé / Employé), ou Espace Commercial pour un commercial
+    // Page d'accueil à la connexion :
+    // - Directeurs, Partenaires & Super Admin -> Pilotage (KPIs encaissés, 5 dernières ventes/dépenses du jour & raccourcis)
+    // - Employés -> Caisse du Jour (ou Vendre)
+    // - Commerciaux -> Espace Commercial
     let defaultRoute = 'stock';
     if (currentUser && getEffectiveViewRole() === 'commercial') defaultRoute = 'commerciaux';
+    else if (isDirectorOrHigherUser() && canAccessTab('tab-dashboard')) defaultRoute = 'pilotage';
     else if (canAccessTab('tab-caisse')) defaultRoute = 'caisse';
     else if (canAccessTab('tab-pos')) defaultRoute = 'vendre';
     pushAppPath(buildCleanRoutePath(defaultRoute), true);
@@ -5996,6 +6027,17 @@ function handleAppRouting() {
     case 'depenses':
     case 'tab-depenses':
       switchTab('tab-depenses');
+      break;
+
+    case 'creances':
+    case 'tab-creances':
+      switchTab('tab-creances');
+      break;
+
+    case 'salaires':
+    case 'paie':
+    case 'tab-salaires':
+      switchTab('tab-salaires');
       break;
 
     case 'comptabilite':
@@ -7965,15 +8007,6 @@ function toggleMarginPrivacy() {
   marginPrivacyHidden = !marginPrivacyHidden;
   updateMarginPrivacyEyeIcons();
   updatePosPotentialGainDisplay();
-  if (typeof recomputeDispatchModalSummary === 'function' && document.getElementById('modalPostSaleSupplierDispatch')?.style.display === 'flex') {
-    recomputeDispatchModalSummary(false);
-  }
-  if (typeof renderSaleDetailPage === 'function' && activeDetailSaleObj && document.getElementById('viewSaleDetail')?.style.display !== 'none') {
-    renderSaleDetailPage(activeDetailSaleObj, activeDetailSaleLinkedOrders);
-  }
-  if (typeof salesTableCtrl !== 'undefined' && salesTableCtrl && typeof salesTableCtrl.render === 'function') {
-    salesTableCtrl.render();
-  }
 }
 
 function updatePosTotals() {
@@ -10325,12 +10358,8 @@ function renderDailyCashSummary(s) {
     elCashSub.innerText = parts.join(' • ');
   }
   if (elMarginBadge) {
-    if (caisseSummaryPrivacyHidden) {
-      elMarginBadge.innerHTML = 'Marge nette ventes jour : <strong>••••••</strong>';
-    } else {
-      const mSign = margeNetteJour >= 0 ? '+' : '';
-      elMarginBadge.innerHTML = `Marge nette ventes jour : <strong style="color:${margeNetteJour >= 0 ? '#0f766e' : '#dc2626'};">${mSign}${margeNetteJour.toLocaleString()} F</strong>`;
-    }
+    const mSign = margeNetteJour >= 0 ? '+' : '';
+    elMarginBadge.innerHTML = `Marge nette (encaissé) : <strong style="color:${margeNetteJour >= 0 ? '#0f766e' : '#dc2626'};">${mSign}${margeNetteJour.toLocaleString()} F</strong>`;
   }
 
   // Barre visuelle proportionnelle des encaissements / ventes du jour
@@ -10353,12 +10382,12 @@ function renderDailyCashSummary(s) {
       segTr.style.width = `${pctTr}%`;
       segNet.style.width = `${pctCash}%`;
 
-      const marginTxt = caisseSummaryPrivacyHidden ? '••••••' : `${margeNetteJour >= 0 ? '+' : ''}${margeNetteJour.toLocaleString()} F`;
+      const marginTxt = `${margeNetteJour >= 0 ? '+' : ''}${margeNetteJour.toLocaleString()} F`;
       legend.innerHTML = `
         <span class="caisse-summary-legend-item"><span class="caisse-summary-dot" style="background:#7c3aed;"></span> Versé fournisseurs : <strong>${verseFourn.toLocaleString()} F (${pctFourn}%)</strong></span>
         <span class="caisse-summary-legend-item"><span class="caisse-summary-dot" style="background:#ea580c;"></span> Transport &amp; dépenses : <strong>${costTrAndExp.toLocaleString()} F (${pctTr}%)</strong></span>
         <span class="caisse-summary-legend-item"><span class="caisse-summary-dot" style="background:#0f766e;"></span> Reste en caisse : <strong>${netReelCaisse.toLocaleString()} F (${pctCash}%)</strong></span>
-        <span class="caisse-summary-legend-item" style="color:#0f766e;"><i class="fa-solid fa-chart-line"></i> Marge nette ventes (après coût stock ${achatStock.toLocaleString()} F) : <strong>${marginTxt}</strong></span>
+        <span class="caisse-summary-legend-item" style="color:#0f766e;"><i class="fa-solid fa-chart-line"></i> Marge nette encaissée (après coût stock ${achatStock.toLocaleString()} F) : <strong>${marginTxt}</strong></span>
       `;
     } else {
       wrap.style.display = 'none';
@@ -10412,7 +10441,7 @@ function renderCaissePendingBalances(list) {
              </button>`);
 
     return `
-      <tr class="clickable-detail-row" ondblclick="${isSale ? `navigateTo('sale-detail', { id: '${escapeDialogHtml(it.id)}' })` : (isMens ? `navigateTo('mensualites')` : `navigateTo('credits')`)}">
+      <tr class="clickable-detail-row" onclick="${isSale ? `navigateTo('sale-detail', { id: '${escapeDialogHtml(it.id)}' })` : (isMens ? `navigateTo('mensualites')` : `navigateTo('credits')`)}" title="Cliquer pour ouvrir le dossier">
         <td>
           ${refHtml}${todayPill}
           <div style="font-size:10.5px; color:#64748b;">${dateStr}${it.echeance ? ` • Éch. ${escapeDialogHtml(it.echeance)}` : ''}</div>
@@ -10499,8 +10528,8 @@ async function loadDailyCash() {
           const isMensReceipt = r.kind === 'mensualite';
           const tr = document.createElement('tr');
           tr.className = 'clickable-detail-row';
-          tr.title = isMensReceipt ? 'Double-cliquer pour ouvrir les Plans Mensualités' : 'Double-cliquer pour ouvrir la fiche complète de la vente';
-          tr.ondblclick = () => isMensReceipt ? navigateTo('mensualites') : navigateTo('sale-detail', { id: r.id || r.invoice_number });
+          tr.title = isMensReceipt ? 'Cliquer pour ouvrir les Plans Mensualités' : 'Cliquer pour ouvrir la fiche complète de la vente';
+          tr.onclick = () => isMensReceipt ? navigateTo('mensualites') : navigateTo('sale-detail', { id: r.id || r.invoice_number });
           tr.innerHTML = `
             <td>${r.date ? new Date(r.date).toLocaleTimeString('fr-FR', {hour:'2-digit', minute:'2-digit'}) : '-'}</td>
             <td>${isMensReceipt ? `<a href="/mensualites" class="entity-inline-link" onclick="event.stopPropagation(); navigateTo('mensualites'); return false;">${escapeDialogHtml(r.invoice_number)}</a>` : renderSaleLink(r.id || r.invoice_number, r.invoice_number)}</td>
@@ -10747,39 +10776,114 @@ async function loadDashboard() {
   setTxt('kpiAcomptesEnCours', Number(k.total_acomptes_en_cours || 0).toLocaleString() + ' FCFA');
   setTxt('dashPeriodBadge', k.period_label || 'Cumul Global');
 
-  // 1. Total Vendu
-  setTxt('kpiDashVendu', Number(k.total_vendu_fcfa || 0).toLocaleString() + ' FCFA');
-  setTxt('kpiDashVenduSub', `${k.ventes_periode_count || 0} vente(s) • Encaissé : ${Number(k.total_encaisse_ventes_fcfa || 0).toLocaleString()} F • Reste : ${Number(k.total_reste_clients_periode_fcfa || 0).toLocaleString()} F`);
+  // Alerte rouge si un employé a signalé un écart de salaire
+  const disputeAlertEl = document.getElementById('dashSalaryDisputeAlert');
+  const disputeAlertTxt = document.getElementById('dashSalaryDisputeAlertText');
+  if (disputeAlertEl) {
+    const dCount = Number(k.salary_disputes_count || 0);
+    if (dCount > 0) {
+      disputeAlertEl.style.display = 'block';
+      if (disputeAlertTxt) {
+        disputeAlertTxt.innerText = `${dCount} écart${dCount > 1 ? 's' : ''} de salaire signalé${dCount > 1 ? 's' : ''} par un employé — vérification requise`;
+      }
+    } else {
+      disputeAlertEl.style.display = 'none';
+    }
+  }
 
-  // 2. Coût Marchandises & Transport
+  // 1. Total Vendu (Facturé)
+  setTxt('kpiDashVendu', Number(k.total_vendu_fcfa || 0).toLocaleString() + ' FCFA');
+  setTxt('kpiDashVenduSub', `${k.ventes_periode_count || 0} vente(s) • Reste période : ${Number(k.total_reste_clients_periode_fcfa || 0).toLocaleString()} F`);
+
+  // 2. Total Encaissé (Vendu − Créances)
+  setTxt('kpiDashEncaisse', Number(k.total_encaisse_ventes_fcfa || 0).toLocaleString() + ' FCFA');
+  setTxt('kpiDashEncaisseSub', `Vendu (${Number(k.total_vendu_fcfa || 0).toLocaleString()} F) − Crédit (${Number(k.total_reste_clients_periode_fcfa || 0).toLocaleString()} F)`);
+
+  // 3. Créances Clients (Actuel, cliquable -> page Créances)
+  const creancesTot = Number(k.total_creances_clients_fcfa || 0);
+  const elCreances = document.getElementById('kpiDashCreances');
+  if (elCreances) {
+    elCreances.innerText = creancesTot.toLocaleString() + ' FCFA';
+    elCreances.style.color = creancesTot > 0 ? '#dc2626' : '#059669';
+  }
+  setTxt('kpiDashCreancesSub', `${Number(k.creances_count || 0)} dossier(s) • ${Number(k.creances_clients_count || 0)} client(s)`);
+
+  // 4. Coût Marchandises & Transport
   setTxt('kpiDashCout', Number(k.cout_total_ventes_fcfa || 0).toLocaleString() + ' FCFA');
   setTxt('kpiDashCoutSub', `Stock : ${Number(k.cout_achat_stock_fcfa || 0).toLocaleString()} F • Fourn. : ${Number(k.cout_achat_commandes_fcfa || 0).toLocaleString()} F • Transp. : ${Number(k.frais_transport_fcfa || 0).toLocaleString()} F`);
 
-  // 3. Marge Brute
-  const margeBrute = Number(k.marge_brute_fcfa || 0);
+  // 5. Dépenses & Charges
+  setTxt('kpiDashDepenses', Number(k.total_depenses_fcfa || 0).toLocaleString() + ' FCFA');
+  setTxt('kpiDashDepensesSub', `Exploit. : ${Number(k.depenses_exploitation_fcfa || 0).toLocaleString()} F • Caisse : ${Number(k.depenses_caisse_fcfa || 0).toLocaleString()} F • Comm. : ${Number(k.commissions_ventes_fcfa || 0).toLocaleString()} F`);
+
+  // 6. Marge Nette (strictement sur l'ENCAISSÉ — sans les créances)
+  const margeEncaissee = Number(k.marge_encaissee_fcfa !== undefined ? k.marge_encaissee_fcfa : (k.marge_brute_fcfa || 0));
   const elMarge = document.getElementById('kpiDashMarge');
   if (elMarge) {
-    elMarge.innerText = `${margeBrute >= 0 ? '+' : ''}${margeBrute.toLocaleString()} FCFA`;
-    elMarge.style.color = margeBrute >= 0 ? '#0f766e' : '#dc2626';
+    elMarge.innerText = `${margeEncaissee >= 0 ? '+' : ''}${margeEncaissee.toLocaleString()} FCFA`;
+    elMarge.style.color = margeEncaissee >= 0 ? '#0f766e' : '#dc2626';
   }
-  setTxt('kpiDashMargeSub', `Taux : ${Number(k.marge_taux_pct || 0).toLocaleString('fr-FR')}% • Matérialisée (soldées) : ${Number(k.marge_materialisee_fcfa || 0).toLocaleString()} F`);
+  setTxt('kpiDashMargeSub', `Encaissé − Coûts (hors créances) • Taux : ${Number(k.marge_taux_pct || 0).toLocaleString('fr-FR')}%`);
 
-  // 4. Dépenses & Charges
-  setTxt('kpiDashDepenses', Number(k.total_depenses_fcfa || 0).toLocaleString() + ' FCFA');
-  setTxt('kpiDashDepensesSub', `Exploit. : ${Number(k.depenses_exploitation_fcfa || 0).toLocaleString()} F • Caisse : ${Number(k.depenses_caisse_fcfa || 0).toLocaleString()} F • Comm. ventes : ${Number(k.commissions_ventes_fcfa || 0).toLocaleString()} F`);
-
-  // 5. Résultat Net d'Exploitation
+  // 7. Résultat Net d'Exploitation (strictement sur l'ENCAISSÉ)
   const resNet = Number(k.resultat_net_fcfa || 0);
   const elResNet = document.getElementById('kpiDashResultatNet');
   if (elResNet) {
     elResNet.innerText = `${resNet >= 0 ? '+' : ''}${resNet.toLocaleString()} FCFA`;
     elResNet.style.color = resNet >= 0 ? '#15803d' : '#dc2626';
   }
-  setTxt('kpiDashResultatNetSub', resNet >= 0 ? 'Bénéfice net (Marge − Charges − Comm.)' : 'Déficit sur la période (Marge − Charges)');
+  setTxt('kpiDashResultatNetSub', resNet >= 0 ? 'Bénéfice net encaissé (hors créances)' : 'Déficit sur encaissé (hors créances)');
 
-  // 6. Position Globale Actuelle (Stock & Créances)
+  // 8. Valeur Stock Actuel
   setTxt('kpiValeurStock', Number(k.valeur_stock_achat_fcfa || 0).toLocaleString() + ' FCFA');
-  setTxt('kpiDashPositionSub', `Créances clients : ${Number(k.total_creances_clients_fcfa || 0).toLocaleString()} F • Dettes fourn. : ${Number(k.total_dettes_fournisseurs_fcfa || 0).toLocaleString()} F`);
+  setTxt('kpiDashPositionSub', `Dettes fourn. : ${Number(k.total_dettes_fournisseurs_fcfa || 0).toLocaleString()} F`);
+
+  // Activité du Jour : 5 dernières ventes du jour (1 clic ouvre la fiche vente)
+  const tbodyTodaySales = document.getElementById('tbodyDashboardTodaySales');
+  if (tbodyTodaySales) {
+    const tSales = Array.isArray(k.recent_sales_today) ? k.recent_sales_today : [];
+    if (tSales.length === 0) {
+      tbodyTodaySales.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:14px; color:#64748b;">Aucune vente enregistrée aujourd\'hui.</td></tr>';
+    } else {
+      tbodyTodaySales.innerHTML = tSales.map(s => {
+        const timeStr = s.date ? new Date(s.date).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '';
+        return `
+          <tr class="clickable-detail-row" onclick="navigateTo('sale-detail', { id: '${escapeHtmlAttr(s.id)}' })" title="Cliquer pour ouvrir la fiche vente">
+            <td>
+              ${renderSaleLink(s.id, s.invoice_number)}
+              <div style="font-size:10.5px; color:#64748b;">${escapeDialogHtml(s.client_name || 'Client Comptoir')}${timeStr ? ` • ${timeStr}` : ''}</div>
+            </td>
+            <td style="text-align:right; font-weight:700;">${Number(s.total_ttc || 0).toLocaleString()} F</td>
+            <td style="text-align:right; font-weight:700; color:#15803d;">${Number(s.montant_paye || 0).toLocaleString()} F</td>
+            <td style="text-align:right; font-weight:700; color:${Number(s.reste_a_payer || 0) > 0 ? '#dc2626' : '#64748b'};">${Number(s.reste_a_payer || 0) > 0 ? Number(s.reste_a_payer).toLocaleString() + ' F' : 'Soldé'}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+  }
+
+  // Activité du Jour : 5 dernières dépenses du jour
+  const tbodyTodayExp = document.getElementById('tbodyDashboardTodayExpenses');
+  if (tbodyTodayExp) {
+    const tExps = Array.isArray(k.recent_expenses_today) ? k.recent_expenses_today : [];
+    if (tExps.length === 0) {
+      tbodyTodayExp.innerHTML = '<tr><td colspan="3" style="text-align:center; padding:14px; color:#64748b;">Aucune dépense enregistrée aujourd\'hui.</td></tr>';
+    } else {
+      tbodyTodayExp.innerHTML = tExps.map(e => {
+        const timeStr = e.date ? new Date(e.date).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '';
+        return `
+          <tr>
+            <td>
+              <strong style="font-size:12.5px;">${escapeDialogHtml(e.libelle || 'Dépense')}</strong>
+              <div style="font-size:10.5px; color:#64748b;">${escapeDialogHtml(e.categorie_label || e.categorie || '')}${e.tiers ? ` • ${escapeDialogHtml(e.tiers)}` : ''}</div>
+            </td>
+            <td style="font-size:11px; color:#64748b;">${timeStr || '-'}${e.user_name ? `<div>${escapeDialogHtml(e.user_name)}</div>` : ''}</td>
+            <td style="text-align:right; font-weight:700; color:#dc2626; white-space:nowrap;">-${Number(e.montant || 0).toLocaleString()} F</td>
+          </tr>
+        `;
+      }).join('');
+    }
+  }
 
   // Tableau 1 : Encaissements par canal
   const tbodyPay = document.getElementById('tbodyDashboardPayments');
@@ -10859,12 +10963,12 @@ async function loadDashboard() {
       tbodySales.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:18px; color:#64748b;">Aucune vente sur cette période.</td></tr>';
     } else {
       tbodySales.innerHTML = sRows.map(s => `
-        <tr class="clickable-detail-row" ondblclick="navigateTo('sale-detail', { id: '${s.id}' })" title="Double-cliquer pour ouvrir la fiche vente">
+        <tr class="clickable-detail-row" onclick="navigateTo('sale-detail', { id: '${s.id}' })" title="Cliquer pour ouvrir la fiche vente">
           <td>
             ${renderSaleLink(s.id, s.invoice_number)}
-            <div style="font-size:10.5px; color:#64748b;">${escapeDialogHtml(s.client_name || 'Client Comptoir')} • ${s.date ? new Date(s.date).toLocaleDateString('fr-FR') : ''}</div>
+            <div style="font-size:10.5px; color:#64748b;">${escapeDialogHtml(s.client_name || 'Client Comptoir')} • ${s.date ? new Date(s.date).toLocaleDateString('fr-FR') : ''}${Number(s.reste_a_payer || 0) > 0 ? ` • <span style="color:#dc2626; font-weight:700;">Reste ${Number(s.reste_a_payer).toLocaleString()} F</span>` : ''}</div>
           </td>
-          <td style="text-align:right; font-weight:700;">${Number(s.total_ttc || 0).toLocaleString()} F</td>
+          <td style="text-align:right; font-weight:700; color:#15803d;">${Number(s.montant_paye !== undefined ? s.montant_paye : (s.total_ttc || 0)).toLocaleString()} F</td>
           <td style="text-align:right; color:#64748b;">${Number(s.cout_total || 0).toLocaleString()} F</td>
           <td style="text-align:right; font-weight:700; color:${Number(s.marge_fcfa) >= 0 ? '#0f766e' : '#dc2626'};">${Number(s.marge_fcfa) >= 0 ? '+' : ''}${Number(s.marge_fcfa || 0).toLocaleString()} F</td>
         </tr>
@@ -11444,7 +11548,7 @@ function renderEntreesPage() {
     const pillColor = it.source === 'VENTE' ? 'green' : (it.source === 'AUTRE_RECETTE' ? 'purple' : 'blue');
     const refHtml = it.sale_id ? renderSaleLink(it.sale_id, it.reference) : `<strong>${escapeDialogHtml(it.reference || '-')}</strong>`;
     const tiersHtml = it.client_id ? renderClientLink(it.client_id, it.tiers) : renderEntityTiersLink(it.tiers);
-    const rowClick = it.sale_id ? `class="clickable-detail-row" ondblclick="navigateTo('sale-detail', { id: '${escapeHtmlAttr(it.sale_id)}' })" title="Double-cliquer pour ouvrir la fiche vente"` : '';
+    const rowClick = it.sale_id ? `class="clickable-detail-row" onclick="navigateTo('sale-detail', { id: '${escapeHtmlAttr(it.sale_id)}' })" title="Cliquer pour ouvrir la fiche vente"` : '';
     return `
       <tr ${rowClick}>
         <td><small>${dt}</small></td>
@@ -14723,7 +14827,7 @@ function renderPendingBackordersTable() {
   }
 
   tbody.innerHTML = pendingBackordersList.map(b => `
-    <tr class="${b.sale_id ? 'clickable-detail-row' : ''}" ${b.sale_id ? `ondblclick="navigateTo('sale-detail', { id: '${b.sale_id}' })" title="Double-cliquer pour ouvrir la fiche vente"` : ''}>
+    <tr class="${b.sale_id ? 'clickable-detail-row' : ''}" ${b.sale_id ? `onclick="navigateTo('sale-detail', { id: '${b.sale_id}' })" title="Cliquer pour ouvrir la fiche vente"` : ''}>
       <td>${b.date ? new Date(b.date).toLocaleDateString('fr-FR') : '-'}</td>
       <td>
         ${renderClientLink(b.client_id, b.client_name)}
@@ -14783,7 +14887,7 @@ function renderSupplierOrdersTable() {
     const isRecu = (o.statut === 'RECU');
     const supRec = findSupplierRecord(o.supplier_id, o.supplier_name);
     const dblAttr = o.sale_id
-      ? `class="clickable-detail-row" ondblclick="navigateTo('sale-detail', { id: '${o.sale_id}' })" title="Double-cliquer pour ouvrir la vente liée"`
+      ? `class="clickable-detail-row" onclick="navigateTo('sale-detail', { id: '${o.sale_id}' })" title="Cliquer pour ouvrir la vente liée"`
       : (supRec ? `class="clickable-detail-row" ondblclick="navigateTo('fournisseur-detail', { id: '${supRec.id}' })" title="Double-cliquer pour ouvrir la fiche fournisseur"` : '');
 
     const totalAchat = Number(o.total_ht) || 0;
@@ -15189,7 +15293,7 @@ function renderEntityReferralSection(mountId, opts = {}) {
           </thead>
           <tbody>
             ${stats.sales.map(s => `
-              <tr class="clickable-detail-row" ondblclick="navigateTo('sale-detail', { id: '${escapeHtmlAttr(s.id)}' })">
+              <tr class="clickable-detail-row" onclick="navigateTo('sale-detail', { id: '${escapeHtmlAttr(s.id)}' })" title="Cliquer pour ouvrir la fiche vente">
                 <td>${renderSaleLink(s, s.invoice_number)}</td>
                 <td><small>${s.date ? new Date(s.date).toLocaleDateString('fr-FR') : '-'}</small></td>
                 <td>${renderClientLink(s.client, s.client ? s.client.name : 'Client Comptoir')}</td>
@@ -15614,7 +15718,7 @@ function openCommercialDetailPage(commId, pushHash = true) {
     } else {
       if (counterSales) counterSales.innerText = `${c.ventes.length} vente(s)`;
       tbodySales.innerHTML = c.ventes.map(v => `
-        <tr class="clickable-detail-row" ondblclick="navigateTo('sale-detail', { id: '${v.id}' })" title="Double-cliquer pour ouvrir la fiche vente et voir/modifier les commissions par article">
+        <tr class="clickable-detail-row" onclick="navigateTo('sale-detail', { id: '${v.id}' })" title="Cliquer pour ouvrir la fiche vente et voir/modifier les commissions par article">
           <td>${renderSaleLink(v.id, v.invoice_number)}</td>
           <td>${v.date ? new Date(v.date).toLocaleDateString('fr-FR') : '-'}</td>
           <td><strong>${v.client_name || 'Client anonymisé'}</strong></td>
@@ -15829,7 +15933,7 @@ function openClientDetailPage(clientId, pushHash = true) {
         }).join(', ') + ((s.items || []).length > 2 ? ` <small style="color:#64748b;">(+${s.items.length - 2})</small>` : '');
         const safeSaleId = escapeHtmlAttr(s.id);
         return `
-          <tr class="clickable-detail-row" ondblclick="navigateTo('sale-detail', { id: '${safeSaleId}' })" title="Double-cliquer pour ouvrir le détail de la vente">
+          <tr class="clickable-detail-row" onclick="navigateTo('sale-detail', { id: '${safeSaleId}' })" title="Cliquer pour ouvrir le détail de la vente">
             <td style="text-align:center;" onclick="event.stopPropagation()">
               ${resteDu > 0 && canCollect ? `<input type="checkbox" class="client-sale-settle-cb" data-sale-id="${safeSaleId}" data-remaining="${resteDu}" onchange="onClientSaleSettleCbChange()">` : '<span style="color:#cbd5e1;">—</span>'}
             </td>
@@ -16554,7 +16658,7 @@ function renderCreditsTable() {
     const isSolde = (c.statut === 'SOLDE');
     const cliRec = findClientRecord(c.client_id, c.client_name);
     const dblAttr = (c.sale_id || c.invoice_number)
-      ? `class="clickable-detail-row" ondblclick="navigateTo('sale-detail', { id: '${c.sale_id || c.invoice_number}' })" title="Double-cliquer pour ouvrir la fiche complète de la vente"`
+      ? `class="clickable-detail-row" onclick="navigateTo('sale-detail', { id: '${c.sale_id || c.invoice_number}' })" title="Cliquer pour ouvrir la fiche complète de la vente"`
       : (cliRec ? `class="clickable-detail-row" ondblclick="navigateTo('client-detail', { id: '${cliRec.id}' })" title="Double-cliquer pour ouvrir la fiche client"` : '');
     return `
       <tr ${dblAttr}>
@@ -19845,25 +19949,19 @@ function renderSaleDetailPage(sale, linkedOrders = []) {
     elSupPaid.innerText = parts.length > 0 ? `(${parts.join(' • ')})` : '';
   }
   if (elMargin) {
-    if (marginPrivacyHidden) {
-      elMargin.innerText = '••••••';
-      elMargin.style.color = '';
-    } else {
-      const sign = fin.margePotentielle >= 0 ? '+' : '';
-      elMargin.innerText = `${sign}${fin.margePotentielle.toLocaleString()} FCFA`;
-      elMargin.style.color = fin.margePotentielle < 0 ? '#dc2626' : '';
-    }
+    const val = fin.margeEncaissee;
+    const sign = val >= 0 ? '+' : '';
+    elMargin.innerText = `${sign}${val.toLocaleString()} FCFA`;
+    elMargin.style.color = val < 0 ? '#dc2626' : '#0f766e';
   }
   if (elNetCash) {
     if (fin.resteClient <= 0) {
-      const matVal = fin.margeMaterialisee !== null ? fin.margeMaterialisee : fin.margePotentielle;
-      const matSign = matVal >= 0 ? '+' : '';
-      elNetCash.innerText = marginPrivacyHidden ? '' : `(mat. ${matSign}${matVal.toLocaleString()} F)`;
+      elNetCash.innerText = '(soldée)';
     } else {
-      elNetCash.innerText = marginPrivacyHidden ? '' : `(caisse ${fin.netEnCaisse.toLocaleString()} F)`;
+      const potSign = fin.margePotentielle >= 0 ? '+' : '';
+      elNetCash.innerText = `(pot. si soldée : ${potSign}${fin.margePotentielle.toLocaleString()} F)`;
     }
   }
-  updateMarginPrivacyEyeIcons();
 
   // Bloc 1 : Articles de la vente
   const items = Array.isArray(sale.items) ? sale.items : [];
@@ -19912,7 +20010,7 @@ function renderSaleDetailPage(sale, linkedOrders = []) {
             ${isTileM2 && unitBuy > 0 ? `<div style="font-size:10px; color:#64748b;">Tot: ${lineBuy.toLocaleString()} F</div>` : ''}
           </td>
           <td style="text-align:right;"><strong>${unitSell.toLocaleString()} F${isTileM2 ? '/m²' : ''}</strong><div style="font-size:10.5px; color:#64748b;">Tot: ${lineSell.toLocaleString()} F</div></td>
-          <td style="text-align:right; font-weight:700; color:${lineMargin >= 0 ? '#0f766e' : '#dc2626'};">${unitBuy > 0 ? (marginPrivacyHidden ? '<span class="revolut-dots" style="font-size:11.5px;">••••••</span>' : ((lineMargin >= 0 ? '+' : '') + lineMargin.toLocaleString() + ' F')) : '—'}</td>
+          <td style="text-align:right; font-weight:700; color:${lineMargin >= 0 ? '#0f766e' : '#dc2626'};">${unitBuy > 0 ? ((lineMargin >= 0 ? '+' : '') + lineMargin.toLocaleString() + ' F') : '—'}</td>
           <td>${supHtml}</td>
           <td style="text-align:center;">
             ${getItemDeliveryBadgeHtml(st)}
@@ -20661,24 +20759,13 @@ function recomputeDispatchModalSummary(rebuildAdvanceInputs = false) {
       : `${grandTotalCost.toLocaleString()} FCFA`;
   }
   if (elMar) {
-    if (marginPrivacyHidden) {
-      elMar.innerText = '••••••';
-      elMar.style.color = '#0f766e';
-    } else {
-      elMar.innerText = `${potentialMargin >= 0 ? '+' : ''}${potentialMargin.toLocaleString()} FCFA`;
-      elMar.style.color = potentialMargin >= 0 ? '#0f766e' : '#dc2626';
-    }
+    elMar.innerText = `${potentialMargin >= 0 ? '+' : ''}${potentialMargin.toLocaleString()} FCFA`;
+    elMar.style.color = potentialMargin >= 0 ? '#0f766e' : '#dc2626';
   }
   if (elNet) {
-    if (marginPrivacyHidden) {
-      elNet.innerText = '••••••';
-      elNet.style.color = '#15803d';
-    } else {
-      elNet.innerText = `${netCash.toLocaleString()} FCFA`;
-      elNet.style.color = netCash >= 0 ? '#15803d' : '#dc2626';
-    }
+    elNet.innerText = `${netCash.toLocaleString()} FCFA`;
+    elNet.style.color = netCash >= 0 ? '#15803d' : '#dc2626';
   }
-  updateMarginPrivacyEyeIcons();
 }
 
 async function submitPostSaleSupplierDispatch() {
@@ -22386,4 +22473,969 @@ function printFacturierPdf() {
   } catch (e) {
     showAppToast("Popup bloquée", "Autorisez l'ouverture de fenêtre d'impression dans votre navigateur.", "warning", 4000);
   }
+}
+
+// ====================================================================
+// MODULE DÉDIÉ : CRÉANCES CLIENTS (IMPAYÉS, AVANCES & MENSUALITÉS)
+// ====================================================================
+let creancesItemsCache = [];
+let creancesSummaryCache = null;
+
+async function loadCreancesPage() {
+  const tbody = document.getElementById('tbodyCreancesList');
+  if (tbody) {
+    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:18px; color:#64748b;">Chargement des créances...</td></tr>';
+  }
+  const res = await api('/api/creances');
+  if (!res.success) {
+    if (tbody) tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:18px; color:#dc2626;">${escapeDialogHtml(res.message || 'Erreur lors du chargement.')}</td></tr>`;
+    return;
+  }
+  creancesItemsCache = Array.isArray(res.items) ? res.items : [];
+  creancesSummaryCache = res.summary || {};
+
+  const s = creancesSummaryCache;
+  const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.innerText = v; };
+  setTxt('kpiCreancesTotalDue', Number(s.total_creances_fcfa || 0).toLocaleString() + ' FCFA');
+  setTxt('kpiCreancesCount', String(Number(s.dossiers_count || 0)));
+  setTxt('kpiCreancesClientsSub', `${Number(s.clients_count || 0)} client(s) concerné(s)`);
+  setTxt('kpiCreancesTotalFacture', Number(s.total_facture_fcfa || 0).toLocaleString() + ' FCFA');
+  setTxt('kpiCreancesTotalPaye', Number(s.total_encaisse_fcfa || 0).toLocaleString() + ' FCFA');
+
+  renderCreancesTable();
+}
+
+function getFilteredCreancesItems() {
+  const q = String(document.getElementById('searchCreancesInput')?.value || '').toLowerCase().trim();
+  const kind = String(document.getElementById('creancesKindFilter')?.value || 'all');
+  const sortBy = String(document.getElementById('creancesSortSelect')?.value || 'due_desc');
+
+  const list = creancesItemsCache.filter(it => {
+    if (kind !== 'all' && it.kind !== kind) return false;
+    if (q) {
+      const hay = `${it.ref || ''} ${it.client_name || ''} ${it.client_phone || ''} ${it.vendeur_name || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  list.sort((a, b) => {
+    if (sortBy === 'date_desc') return String(b.date || '').localeCompare(String(a.date || ''));
+    if (sortBy === 'date_asc') return String(a.date || '').localeCompare(String(b.date || ''));
+    if (sortBy === 'client_asc') return String(a.client_name || '').localeCompare(String(b.client_name || ''));
+    return (Number(b.reste_a_payer || 0) - Number(a.reste_a_payer || 0)) || String(b.date || '').localeCompare(String(a.date || ''));
+  });
+  return list;
+}
+
+function renderCreancesTable() {
+  const tbody = document.getElementById('tbodyCreancesList');
+  if (!tbody) return;
+  const rows = getFilteredCreancesItems();
+  if (rows.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:22px; color:#059669;"><i class="fa-solid fa-circle-check"></i> Aucune créance impayée correspondant à vos filtres !</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = rows.map(it => {
+    const isSale = it.kind === 'sale' || Boolean(it.sale_id);
+    const isMens = it.kind === 'mensualite';
+    const targetSaleId = it.sale_id || (it.kind === 'sale' ? it.id : '');
+    const rowOnClick = isSale && targetSaleId
+      ? `onclick="navigateTo('sale-detail', { id: '${escapeHtmlAttr(targetSaleId)}' })" title="Cliquer pour ouvrir la fiche vente"`
+      : (isMens
+          ? `onclick="navigateTo('mensualites')" title="Cliquer pour ouvrir les mensualités"`
+          : (it.client_id ? `onclick="navigateTo('client-detail', { id: '${escapeHtmlAttr(it.client_id)}' })" title="Cliquer pour ouvrir la fiche client"` : ''));
+
+    const refHtml = isSale && targetSaleId
+      ? renderSaleLink(targetSaleId, it.ref)
+      : `<strong>${escapeDialogHtml(it.ref || it.id)}</strong>`;
+
+    const typeBadge = isMens
+      ? '<span class="status-pill purple" style="font-size:10.5px;">Mensualité</span>'
+      : (it.kind === 'credit'
+          ? '<span class="status-pill red" style="font-size:10.5px;">Crédit</span>'
+          : (Number(it.montant_paye || 0) > 0
+              ? '<span class="status-pill amber" style="font-size:10.5px;">Avance / Reste</span>'
+              : '<span class="status-pill red" style="font-size:10.5px;">Crédit Vente</span>'));
+
+    const dateStr = it.date ? new Date(it.date).toLocaleDateString('fr-FR') : '-';
+
+    const actionHtml = isSale && targetSaleId
+      ? `<button type="button" class="btn btn-sm btn-success" style="padding:3px 8px; font-size:11px; margin-right:3px;" onclick="openQuickCollectFromCreance('${escapeHtmlAttr(targetSaleId)}')" title="Encaisser un versement sur cette vente">
+           <i class="fa-solid fa-hand-holding-dollar"></i> Encaisser
+         </button>
+         <button type="button" class="btn btn-sm" style="padding:3px 7px; font-size:11px; background:#16a34a; color:#fff;" onclick="sendSaleWhatsAppReminder('payment', '${escapeHtmlAttr(targetSaleId)}')" title="Relance WhatsApp">
+           <i class="fa-brands fa-whatsapp"></i>
+         </button>`
+      : (isMens
+          ? `<button type="button" class="btn btn-sm btn-primary" style="padding:3px 8px; font-size:11px;" onclick="navigateTo('mensualites')">
+               <i class="fa-solid fa-piggy-bank"></i> Encaisser
+             </button>`
+          : `<button type="button" class="btn btn-sm btn-success" style="padding:3px 8px; font-size:11px;" onclick="navigateTo('credits')">
+               <i class="fa-solid fa-hand-holding-dollar"></i> Encaisser
+             </button>`);
+
+    return `
+      <tr class="clickable-detail-row" ${rowOnClick}>
+        <td>${refHtml}${it.echeance ? `<div style="font-size:10px; color:#b45309;">Éch. ${escapeDialogHtml(it.echeance)}</div>` : ''}</td>
+        <td><small>${dateStr}</small></td>
+        <td>
+          ${it.client_id ? renderClientLink(it.client_id, it.client_name) : `<strong>${escapeDialogHtml(it.client_name || 'Client')}</strong>`}
+          ${it.client_phone ? `<div style="font-size:10.5px; color:#64748b;">${escapeDialogHtml(it.client_phone)}</div>` : ''}
+        </td>
+        <td>${typeBadge}</td>
+        <td style="text-align:right;">${Number(it.total_ttc || 0).toLocaleString()} F</td>
+        <td style="text-align:right; color:#059669; font-weight:600;">${Number(it.montant_paye || 0).toLocaleString()} F</td>
+        <td style="text-align:right;"><strong style="color:#dc2626;">${Number(it.reste_a_payer || 0).toLocaleString()} FCFA</strong></td>
+        <td style="text-align:center; white-space:nowrap;" onclick="event.stopPropagation()">${actionHtml}</td>
+      </tr>
+    `;
+  }).join('');
+}
+
+async function openQuickCollectFromCreance(saleId) {
+  if (!saleId) return;
+  await openSaleDetailPage(saleId, true);
+  setTimeout(() => {
+    if (typeof openSaleClientPaymentModal === 'function') {
+      openSaleClientPaymentModal();
+    }
+  }, 120);
+}
+
+function exportCreancesCsv() {
+  const rows = getFilteredCreancesItems();
+  if (rows.length === 0) {
+    showAppToast("Aucune donnée", "Aucune créance à exporter.", "info");
+    return;
+  }
+  const sep = ';';
+  const header = ['Reference', 'Date', 'Client', 'Telephone', 'Type', 'Total Facture (FCFA)', 'Deja Paye (FCFA)', 'Reste Du (FCFA)', 'Echeance'];
+  const csvLines = [header.join(sep)];
+  rows.forEach(r => {
+    const line = [
+      r.ref || r.id,
+      r.date ? String(r.date).slice(0, 10) : '',
+      `"${String(r.client_name || '').replace(/"/g, '""')}"`,
+      `"${String(r.client_phone || '').replace(/"/g, '""')}"`,
+      r.kind || 'sale',
+      Number(r.total_ttc || 0),
+      Number(r.montant_paye || 0),
+      Number(r.reste_a_payer || 0),
+      r.echeance || ''
+    ];
+    csvLines.push(line.join(sep));
+  });
+  const blob = new Blob(['\uFEFF' + csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `creances-clients-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+// ====================================================================
+// MODULE SALAIRES, PRIMES, AVANCES & CONFIRMATION ANTI-FRAUDE
+// ====================================================================
+const SAL_MONTH_NAMES = [
+  'Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin',
+  'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'
+];
+const SAL_MONTH_SHORT = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Jun', 'Jul', 'Aoû', 'Sep', 'Oct', 'Nov', 'Déc'];
+
+let salaryState = {
+  year: new Date().getFullYear(),
+  month: new Date().getMonth() + 1,
+  viewMode: 'monthly', // 'monthly' | 'annual'
+  isManager: false,
+  isPartner: false,
+  isImpersonating: false,
+  staff: [],
+  salariesYear: [],
+  pendingForMe: [],
+  disputedRecords: []
+};
+
+async function refreshPendingSalaryBanner() {
+  const banner = document.getElementById('pendingSalaryConfirmBanner');
+  const badge = document.getElementById('badgePendingSalaries');
+  if (!currentUser) {
+    if (banner) banner.style.display = 'none';
+    if (badge) badge.style.display = 'none';
+    return;
+  }
+  try {
+    const res = await api('/api/salaries?pending_only=1');
+    if (!res.success) return;
+    const pending = Array.isArray(res.pending_for_me) ? res.pending_for_me : [];
+    salaryState.pendingForMe = pending;
+    const disputedCountMgr = Number(res.disputed_count || 0);
+
+    if (badge) {
+      const badgeTotal = pending.length > 0 ? pending.length : (isDirectorOrHigherUser() ? disputedCountMgr : 0);
+      if (badgeTotal > 0) {
+        badge.innerText = String(badgeTotal);
+        badge.style.display = 'inline-flex';
+      } else {
+        badge.style.display = 'none';
+      }
+    }
+
+    if (!banner) return;
+    if (pending.length === 0) {
+      banner.style.display = 'none';
+      return;
+    }
+
+    const first = pending[0];
+    const hasDisputed = pending.some(p => p.statut_confirmation === 'CONTESTE');
+    banner.classList.toggle('is-disputed', hasDisputed);
+    banner.style.display = 'flex';
+
+    const txtEl = document.getElementById('pendingSalaryBannerText');
+    const periodTxt = `${SAL_MONTH_NAMES[Math.max(0, (Number(first.month) || 1) - 1)]} ${first.year}`;
+    if (txtEl) {
+      if (first.statut_confirmation === 'CONTESTE') {
+        txtEl.innerHTML = `<strong>Écart signalé</strong> sur votre ${first.type === 'AVANCE' ? 'avance' : 'salaire'} de <strong>${periodTxt}</strong> (${Number(first.net_paye_fcfa || 0).toLocaleString()} FCFA). En cas d'erreur de clic, vous pouvez annuler et confirmer.`;
+      } else {
+        txtEl.innerHTML = `<strong>${first.type === 'AVANCE' ? 'Avance sur salaire' : 'Salaire'} ${periodTxt}</strong> enregistré (${Number(first.net_paye_fcfa || 0).toLocaleString()} FCFA net remis)${pending.length > 1 ? ` + ${pending.length - 1} autre(s)` : ''} — veuillez confirmer la réception.`;
+      }
+    }
+  } catch (_) {}
+}
+
+function initSalaryPeriodControls(availableYears) {
+  const ySel = document.getElementById('salaryYearSelect');
+  const mSel = document.getElementById('salaryMonthSelect');
+  if (ySel) {
+    const years = Array.isArray(availableYears) && availableYears.length > 0
+      ? availableYears
+      : [new Date().getFullYear() + 1, new Date().getFullYear(), new Date().getFullYear() - 1];
+    ySel.innerHTML = years.map(y => `<option value="${y}" ${Number(y) === Number(salaryState.year) ? 'selected' : ''}>${y}</option>`).join('');
+  }
+  if (mSel) {
+    mSel.value = String(salaryState.month);
+    const isAnnual = salaryState.viewMode === 'annual';
+    mSel.style.display = isAnnual ? 'none' : '';
+    const mLbl = document.getElementById('salaryMonthSelectLabel');
+    if (mLbl) mLbl.style.display = isAnnual ? 'none' : '';
+  }
+}
+
+function onSalaryPeriodChange() {
+  const ySel = document.getElementById('salaryYearSelect');
+  const mSel = document.getElementById('salaryMonthSelect');
+  const prevYear = salaryState.year;
+  if (ySel) salaryState.year = Number(ySel.value) || new Date().getFullYear();
+  if (mSel) salaryState.month = Number(mSel.value) || (new Date().getMonth() + 1);
+  if (salaryState.year !== prevYear) {
+    loadSalariesPage();
+  } else {
+    renderSalariesViews();
+  }
+}
+
+function setSalaryViewMode(mode) {
+  salaryState.viewMode = mode === 'annual' ? 'annual' : 'monthly';
+  const btnM = document.getElementById('btnSalaryViewMonthly');
+  const btnA = document.getElementById('btnSalaryViewAnnual');
+  if (btnM) btnM.classList.toggle('active', salaryState.viewMode === 'monthly');
+  if (btnA) btnA.classList.toggle('active', salaryState.viewMode === 'annual');
+  const mView = document.getElementById('salairesMonthlyView');
+  const aView = document.getElementById('salairesAnnualView');
+  if (mView) mView.style.display = salaryState.viewMode === 'monthly' ? 'block' : 'none';
+  if (aView) aView.style.display = salaryState.viewMode === 'annual' ? 'block' : 'none';
+  initSalaryPeriodControls();
+  renderSalariesViews();
+}
+
+async function loadSalariesPage() {
+  const res = await api(`/api/salaries?year=${salaryState.year}`);
+  if (!res.success) {
+    showAppToast("Erreur", res.message || "Impossible de charger les salaires.", "error");
+    return;
+  }
+
+  salaryState.isManager = Boolean(res.is_manager);
+  salaryState.isPartner = Boolean(res.is_partner);
+  salaryState.isImpersonating = Boolean(res.is_impersonating);
+  salaryState.staff = Array.isArray(res.staff) ? res.staff : [];
+  salaryState.salariesYear = Array.isArray(res.salaries) ? res.salaries : [];
+  salaryState.pendingForMe = Array.isArray(res.pending_for_me) ? res.pending_for_me : [];
+  salaryState.disputedRecords = Array.isArray(res.disputed_records) ? res.disputed_records : [];
+
+  const titleEl = document.getElementById('salairesPageTitle');
+  const subEl = document.getElementById('salairesPageSubtitle');
+  if (titleEl) {
+    titleEl.innerText = salaryState.isManager ? '💰 Salaires, Primes & Avances' : '💰 Mes Salaires & Confirmations';
+  }
+  if (subEl) {
+    subEl.innerText = salaryState.isManager
+      ? "Suivi mensuel & annuel (Fixe + Prime = Total Salaire − Retenue/Avance), sortie automatique en trésorerie et confirmation anti-fraude par l'employé."
+      : "Consultez l'historique de vos salaires et avances, confirmez la réception de chaque paiement ou signalez un écart aux Partenaires.";
+  }
+
+  const btnPay = document.getElementById('btnSalaryPayMonthly');
+  const btnAdv = document.getElementById('btnSalaryPayAdvance');
+  if (btnPay) btnPay.style.display = salaryState.isManager ? 'inline-flex' : 'none';
+  if (btnAdv) btnAdv.style.display = salaryState.isManager ? 'inline-flex' : 'none';
+
+  initSalaryPeriodControls(res.available_years);
+  renderSalariesViews();
+  refreshPendingSalaryBanner();
+}
+
+function getSalaryStatusPillHtml(rec) {
+  const st = String(rec.statut_confirmation || 'EN_ATTENTE_CONFIRMATION').toUpperCase();
+  if (st === 'CONFIRME') {
+    const dt = rec.confirmed_at ? new Date(rec.confirmed_at).toLocaleDateString('fr-FR') : '';
+    return `<span class="status-pill green" title="Confirmé par l'employé${dt ? ` le ${dt}` : ''}">✓ Confirmé</span>`;
+  }
+  if (st === 'CONTESTE') {
+    return `<span class="status-pill red" title="${escapeHtmlAttr(rec.commentaire_ecart || 'Écart signalé')}">⚠️ ÉCART SIGNALÉ</span>`;
+  }
+  return `<span class="status-pill amber">⏳ En attente</span>`;
+}
+
+function renderSalariesViews() {
+  const isAnnual = salaryState.viewMode === 'annual';
+  const monthRecords = salaryState.salariesYear.filter(s => Number(s.month) === Number(salaryState.month));
+  const scopeRecords = isAnnual ? salaryState.salariesYear : monthRecords;
+
+  // 1. Alerte rouge des écarts signalés (sur toute l'année / global)
+  const alertBox = document.getElementById('salairesDisputesAlertBox');
+  const alertList = document.getElementById('salairesDisputesAlertList');
+  const disputedToDisplay = salaryState.isManager
+    ? salaryState.salariesYear.filter(s => s.statut_confirmation === 'CONTESTE')
+    : salaryState.salariesYear.filter(s => s.statut_confirmation === 'CONTESTE' && currentUser && s.user_id === currentUser.id);
+
+  if (alertBox && alertList) {
+    if (disputedToDisplay.length > 0) {
+      alertBox.style.display = 'block';
+      alertList.innerHTML = disputedToDisplay.map(d => {
+        const pTxt = `${SAL_MONTH_NAMES[Math.max(0, (Number(d.month) || 1) - 1)]} ${d.year}`;
+        return `
+          <div style="background:#fff; border:1px solid #fecaca; border-radius:8px; padding:7px 10px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+            <div>
+              <strong>${escapeDialogHtml(d.user_name)}</strong> (${d.type === 'AVANCE' ? 'Avance' : 'Salaire'} ${pTxt}) —
+              Déclaré : <strong>${Number(d.net_paye_fcfa || 0).toLocaleString()} F</strong> vs
+              Reçu réel : <strong style="color:#dc2626;">${Number(d.montant_recu_reel || 0).toLocaleString()} F</strong>
+              (Écart : <strong>${Number(d.ecart_fcfa || 0).toLocaleString()} F</strong>)
+              <div style="font-size:11.5px; color:#7f1d1d;">Motif : « ${escapeDialogHtml(d.commentaire_ecart || '')} »</div>
+            </div>
+            ${(realUser && !salaryState.isImpersonating && d.user_id === realUser.id) ? `
+              <button type="button" class="btn btn-sm btn-success" onclick="openConfirmSalaryModal('${escapeHtmlAttr(d.id)}')" style="font-size:11px; padding:3px 9px;">
+                <i class="fa-solid fa-rotate-left"></i> Annuler l'écart &amp; Confirmer
+              </button>
+            ` : ''}
+          </div>
+        `;
+      }).join('');
+    } else {
+      alertBox.style.display = 'none';
+    }
+  }
+
+  // 2. KPIs (Mensuel ou Annuel)
+  let totalBrutSal = 0;
+  let totalRetenues = 0;
+  let totalAvancesVersees = 0;
+  let totalNetDecaisse = 0;
+  let countConf = 0;
+  let countWait = 0;
+  let countDisp = 0;
+
+  scopeRecords.forEach(r => {
+    if (r.type === 'AVANCE') {
+      totalAvancesVersees += Number(r.net_paye_fcfa || 0);
+    } else {
+      totalBrutSal += Number(r.total_salaire_brut_fcfa || 0);
+      totalRetenues += Number(r.retenue_avance_fcfa || 0);
+    }
+    totalNetDecaisse += Number(r.net_paye_fcfa || 0);
+    if (r.statut_confirmation === 'CONFIRME') countConf++;
+    else if (r.statut_confirmation === 'CONTESTE') countDisp++;
+    else countWait++;
+  });
+
+  const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.innerText = v; };
+  setTxt('kpiSalBrutLabel', isAnnual ? `Total Salaires ${salaryState.year} (Avant retenue)` : `Total Salaires ${SAL_MONTH_NAMES[salaryState.month - 1]} (Avant retenue)`);
+  setTxt('kpiSalBrut', totalBrutSal.toLocaleString() + ' FCFA');
+  setTxt('kpiSalBrutSub', `Fixe + Primes (${scopeRecords.filter(r => r.type !== 'AVANCE').length} paie(s))`);
+  setTxt('kpiSalRetenues', totalRetenues.toLocaleString() + ' FCFA');
+  setTxt('kpiSalRetenuesSub', `Avances versées : ${totalAvancesVersees.toLocaleString()} F`);
+  setTxt('kpiSalNet', totalNetDecaisse.toLocaleString() + ' FCFA');
+  setTxt('kpiSalNetSub', `Enregistré en Sorties (${scopeRecords.length} opération(s))`);
+  setTxt('kpiSalStatus', `${countConf} / ${scopeRecords.length}`);
+  setTxt('kpiSalStatusSub', `${countWait} en attente • ${countDisp} écart(s)`);
+
+  // 3. Grille de paie mensuelle par employé (Directeur+)
+  const rosterCard = document.getElementById('salairesStaffRosterCard');
+  const tbodyRoster = document.getElementById('tbodySalariesRoster');
+  const periodTitle = document.getElementById('salairesMonthlyTitlePeriod');
+  if (periodTitle) periodTitle.innerText = `${SAL_MONTH_NAMES[salaryState.month - 1]} ${salaryState.year}`;
+
+  if (rosterCard && tbodyRoster) {
+    if (!salaryState.isManager) {
+      rosterCard.style.display = 'none';
+    } else {
+      rosterCard.style.display = 'block';
+      if (salaryState.staff.length === 0) {
+        tbodyRoster.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:16px; color:#64748b;">Aucun employé trouvé.</td></tr>';
+      } else {
+        tbodyRoster.innerHTML = salaryState.staff.map(u => {
+          const uMonthRecs = monthRecords.filter(r => r.user_id === u.id);
+          const mainSal = uMonthRecs.find(r => r.type === 'SALAIRE');
+          const advSum = uMonthRecs.filter(r => r.type === 'AVANCE').reduce((s, r) => s + Number(r.net_paye_fcfa || 0), 0);
+
+          const fixeShow = mainSal ? Number(mainSal.salaire_fixe_fcfa || 0) : Number(u.salaire_fixe_fcfa || 0);
+          const primeShow = mainSal ? Number(mainSal.prime_variable_fcfa || 0) : 0;
+          const brutShow = mainSal ? Number(mainSal.total_salaire_brut_fcfa || 0) : fixeShow;
+          const retShow = mainSal ? Number(mainSal.retenue_avance_fcfa || 0) : advSum;
+          const netShow = mainSal ? Number(mainSal.net_paye_fcfa || 0) : 0;
+
+          let statusCell = '<span class="status-pill gray">Non payé</span>';
+          if (mainSal) {
+            statusCell = getSalaryStatusPillHtml(mainSal);
+          } else if (advSum > 0) {
+            statusCell = `<span class="status-pill blue">Avance ${advSum.toLocaleString()} F</span>`;
+          }
+
+          return `
+            <tr>
+              <td>
+                <strong>${escapeDialogHtml(u.name)}</strong>
+                <div style="font-size:10.5px; color:#64748b;">${escapeDialogHtml(u.poste_intitule || u.roleLabel || u.role)}</div>
+              </td>
+              <td style="text-align:right; font-weight:600;">${fixeShow.toLocaleString()} F</td>
+              <td style="text-align:right; color:#0f766e;">${primeShow > 0 ? `+${primeShow.toLocaleString()} F` : '—'}</td>
+              <td style="text-align:right; font-weight:700;">${brutShow.toLocaleString()} F</td>
+              <td style="text-align:right; color:${retShow > 0 ? '#b45309' : '#64748b'};">${retShow > 0 ? `-${retShow.toLocaleString()} F` : '—'}</td>
+              <td style="text-align:right; font-weight:800; color:${mainSal ? '#15803d' : '#94a3b8'};">${mainSal ? `${netShow.toLocaleString()} F` : '—'}</td>
+              <td style="text-align:center;">${statusCell}</td>
+              <td style="text-align:center; white-space:nowrap;">
+                ${!mainSal ? `
+                  <button type="button" class="btn btn-sm btn-success" style="padding:3px 8px; font-size:11px; margin-right:3px;" onclick="openPaySalaryModal('${escapeHtmlAttr(u.id)}', 'SALAIRE')" title="Payer le salaire de ce mois">
+                    <i class="fa-solid fa-money-bill-wave"></i> Payer
+                  </button>
+                ` : ''}
+                <button type="button" class="btn btn-sm btn-outline-primary" style="padding:3px 7px; font-size:11px; margin-right:3px;" onclick="openPaySalaryModal('${escapeHtmlAttr(u.id)}', 'AVANCE')" title="Verser une avance sur salaire">
+                  Avance
+                </button>
+                ${u.can_edit_fixed ? `
+                  <button type="button" class="btn btn-sm btn-outline-secondary" style="padding:3px 7px; font-size:11px;" onclick="openEditFixedSalaryModal('${escapeHtmlAttr(u.id)}')" title="Modifier le salaire fixe">
+                    <i class="fa-solid fa-sliders"></i> Fixe
+                  </button>
+                ` : ''}
+              </td>
+            </tr>
+          `;
+        }).join('');
+      }
+    }
+  }
+
+  // 4. Liste détaillée des paiements & avances du mois
+  const tbodyRecs = document.getElementById('tbodySalariesRecords');
+  const countEl = document.getElementById('salairesRecordsCount');
+  if (countEl) countEl.innerText = `${monthRecords.length} versement(s) en ${SAL_MONTH_NAMES[salaryState.month - 1]} ${salaryState.year}`;
+  if (tbodyRecs) {
+    if (monthRecords.length === 0) {
+      tbodyRecs.innerHTML = '<tr><td colspan="10" style="text-align:center; padding:18px; color:#64748b;">Aucun salaire ni avance enregistré pour ce mois.</td></tr>';
+    } else {
+      tbodyRecs.innerHTML = monthRecords.map(r => {
+        const isAdv = r.type === 'AVANCE';
+        const isOwnRecord = Boolean(realUser && !salaryState.isImpersonating && r.user_id === realUser.id);
+        const canDelete = salaryState.isPartner || (salaryState.isManager && r.statut_confirmation !== 'CONFIRME');
+        const dateStr = r.date_paiement ? new Date(r.date_paiement).toLocaleDateString('fr-FR') : '-';
+
+        let actionBtns = '';
+        if (isOwnRecord && r.statut_confirmation === 'EN_ATTENTE_CONFIRMATION') {
+          actionBtns += `<button type="button" class="btn btn-sm btn-success" style="padding:3px 8px; font-size:11px; margin-right:3px;" onclick="openConfirmSalaryModal('${escapeHtmlAttr(r.id)}')"><i class="fa-solid fa-check"></i> Confirmer / Écart</button>`;
+        } else if (isOwnRecord && r.statut_confirmation === 'CONTESTE') {
+          actionBtns += `<button type="button" class="btn btn-sm btn-success" style="padding:3px 8px; font-size:11px; margin-right:3px;" onclick="openConfirmSalaryModal('${escapeHtmlAttr(r.id)}')"><i class="fa-solid fa-rotate-left"></i> Annuler écart &amp; Confirmer</button>`;
+        }
+        if (r.preuve_photo_url) {
+          actionBtns += `<button type="button" class="btn btn-sm btn-outline-secondary" style="padding:3px 7px; font-size:11px; margin-right:3px;" onclick="openProductPhotoLightbox('${escapeHtmlAttr(r.preuve_photo_url)}', 'Justificatif salaire ${escapeHtmlAttr(r.user_name)}')" title="Voir justificatif photo"><i class="fa-regular fa-image"></i></button>`;
+        }
+        if (canDelete) {
+          actionBtns += `<button type="button" class="btn btn-sm btn-outline-danger" style="padding:3px 7px; font-size:11px;" onclick="deleteSalaryRecord('${escapeHtmlAttr(r.id)}')" title="Supprimer ce paiement et la sortie associée"><i class="fa-solid fa-trash"></i></button>`;
+        }
+        if (!actionBtns) actionBtns = '<span style="color:#94a3b8; font-size:11px;">—</span>';
+
+        return `
+          <tr>
+            <td><small>${dateStr}</small>${r.mode_paiement ? `<div style="font-size:10px; color:#64748b;">${escapeDialogHtml(r.mode_paiement)}</div>` : ''}</td>
+            <td>
+              <strong>${escapeDialogHtml(r.user_name)}</strong>
+              <div style="font-size:10.5px; color:#64748b;">Par ${escapeDialogHtml(r.paye_par_name || 'Direction')}</div>
+            </td>
+            <td>${isAdv ? '<span class="status-pill blue">Avance</span>' : '<span class="status-pill purple">Salaire</span>'}</td>
+            <td style="text-align:right;">${isAdv ? '—' : Number(r.salaire_fixe_fcfa || 0).toLocaleString() + ' F'}</td>
+            <td style="text-align:right; color:#0f766e;">${!isAdv && Number(r.prime_variable_fcfa || 0) > 0 ? `+${Number(r.prime_variable_fcfa).toLocaleString()} F` : '—'}${r.motif_prime ? `<div style="font-size:10px; color:#64748b;">${escapeDialogHtml(r.motif_prime)}</div>` : ''}</td>
+            <td style="text-align:right; font-weight:700;">${Number(r.total_salaire_brut_fcfa || 0).toLocaleString()} F</td>
+            <td style="text-align:right; color:#b45309;">${Number(r.retenue_avance_fcfa || 0) > 0 ? `-${Number(r.retenue_avance_fcfa).toLocaleString()} F` : '—'}${r.motif_retenue ? `<div style="font-size:10px; color:#64748b;">${escapeDialogHtml(r.motif_retenue)}</div>` : ''}</td>
+            <td style="text-align:right; font-weight:800; color:#15803d;">${Number(r.net_paye_fcfa || 0).toLocaleString()} FCFA</td>
+            <td style="text-align:center;">
+              ${getSalaryStatusPillHtml(r)}
+              ${r.statut_confirmation === 'CONTESTE' ? `<div style="font-size:10px; color:#dc2626; margin-top:2px;">Reçu : ${Number(r.montant_recu_reel || 0).toLocaleString()} F</div>` : ''}
+            </td>
+            <td style="text-align:center; white-space:nowrap;">${actionBtns}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+  }
+
+  // 5. Vue Annuelle (Matrice 12 mois)
+  const annTitle = document.getElementById('salairesAnnualTitleYear');
+  if (annTitle) annTitle.innerText = String(salaryState.year);
+  const tbodyAnn = document.getElementById('tbodySalariesAnnual');
+  if (tbodyAnn) {
+    if (salaryState.staff.length === 0) {
+      tbodyAnn.innerHTML = '<tr><td colspan="15" style="text-align:center; padding:18px; color:#64748b;">Aucune donnée pour cette année.</td></tr>';
+    } else {
+      const monthTotals = new Array(12).fill(0);
+      let grandTotal = 0;
+
+      const rowsHtml = salaryState.staff.map(u => {
+        let userTotal = 0;
+        const cells = [];
+        for (let m = 1; m <= 12; m++) {
+          const recs = salaryState.salariesYear.filter(s => s.user_id === u.id && Number(s.month) === m);
+          const sumNet = recs.reduce((acc, r) => acc + Number(r.net_paye_fcfa || 0), 0);
+          userTotal += sumNet;
+          monthTotals[m - 1] += sumNet;
+          if (recs.length === 0) {
+            cells.push(`<td style="text-align:center; color:#cbd5e1; font-size:11px; cursor:pointer;" onclick="jumpToSalaryMonth(${m})" title="Voir ${SAL_MONTH_NAMES[m - 1]} ${salaryState.year}">—</td>`);
+          } else {
+            const hasDisp = recs.some(r => r.statut_confirmation === 'CONTESTE');
+            const allConf = recs.every(r => r.statut_confirmation === 'CONFIRME');
+            const icon = hasDisp ? '⚠️' : (allConf ? '✓' : '⏳');
+            const color = hasDisp ? '#dc2626' : (allConf ? '#15803d' : '#b45309');
+            cells.push(`<td style="text-align:center; font-size:11px; font-weight:700; color:${color}; cursor:pointer;" onclick="jumpToSalaryMonth(${m})" title="${SAL_MONTH_NAMES[m - 1]} ${salaryState.year} : ${sumNet.toLocaleString()} FCFA">${(sumNet / 1000).toFixed(sumNet % 1000 === 0 ? 0 : 1)}k ${icon}</td>`);
+          }
+        }
+        grandTotal += userTotal;
+        return `
+          <tr>
+            <td><strong>${escapeDialogHtml(u.name)}</strong></td>
+            <td style="text-align:right; font-size:11.5px; color:#64748b;">${Number(u.salaire_fixe_fcfa || 0).toLocaleString()} F</td>
+            ${cells.join('')}
+            <td style="text-align:right; font-weight:800; color:#0f172a;">${userTotal.toLocaleString()} F</td>
+          </tr>
+        `;
+      }).join('');
+
+      const footerRow = `
+        <tr style="background:#f8fafc; font-weight:800; border-top:2px solid #cbd5e1;">
+          <td colspan="2">TOTAL MASSE PAYÉE (${salaryState.year})</td>
+          ${monthTotals.map(v => `<td style="text-align:center; font-size:11px;">${v > 0 ? `${(v / 1000).toFixed(v % 1000 === 0 ? 0 : 1)}k` : '—'}</td>`).join('')}
+          <td style="text-align:right; color:#0f766e;">${grandTotal.toLocaleString()} FCFA</td>
+        </tr>
+      `;
+      tbodyAnn.innerHTML = rowsHtml + footerRow;
+    }
+  }
+}
+
+function jumpToSalaryMonth(monthNum) {
+  salaryState.month = monthNum;
+  setSalaryViewMode('monthly');
+}
+
+function openPaySalaryModal(preselectUserId = '', type = 'SALAIRE') {
+  if (!salaryState.isManager) {
+    showAppToast("Accès réservé", "Seule la Direction peut enregistrer un paiement de salaire.", "warning");
+    return;
+  }
+  const payType = String(type || 'SALAIRE').toUpperCase() === 'AVANCE' ? 'AVANCE' : 'SALAIRE';
+  document.getElementById('paySalaryType').value = payType;
+  document.getElementById('modalPaySalaryTitle').innerText = payType === 'AVANCE'
+    ? '💵 Verser une Avance sur Salaire'
+    : '💰 Enregistrer un Paiement de Salaire';
+  document.getElementById('btnSubmitPaySalary').innerHTML = payType === 'AVANCE'
+    ? '<i class="fa-solid fa-check"></i> Enregistrer l\'Avance'
+    : '<i class="fa-solid fa-check"></i> Enregistrer le Salaire';
+
+  document.getElementById('paySalaryMonthlyFields').style.display = payType === 'AVANCE' ? 'none' : 'flex';
+  document.getElementById('paySalaryAdvanceFields').style.display = payType === 'AVANCE' ? 'flex' : 'none';
+
+  const uSel = document.getElementById('paySalaryUserSelect');
+  uSel.innerHTML = salaryState.staff.map(u => `<option value="${escapeHtmlAttr(u.id)}">${escapeDialogHtml(u.name)} (${Number(u.salaire_fixe_fcfa || 0).toLocaleString()} F/mois)</option>`).join('');
+  if (preselectUserId) uSel.value = preselectUserId;
+
+  document.getElementById('paySalaryMonthSelect').value = String(salaryState.month);
+  document.getElementById('paySalaryYearInput').value = String(salaryState.year);
+  document.getElementById('paySalaryDateInput').value = new Date().toISOString().slice(0, 10);
+  document.getElementById('paySalaryModeSelect').value = '';
+  document.getElementById('paySalaryPrimeInput').value = '0';
+  document.getElementById('paySalaryPrimeMotifInput').value = '';
+  document.getElementById('paySalaryRetenueInput').value = '0';
+  document.getElementById('paySalaryRetenueMotifInput').value = '';
+  document.getElementById('paySalaryAdvanceAmountInput').value = '';
+  document.getElementById('paySalaryNotesInput').value = '';
+  clearPaySalaryPhoto();
+
+  onPaySalaryEmployeeChange();
+  document.getElementById('modalPaySalary').style.display = 'flex';
+}
+
+function closePaySalaryModal() {
+  document.getElementById('modalPaySalary').style.display = 'none';
+}
+
+function onPaySalaryEmployeeChange() {
+  const payType = document.getElementById('paySalaryType').value;
+  if (payType === 'AVANCE') return;
+  const userId = document.getElementById('paySalaryUserSelect').value;
+  const month = Number(document.getElementById('paySalaryMonthSelect').value) || salaryState.month;
+  const year = Number(document.getElementById('paySalaryYearInput').value) || salaryState.year;
+
+  const staffRec = salaryState.staff.find(u => u.id === userId);
+  document.getElementById('paySalaryFixeInput').value = staffRec ? Number(staffRec.salaire_fixe_fcfa || 0) : 0;
+
+  // Détecter les avances déjà versées à cet employé sur le même mois
+  const advancesThisMonth = salaryState.salariesYear.filter(s =>
+    s.user_id === userId && Number(s.year) === year && Number(s.month) === month && s.type === 'AVANCE'
+  );
+  const advTotal = advancesThisMonth.reduce((sum, a) => sum + Number(a.net_paye_fcfa || 0), 0);
+  const hintEl = document.getElementById('paySalaryAdvancesHint');
+  if (advTotal > 0) {
+    if (hintEl) {
+      hintEl.style.display = 'block';
+      hintEl.innerHTML = `<i class="fa-solid fa-circle-info"></i> <strong>${advancesThisMonth.length} avance(s)</strong> déjà versée(s) ce mois pour un total de <strong>${advTotal.toLocaleString()} FCFA</strong> (pré-rempli en déduction ci-dessous).`;
+    }
+    document.getElementById('paySalaryRetenueInput').value = String(advTotal);
+    document.getElementById('paySalaryRetenueMotifInput').value = `Avance(s) déjà perçue(s) en ${SAL_MONTH_NAMES[month - 1]}`;
+  } else {
+    if (hintEl) hintEl.style.display = 'none';
+    document.getElementById('paySalaryRetenueInput').value = '0';
+    document.getElementById('paySalaryRetenueMotifInput').value = '';
+  }
+  recalcPaySalaryTotals();
+}
+
+function recalcPaySalaryTotals() {
+  const fixe = Math.max(0, Number(document.getElementById('paySalaryFixeInput')?.value) || 0);
+  const prime = Math.max(0, Number(document.getElementById('paySalaryPrimeInput')?.value) || 0);
+  const brut = Math.round(fixe + prime);
+  const retenue = Math.max(0, Number(document.getElementById('paySalaryRetenueInput')?.value) || 0);
+  const net = Math.max(0, Math.round(brut - retenue));
+
+  const elBrut = document.getElementById('paySalaryBrutDisplay');
+  const elNet = document.getElementById('paySalaryNetDisplay');
+  if (elBrut) elBrut.innerText = brut.toLocaleString() + ' FCFA';
+  if (elNet) elNet.innerText = net.toLocaleString() + ' FCFA';
+}
+
+function handlePaySalaryPhotoUpload(evt) {
+  const file = evt && evt.target && evt.target.files ? evt.target.files[0] : null;
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    const img = new Image();
+    img.onload = () => {
+      const maxDim = 900;
+      let w = img.width;
+      let h = img.height;
+      if (w > maxDim || h > maxDim) {
+        if (w >= h) { h = Math.round(h * (maxDim / w)); w = maxDim; }
+        else { w = Math.round(w * (maxDim / h)); h = maxDim; }
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, w, h);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+      document.getElementById('paySalaryPhotoDataUrl').value = dataUrl;
+      const prev = document.getElementById('paySalaryPhotoPreview');
+      if (prev) { prev.src = dataUrl; prev.style.display = 'block'; }
+      const clr = document.getElementById('btnClearPaySalaryPhoto');
+      if (clr) clr.style.display = 'inline-flex';
+    };
+    img.src = e.target.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+function clearPaySalaryPhoto() {
+  const f = document.getElementById('paySalaryPhotoFile');
+  const h = document.getElementById('paySalaryPhotoDataUrl');
+  const p = document.getElementById('paySalaryPhotoPreview');
+  const b = document.getElementById('btnClearPaySalaryPhoto');
+  if (f) f.value = '';
+  if (h) h.value = '';
+  if (p) { p.src = ''; p.style.display = 'none'; }
+  if (b) b.style.display = 'none';
+}
+
+async function submitPaySalary(e) {
+  e.preventDefault();
+  const payType = document.getElementById('paySalaryType').value;
+  const userId = document.getElementById('paySalaryUserSelect').value;
+  const month = Number(document.getElementById('paySalaryMonthSelect').value) || salaryState.month;
+  const year = Number(document.getElementById('paySalaryYearInput').value) || salaryState.year;
+
+  const payload = {
+    type: payType,
+    user_id: userId,
+    year,
+    month,
+    date_paiement: document.getElementById('paySalaryDateInput').value || new Date().toISOString().slice(0, 10),
+    mode_paiement: document.getElementById('paySalaryModeSelect').value || '',
+    notes: document.getElementById('paySalaryNotesInput').value.trim(),
+    preuve_photo_url: document.getElementById('paySalaryPhotoDataUrl').value || ''
+  };
+
+  if (payType === 'AVANCE') {
+    payload.montant_avance = Number(document.getElementById('paySalaryAdvanceAmountInput').value) || 0;
+    if (payload.montant_avance <= 0) {
+      showAppToast("Montant requis", "Veuillez saisir le montant de l'avance.", "warning");
+      return;
+    }
+  } else {
+    payload.salaire_fixe_fcfa = Number(document.getElementById('paySalaryFixeInput').value) || 0;
+    payload.prime_variable_fcfa = Number(document.getElementById('paySalaryPrimeInput').value) || 0;
+    payload.motif_prime = document.getElementById('paySalaryPrimeMotifInput').value.trim();
+    payload.retenue_avance_fcfa = Number(document.getElementById('paySalaryRetenueInput').value) || 0;
+    payload.motif_retenue = document.getElementById('paySalaryRetenueMotifInput').value.trim();
+  }
+
+  const res = await api('/api/salaries/pay', 'POST', payload);
+  if (!res.success) {
+    showAppToast("Erreur", res.message || "Impossible d'enregistrer le paiement.", "error", 4500);
+    return;
+  }
+
+  closePaySalaryModal();
+  salaryState.year = year;
+  salaryState.month = month;
+  await loadSalariesPage();
+  showAppToast("Paiement enregistré", res.message || "Salaire enregistré et ajouté aux Sorties.", "success", 4500);
+}
+
+function openEditFixedSalaryModal(userId) {
+  const u = salaryState.staff.find(x => x.id === userId);
+  if (!u) return;
+  if (!u.can_edit_fixed) {
+    showAppToast("Action réservée", "Vous ne pouvez pas modifier votre propre salaire fixe. Action réservée aux Partenaires / Super Admin.", "warning", 4500);
+    return;
+  }
+  document.getElementById('editFixedSalaryUserId').value = u.id;
+  document.getElementById('editFixedSalaryUserName').innerText = u.name;
+  document.getElementById('editFixedSalaryPosteInput').value = u.poste_intitule || '';
+  document.getElementById('editFixedSalaryAmountInput').value = Number(u.salaire_fixe_fcfa || 0);
+  document.getElementById('modalEditFixedSalary').style.display = 'flex';
+}
+
+function closeEditFixedSalaryModal() {
+  document.getElementById('modalEditFixedSalary').style.display = 'none';
+}
+
+async function submitEditFixedSalary(e) {
+  e.preventDefault();
+  const userId = document.getElementById('editFixedSalaryUserId').value;
+  const salaire_fixe_fcfa = Number(document.getElementById('editFixedSalaryAmountInput').value) || 0;
+  const poste_intitule = document.getElementById('editFixedSalaryPosteInput').value.trim();
+
+  const res = await api(`/api/users/${encodeURIComponent(userId)}/salary-config`, 'PUT', {
+    salaire_fixe_fcfa,
+    poste_intitule
+  });
+  if (!res.success) {
+    showAppToast("Erreur", res.message || "Modification impossible.", "error", 4500);
+    return;
+  }
+  closeEditFixedSalaryModal();
+  await loadSalariesPage();
+  showAppToast("Salaire fixe mis à jour", res.message || "Enregistré.", "success", 4000);
+}
+
+function openFirstPendingSalaryConfirmModal() {
+  if (!salaryState.pendingForMe || salaryState.pendingForMe.length === 0) {
+    switchTab('tab-salaires');
+    return;
+  }
+  openConfirmSalaryModal(salaryState.pendingForMe[0].id);
+}
+
+function openConfirmSalaryModal(salaryId) {
+  const rec = salaryState.salariesYear.find(s => s.id === salaryId) || salaryState.pendingForMe.find(s => s.id === salaryId);
+  if (!rec) {
+    switchTab('tab-salaires');
+    return;
+  }
+  document.getElementById('confirmSalaryRecordId').value = rec.id;
+  const isAdv = rec.type === 'AVANCE';
+  const periodTxt = `${SAL_MONTH_NAMES[Math.max(0, (Number(rec.month) || 1) - 1)]} ${rec.year}`;
+  const isDisputed = rec.statut_confirmation === 'CONTESTE';
+
+  document.getElementById('confirmSalaryModalTitle').innerText = isDisputed
+    ? '↩️ Annuler le signalement & Confirmer'
+    : (isAdv ? '✅ Confirmer la Réception de votre Avance' : '✅ Confirmer la Réception de votre Salaire');
+
+  const recapEl = document.getElementById('confirmSalaryRecapBox');
+  if (isAdv) {
+    recapEl.innerHTML = `
+      <div><strong>Type :</strong> Avance sur salaire — ${periodTxt}</div>
+      <div><strong>Enregistré par :</strong> ${escapeDialogHtml(rec.paye_par_name || 'Direction')}</div>
+      <div style="margin-top:8px; padding-top:8px; border-top:1px dashed #cbd5e1; font-size:15px;">
+        <strong>Montant net remis : <span style="color:#047857;">${Number(rec.net_paye_fcfa || 0).toLocaleString()} FCFA</span></strong>
+      </div>
+      ${rec.notes ? `<div style="font-size:12px; color:#64748b; margin-top:4px;">Note : ${escapeDialogHtml(rec.notes)}</div>` : ''}
+      ${isDisputed ? `<div style="margin-top:8px; color:#991b1b; font-size:12px; background:#fef2f2; padding:6px 8px; border-radius:6px;">⚠️ Vous aviez signalé avoir reçu <strong>${Number(rec.montant_recu_reel || 0).toLocaleString()} FCFA</strong> (« ${escapeDialogHtml(rec.commentaire_ecart || '')} »). En cas d'erreur de clic, vous pouvez annuler ce signalement et confirmer ci-dessous.</div>` : ''}
+    `;
+  } else {
+    recapEl.innerHTML = `
+      <div><strong>Période :</strong> Salaire de ${periodTxt}</div>
+      <div><strong>Enregistré par :</strong> ${escapeDialogHtml(rec.paye_par_name || 'Direction')}</div>
+      <div style="margin-top:8px; padding-top:8px; border-top:1px dashed #cbd5e1; display:grid; grid-template-columns:1fr auto; gap:4px;">
+        <span>Salaire Fixe :</span><strong>${Number(rec.salaire_fixe_fcfa || 0).toLocaleString()} FCFA</strong>
+        <span>Prime / Variable ${rec.motif_prime ? `(${escapeDialogHtml(rec.motif_prime)})` : ''} :</span><strong>+${Number(rec.prime_variable_fcfa || 0).toLocaleString()} FCFA</strong>
+        <span style="border-top:1px solid #e2e8f0; padding-top:4px;"><strong>Total Salaire (avant retenues) :</strong></span><strong style="border-top:1px solid #e2e8f0; padding-top:4px;">${Number(rec.total_salaire_brut_fcfa || 0).toLocaleString()} FCFA</strong>
+        <span>Retenue / Avance ${rec.motif_retenue ? `(${escapeDialogHtml(rec.motif_retenue)})` : ''} :</span><strong style="color:#b45309;">-${Number(rec.retenue_avance_fcfa || 0).toLocaleString()} FCFA</strong>
+        <span style="border-top:1px solid #cbd5e1; padding-top:6px; font-size:14.5px;"><strong>Net remis / reçu :</strong></span><strong style="border-top:1px solid #cbd5e1; padding-top:6px; font-size:15.5px; color:#047857;">${Number(rec.net_paye_fcfa || 0).toLocaleString()} FCFA</strong>
+      </div>
+      ${isDisputed ? `<div style="margin-top:8px; color:#991b1b; font-size:12px; background:#fef2f2; padding:6px 8px; border-radius:6px;">⚠️ Vous aviez signalé un écart (reçu : <strong>${Number(rec.montant_recu_reel || 0).toLocaleString()} FCFA</strong>). Si c'était une erreur de clic, cliquez sur « Confirmer » ci-dessous pour annuler le signalement.</div>` : ''}
+    `;
+  }
+
+  document.getElementById('btnConfirmSalaryOk').innerHTML = isDisputed
+    ? `<i class="fa-solid fa-check-double"></i> Annuler l'écart &amp; Confirmer ${Number(rec.net_paye_fcfa || 0).toLocaleString()} FCFA`
+    : `<i class="fa-solid fa-check-double"></i> Je confirme avoir reçu ${Number(rec.net_paye_fcfa || 0).toLocaleString()} FCFA`;
+
+  document.getElementById('disputeActualAmountInput').value = isDisputed && rec.montant_recu_reel !== null ? String(rec.montant_recu_reel) : '';
+  document.getElementById('disputeCommentInput').value = isDisputed ? (rec.commentaire_ecart || '') : '';
+  toggleConfirmSalaryDisputeForm(false);
+
+  document.getElementById('modalConfirmSalary').style.display = 'flex';
+}
+
+function closeConfirmSalaryModal() {
+  document.getElementById('modalConfirmSalary').style.display = 'none';
+}
+
+function toggleConfirmSalaryDisputeForm(show) {
+  const box = document.getElementById('confirmSalaryDisputeBox');
+  const footer = document.getElementById('confirmSalaryFooterActions');
+  if (box) box.style.display = show ? 'block' : 'none';
+  if (footer) footer.style.display = show ? 'none' : 'flex';
+}
+
+async function submitConfirmSalary() {
+  const id = document.getElementById('confirmSalaryRecordId').value;
+  if (!id) return;
+  const res = await api(`/api/salaries/${encodeURIComponent(id)}/confirm`, 'POST', {});
+  if (!res.success) {
+    showAppToast("Erreur", res.message || "Confirmation impossible.", "error", 4500);
+    return;
+  }
+  closeConfirmSalaryModal();
+  await refreshPendingSalaryBanner();
+  if (document.getElementById('tab-salaires')?.classList.contains('active')) {
+    await loadSalariesPage();
+  }
+  showAppToast("Confirmé", res.message || "Réception confirmée.", "success", 4000);
+}
+
+async function submitDisputeSalary() {
+  const id = document.getElementById('confirmSalaryRecordId').value;
+  const montant_recu_reel = Number(document.getElementById('disputeActualAmountInput').value);
+  const commentaire_ecart = document.getElementById('disputeCommentInput').value.trim();
+
+  if (!Number.isFinite(montant_recu_reel) || montant_recu_reel < 0 || document.getElementById('disputeActualAmountInput').value === '') {
+    showAppToast("Montant requis", "Veuillez saisir le montant réellement reçu en FCFA.", "warning");
+    return;
+  }
+  if (!commentaire_ecart) {
+    showAppToast("Explication requise", "Veuillez indiquer une courte explication de l'écart.", "warning");
+    return;
+  }
+
+  const res = await api(`/api/salaries/${encodeURIComponent(id)}/dispute`, 'POST', {
+    montant_recu_reel,
+    commentaire_ecart
+  });
+  if (!res.success) {
+    showAppToast("Erreur", res.message || "Signalement impossible.", "error", 4500);
+    return;
+  }
+  closeConfirmSalaryModal();
+  await refreshPendingSalaryBanner();
+  if (document.getElementById('tab-salaires')?.classList.contains('active')) {
+    await loadSalariesPage();
+  }
+  showAppToast("Écart signalé", res.message || "Les Partenaires ont été alertés.", "warning", 5000);
+}
+
+function deleteSalaryRecord(salaryId) {
+  const rec = salaryState.salariesYear.find(s => s.id === salaryId);
+  if (!rec) return;
+  const pTxt = `${SAL_MONTH_NAMES[Math.max(0, (Number(rec.month) || 1) - 1)]} ${rec.year}`;
+  showConfirmModal({
+    title: "Supprimer ce paiement de salaire ?",
+    subtitle: "La sortie comptable associée dans Sorties sera également supprimée.",
+    confirmText: "Supprimer définitivement",
+    confirmBtnClass: "btn-danger",
+    details: [
+      { label: "Bénéficiaire", value: `<strong>${escapeDialogHtml(rec.user_name)}</strong>` },
+      { label: "Période / Type", value: `${rec.type === 'AVANCE' ? 'Avance sur salaire' : 'Salaire'} — ${pTxt}` },
+      { label: "Net enregistré", value: `<strong>${Number(rec.net_paye_fcfa || 0).toLocaleString()} FCFA</strong>`, highlight: 'red' }
+    ],
+    onConfirm: async () => {
+      const res = await api(`/api/salaries/${encodeURIComponent(salaryId)}`, 'DELETE');
+      if (!res.success) {
+        showAppToast("Refusé", res.message || "Suppression impossible.", "error", 4500);
+        return;
+      }
+      await loadSalariesPage();
+      showAppToast("Supprimé", res.message || "Paiement supprimé.", "success", 3500);
+    }
+  });
+}
+
+function exportSalariesCsv() {
+  const list = salaryState.viewMode === 'annual'
+    ? salaryState.salariesYear
+    : salaryState.salariesYear.filter(s => Number(s.month) === Number(salaryState.month));
+  if (list.length === 0) {
+    showAppToast("Aucune donnée", "Aucun paiement de salaire à exporter pour cette période.", "info");
+    return;
+  }
+  const sep = ';';
+  const header = ['Date', 'Annee', 'Mois', 'Employe', 'Type', 'Fixe (FCFA)', 'Prime (FCFA)', 'Total Salaire (FCFA)', 'Retenue/Avance (FCFA)', 'Net Remis (FCFA)', 'Mode', 'Statut Confirmation', 'Montant Recu Reel', 'Commentaire Ecart'];
+  const lines = [header.join(sep)];
+  list.forEach(r => {
+    lines.push([
+      r.date_paiement ? String(r.date_paiement).slice(0, 10) : '',
+      r.year,
+      SAL_MONTH_NAMES[Math.max(0, (Number(r.month) || 1) - 1)],
+      `"${String(r.user_name || '').replace(/"/g, '""')}"`,
+      r.type || 'SALAIRE',
+      Number(r.salaire_fixe_fcfa || 0),
+      Number(r.prime_variable_fcfa || 0),
+      Number(r.total_salaire_brut_fcfa || 0),
+      Number(r.retenue_avance_fcfa || 0),
+      Number(r.net_paye_fcfa || 0),
+      r.mode_paiement || '',
+      r.statut_confirmation || '',
+      r.montant_recu_reel !== null && r.montant_recu_reel !== undefined ? r.montant_recu_reel : '',
+      `"${String(r.commentaire_ecart || '').replace(/"/g, '""')}"`
+    ].join(sep));
+  });
+  const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `salaires-${salaryState.year}${salaryState.viewMode === 'monthly' ? `-${String(salaryState.month).padStart(2, '0')}` : ''}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 }

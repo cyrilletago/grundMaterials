@@ -119,6 +119,9 @@ async function createD1Store(d1) {
     getClientCredits: () => get('client_credits'),
     saveClientCredits: (data) => save('client_credits', data),
 
+    getSalaries: () => get('salaries'),
+    saveSalaries: (data) => save('salaries', data),
+
     logAudit: (user, action, details, category = 'SYSTEM') => {
       const logs = DB.getAuditLogs();
       const entry = {

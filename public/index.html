@@ -435,6 +435,21 @@
         </div>
       </button>
 
+      <button class="nav-item" data-tab="tab-creances" onclick="switchTab('tab-creances')">
+        <div class="nav-item-content">
+          <i class="fa-solid fa-file-invoice-dollar" style="color:#fbbf24;"></i>
+          <span>Créances</span>
+        </div>
+      </button>
+
+      <button class="nav-item" id="navItemSalairesSidebar" data-tab="tab-salaires" onclick="switchTab('tab-salaires')">
+        <div class="nav-item-content">
+          <i class="fa-solid fa-money-check-dollar" style="color:#38bdf8;"></i>
+          <span id="navItemSalairesLabel">Salaires</span>
+        </div>
+        <span class="badge-count red" id="badgePendingSalaries" style="display:none;">0</span>
+      </button>
+
       <button class="nav-item" data-tab="tab-stock" data-nav-group="stocks" onclick="switchTab('tab-stock')">
         <div class="nav-item-content">
           <i class="fa-solid fa-boxes-stacked"></i>
@@ -595,6 +610,22 @@
 
     <!-- Barre de sous-onglets contextuelle (affiche les sous-vues du groupe actif) -->
     <div id="workspaceSubnavBar" class="workspace-subnav-bar" style="display:none;"></div>
+
+    <!-- BANNIÈRE CONFIRMATION SALAIRE EN ATTENTE (ANTI-FRAUDE EMPLOYÉ) -->
+    <div id="pendingSalaryConfirmBanner" class="salary-confirm-banner" style="display:none;">
+      <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+        <i class="fa-solid fa-money-check-dollar" style="font-size:17px;"></i>
+        <span id="pendingSalaryBannerText">Vous avez un salaire ou une avance en attente de confirmation.</span>
+      </div>
+      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+        <button type="button" class="btn btn-sm btn-success" id="btnQuickConfirmSalaryBanner" onclick="openFirstPendingSalaryConfirmModal()" style="border-radius:8px; font-weight:700;">
+          <i class="fa-solid fa-check-double"></i> Vérifier &amp; Confirmer
+        </button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" onclick="switchTab('tab-salaires')" style="border-radius:8px; background:#fff;">
+          Voir mes salaires
+        </button>
+      </div>
+    </div>
 
     <!-- BANNIÈRE MODE APERÇU DE VUE PAR RÔLE (VISIBLE UNIQUEMENT QUAND LE SUPER ADMIN PRÉVISUALISE UN RÔLE) -->
     <div id="impersonationBanner" class="impersonation-banner" style="display:none;">
@@ -1659,7 +1690,7 @@
       <div class="screen-header">
         <div>
           <h2>🧾 Historique des Ventes &amp; Suivi Livraisons / Marges</h2>
-          <p>Double-cliquez sur une vente pour ouvrir sa fiche complète (articles, livraisons, avances, commandes fournisseurs, marges &amp; WhatsApp).</p>
+          <p>Cliquez sur une vente pour ouvrir sa fiche complète (articles, livraisons, avances, commandes fournisseurs, marges &amp; WhatsApp).</p>
         </div>
         <div style="display:flex; gap:8px; align-items:center;">
           <button class="btn btn-sm btn-outline-primary" onclick="openFeatureGuideModal('sales-history')" title="Comprendre l'historique des ventes">
@@ -1711,10 +1742,7 @@
                 <th style="text-align:center;">Paiement Client</th>
                 <th style="text-align:center;">Livraison</th>
                 <th style="text-align:right; white-space:nowrap;">
-                  Marge Pot.
-                  <button type="button" class="revolut-eye-btn inline-th" onclick="event.stopPropagation(); toggleMarginPrivacy()" title="Afficher / Masquer les marges">
-                    <i class="fa-solid fa-eye" data-margin-eye-icon></i>
-                  </button>
+                  Marge Nette
                 </th>
                 <th class="sortable" onclick="sortSalesTable('total_ttc')" style="text-align:right;">Total Net</th>
                 <th style="text-align:center;">Actions</th>
@@ -1773,12 +1801,9 @@
           </div>
           <span class="ccs-sep" aria-hidden="true"></span>
           <div class="ccs-item">
-            <span class="ccs-label">Marge</span>
-            <strong class="ccs-val" id="saleDetailPotentialMargin">••••••</strong>
+            <span class="ccs-label">Marge nette (encaissé)</span>
+            <strong class="ccs-val" id="saleDetailPotentialMargin">0 FCFA</strong>
             <span class="ccs-sub" id="saleDetailNetCash"></span>
-            <button type="button" class="revolut-eye-btn" style="padding:1px 5px;" onclick="toggleMarginPrivacy()" title="Afficher / Masquer la marge (mode confidentiel)">
-              <i class="fa-solid fa-eye" data-margin-eye-icon></i>
-            </button>
           </div>
         </div>
 
@@ -2050,9 +2075,6 @@
               <span class="status-pill blue" id="caisseSummaryDateBadge" style="font-size:11px;">Aujourd'hui</span>
             </div>
             <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-              <button type="button" class="btn btn-sm btn-outline-secondary" id="btnToggleCaisseSummaryEye" onclick="toggleCaisseSummaryPrivacy()" title="Masquer ou afficher les montants sensibles (marge / reste en caisse)" style="padding:3px 9px; font-size:11.5px;">
-                <i class="fa-solid fa-eye-slash"></i> <span id="caisseSummaryEyeLabel">Masquer marge</span>
-              </button>
               <button type="button" class="btn btn-sm btn-outline-primary" onclick="loadDailyCash()" title="Actualiser la synthèse du jour" style="padding:3px 9px; font-size:11.5px;">
                 <i class="fa-solid fa-rotate"></i> Actualiser
               </button>
@@ -3221,12 +3243,12 @@
     <section id="tab-dashboard" class="tab-pane">
       <div class="screen-header">
         <div>
-          <h2>📊 Tableau de Bord Exécutif &amp; Pilotage Financier</h2>
-          <p>Vision holistique des ventes, marges réelles, dépenses, charges et résultat net (100% FCFA).</p>
+          <h2>📊 Pilotage &amp; Tableau de Bord</h2>
+          <p>Encaissements réels, créances clients, marges et résultat net basés sur l'encaissé (100% FCFA).</p>
         </div>
         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
           <button class="btn btn-sm btn-outline-primary" onclick="openFeatureGuideModal('dashboard')" title="Comprendre le tableau de bord">
-            <i class="fa-solid fa-circle-question"></i> Guide &amp; Explication
+            <i class="fa-solid fa-circle-question"></i> Guide
           </button>
           <button class="btn btn-sm btn-secondary" onclick="loadDashboard()">
             <i class="fa-solid fa-arrows-rotate"></i> Actualiser
@@ -3234,8 +3256,46 @@
         </div>
       </div>
 
+      <!-- Alerte rouge en cas d'écart de salaire signalé par un employé (Partenaires / Super Admin / Direction) -->
+      <div id="dashSalaryDisputeAlert" class="card" style="display:none; padding:10px 14px; margin-bottom:12px; background:#fef2f2; border:1px solid #fecaca; border-left:4px solid #dc2626; cursor:pointer;" onclick="switchTab('tab-salaires')">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+          <div style="color:#991b1b; font-size:13px; font-weight:700;">
+            <i class="fa-solid fa-triangle-exclamation"></i> <span id="dashSalaryDisputeAlertText">Écart de salaire signalé — vérification requise</span>
+          </div>
+          <span class="btn btn-sm btn-danger" style="padding:3px 10px; font-size:11.5px;">Vérifier dans Salaires →</span>
+        </div>
+      </div>
+
+      <!-- Raccourcis d'actions rapides (Accueil Directeurs & Partenaires) -->
+      <div class="dash-action-shortcuts">
+        <button type="button" class="dash-shortcut-btn primary" onclick="switchTab('tab-pos')">
+          <i class="fa-solid fa-cash-register"></i>
+          <span>+ Nouvelle Vente</span>
+        </button>
+        <button type="button" class="dash-shortcut-btn success" onclick="switchTab('tab-entrees')">
+          <i class="fa-solid fa-arrow-trend-up"></i>
+          <span>Entrées</span>
+        </button>
+        <button type="button" class="dash-shortcut-btn danger" onclick="openUnifiedExpenseModal()">
+          <i class="fa-solid fa-plus-circle"></i>
+          <span>+ Nouvelle Dépense</span>
+        </button>
+        <button type="button" class="dash-shortcut-btn outline-danger" onclick="switchTab('tab-depenses')">
+          <i class="fa-solid fa-arrow-trend-down"></i>
+          <span>Sorties</span>
+        </button>
+        <button type="button" class="dash-shortcut-btn info" onclick="switchTab('tab-salaires')">
+          <i class="fa-solid fa-money-check-dollar"></i>
+          <span>Payer les Salaires</span>
+        </button>
+        <button type="button" class="dash-shortcut-btn amber" onclick="switchTab('tab-creances')">
+          <i class="fa-solid fa-file-invoice-dollar"></i>
+          <span>Créances Clients</span>
+        </button>
+      </div>
+
       <!-- Barre de sélection de période (Aujourd'hui / 7j / Mois / Année / Cumul Global / Personnalisé) -->
-      <div class="card dash-period-bar" style="padding:12px 14px; margin-bottom:14px;">
+      <div class="card dash-period-bar" style="padding:10px 14px; margin-bottom:12px;">
         <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
           <div class="dash-period-pills" id="dashPeriodPills">
             <button type="button" class="dash-period-pill" data-period="today" onclick="setDashboardPeriod('today')">Aujourd'hui</button>
@@ -3255,47 +3315,110 @@
         </div>
         <!-- Accès directs aux pages détaillées -->
         <div class="dash-quick-links">
-          <span style="font-size:11px; color:#64748b; font-weight:600;">Pages détaillées :</span>
-          <button type="button" class="btn btn-sm btn-outline-success" onclick="switchTab('tab-entrees')"><i class="fa-solid fa-arrow-trend-up"></i> Entrées</button>
-          <button type="button" class="btn btn-sm btn-outline-danger" onclick="switchTab('tab-depenses')"><i class="fa-solid fa-arrow-trend-down"></i> Sorties</button>
+          <span style="font-size:11px; color:#64748b; font-weight:600;">Navigation :</span>
           <button type="button" class="btn btn-sm btn-outline-secondary" onclick="switchTab('tab-caisse')"><i class="fa-solid fa-wallet"></i> Caisse du Jour</button>
           <button type="button" class="btn btn-sm btn-outline-secondary" onclick="switchTab('tab-sales-history')"><i class="fa-solid fa-receipt"></i> Historique Ventes</button>
-          <button type="button" class="btn btn-sm btn-outline-secondary" onclick="switchTab('tab-comptabilite')"><i class="fa-solid fa-book-bookmark"></i> Grand Livre</button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" onclick="switchTab('tab-comptabilite')"><i class="fa-solid fa-book-bookmark"></i> Comptabilité</button>
           <button type="button" class="btn btn-sm btn-outline-secondary" onclick="switchTab('tab-actionnariat')"><i class="fa-solid fa-handshake"></i> Actionnariat</button>
         </div>
       </div>
 
-      <!-- 6 Cartes Holistiques : Vendu, Coût+Transport, Marge Brute, Dépenses, Résultat Net, Position Globale -->
-      <div class="dash-holistic-grid">
-        <div class="kpi-card green">
-          <div class="kpi-title">Total Vendu (CA Facturé)</div>
+      <!-- 8 Cartes Holistiques (Calcul strictement sur l'Encaissé + Carte Créances cliquable) -->
+      <div class="dash-holistic-grid dash-holistic-grid-8">
+        <div class="kpi-card blue">
+          <div class="kpi-title">Total Vendu (Facturé)</div>
           <div class="kpi-value" id="kpiDashVendu">0 FCFA</div>
-          <div class="kpi-sub" id="kpiDashVenduSub">0 vente • Encaissé : 0 F • Reste : 0 F</div>
+          <div class="kpi-sub" id="kpiDashVenduSub">0 vente • Reste période : 0 F</div>
+        </div>
+        <div class="kpi-card green">
+          <div class="kpi-title">Total Encaissé</div>
+          <div class="kpi-value" id="kpiDashEncaisse" style="color:#15803d;">0 FCFA</div>
+          <div class="kpi-sub" id="kpiDashEncaisseSub">Vendu − Créances (crédit)</div>
+        </div>
+        <div class="kpi-card red dash-creances-card-clickable" id="kpiDashCreancesCard" onclick="switchTab('tab-creances')" title="Cliquer pour ouvrir la liste complète des créances clients">
+          <div class="kpi-title" style="display:flex; justify-content:space-between; align-items:center;">
+            <span>Créances Clients</span>
+            <span style="font-size:10px; font-weight:700; color:#dc2626;">Voir liste →</span>
+          </div>
+          <div class="kpi-value" id="kpiDashCreances" style="color:#dc2626;">0 FCFA</div>
+          <div class="kpi-sub" id="kpiDashCreancesSub">0 dossier • 0 client(s)</div>
         </div>
         <div class="kpi-card amber">
-          <div class="kpi-title">Coût Marchandises &amp; Transport</div>
+          <div class="kpi-title">Coût Marchandises &amp; Transp.</div>
           <div class="kpi-value" id="kpiDashCout">0 FCFA</div>
           <div class="kpi-sub" id="kpiDashCoutSub">Stock : 0 F • Fourn. : 0 F • Transp. : 0 F</div>
-        </div>
-        <div class="kpi-card blue">
-          <div class="kpi-title">Marge Brute sur Ventes</div>
-          <div class="kpi-value" id="kpiDashMarge">0 FCFA</div>
-          <div class="kpi-sub" id="kpiDashMargeSub">Taux : 0% • Matérialisée (soldées) : 0 F</div>
         </div>
         <div class="kpi-card red">
           <div class="kpi-title">Dépenses &amp; Charges</div>
           <div class="kpi-value" id="kpiDashDepenses">0 FCFA</div>
-          <div class="kpi-sub" id="kpiDashDepensesSub">Exploitation : 0 F • Caisse : 0 F • Comm. : 0 F</div>
+          <div class="kpi-sub" id="kpiDashDepensesSub">Exploitation : 0 F • Caisse : 0 F</div>
+        </div>
+        <div class="kpi-card blue">
+          <div class="kpi-title">Marge Nette (sur Encaissé)</div>
+          <div class="kpi-value" id="kpiDashMarge">0 FCFA</div>
+          <div class="kpi-sub" id="kpiDashMargeSub">Encaissé − Coûts (hors créances)</div>
         </div>
         <div class="kpi-card purple" id="kpiDashResultatCard">
-          <div class="kpi-title">Résultat Net d'Exploitation</div>
+          <div class="kpi-title">Résultat Net (sur Encaissé)</div>
           <div class="kpi-value" id="kpiDashResultatNet">0 FCFA</div>
-          <div class="kpi-sub" id="kpiDashResultatNetSub">Marge brute − Charges − Commissions</div>
+          <div class="kpi-sub" id="kpiDashResultatNetSub">Marge encaissée − Charges − Comm.</div>
         </div>
         <div class="kpi-card" style="border-left:4px solid #334155;">
-          <div class="kpi-title">Valeur Stock &amp; Créances (Actuel)</div>
+          <div class="kpi-title">Valeur Stock (Actuel)</div>
           <div class="kpi-value" id="kpiValeurStock">0 FCFA</div>
-          <div class="kpi-sub" id="kpiDashPositionSub">Créances clients : 0 F • Dettes fourn. : 0 F</div>
+          <div class="kpi-sub" id="kpiDashPositionSub">Dettes fourn. : 0 F</div>
+        </div>
+      </div>
+
+      <!-- Activité du Jour : 5 dernières ventes du jour + 5 dernières dépenses du jour -->
+      <div class="dash-analytics-grid" style="margin-bottom:14px;">
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title"><i class="fa-solid fa-bolt text-success"></i> 5 Dernières Ventes du Jour</div>
+            <div style="display:flex; gap:6px;">
+              <button type="button" class="btn btn-sm btn-primary" onclick="switchTab('tab-pos')" style="font-size:11px; padding:3px 8px;">+ Vendre</button>
+              <button type="button" class="btn btn-sm btn-outline-secondary" onclick="switchTab('tab-sales-history')" style="font-size:11px; padding:3px 8px;">Toutes</button>
+            </div>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Facture &amp; Client</th>
+                  <th style="text-align:right;">Vendu</th>
+                  <th style="text-align:right;">Encaissé</th>
+                  <th style="text-align:right;">Reste</th>
+                </tr>
+              </thead>
+              <tbody id="tbodyDashboardTodaySales">
+                <tr><td colspan="4" style="text-align:center; padding:14px; color:#64748b;">Chargement...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title"><i class="fa-solid fa-money-bill-transfer text-danger"></i> 5 Dernières Dépenses du Jour</div>
+            <div style="display:flex; gap:6px;">
+              <button type="button" class="btn btn-sm btn-warning" onclick="openUnifiedExpenseModal()" style="font-size:11px; padding:3px 8px;">+ Dépense</button>
+              <button type="button" class="btn btn-sm btn-outline-secondary" onclick="switchTab('tab-depenses')" style="font-size:11px; padding:3px 8px;">Sorties</button>
+            </div>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Libellé &amp; Catégorie</th>
+                  <th>Heure / Auteur</th>
+                  <th style="text-align:right;">Montant</th>
+                </tr>
+              </thead>
+              <tbody id="tbodyDashboardTodayExpenses">
+                <tr><td colspan="3" style="text-align:center; padding:14px; color:#64748b;">Chargement...</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
 
@@ -3365,7 +3488,7 @@
         <!-- 4. Dernières Ventes & Marges de la période -->
         <div class="card">
           <div class="card-header">
-            <div class="card-title"><i class="fa-solid fa-receipt text-success"></i> Détail des Ventes &amp; Marges</div>
+            <div class="card-title"><i class="fa-solid fa-receipt text-success"></i> Détail des Ventes &amp; Marges (Encaissé)</div>
             <button type="button" class="btn btn-sm btn-outline-secondary" onclick="switchTab('tab-sales-history')" style="font-size:11px; padding:3px 8px;">Historique</button>
           </div>
           <div class="table-responsive" style="max-height:300px; overflow-y:auto;">
@@ -3373,7 +3496,7 @@
               <thead>
                 <tr>
                   <th>Facture &amp; Client</th>
-                  <th style="text-align:right;">Vendu</th>
+                  <th style="text-align:right;">Encaissé</th>
                   <th style="text-align:right;">Coût</th>
                   <th style="text-align:right;">Marge</th>
                 </tr>
@@ -3388,6 +3511,268 @@
       <span id="kpiCaJour" style="display:none;">0 FCFA</span>
       <span id="kpiCaMois" style="display:none;">0 FCFA</span>
       <span id="kpiAcomptesEnCours" style="display:none;">0 FCFA</span>
+    </section>
+
+    <!-- ====================================================================
+         ÉCRAN DÉDIÉ : SALAIRES, AVANCES & CONFIRMATION ANTI-FRAUDE
+         ==================================================================== -->
+    <section id="tab-salaires" class="tab-pane">
+      <div class="screen-header">
+        <div>
+          <h2 id="salairesPageTitle">💰 Salaires, Primes &amp; Avances</h2>
+          <p id="salairesPageSubtitle">Suivi mensuel &amp; annuel des salaires (Fixe + Prime = Total Salaire − Retenue/Avance), sortie automatique en trésorerie et confirmation anti-fraude par l'employé.</p>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;" id="salairesManagerHeaderActions">
+          <button type="button" class="btn btn-sm btn-outline-primary" id="btnSalaryPayAdvance" onclick="openPaySalaryModal('', 'AVANCE')" style="display:none;">
+            <i class="fa-solid fa-hand-holding-dollar"></i> + Avance sur Salaire
+          </button>
+          <button type="button" class="btn btn-sm btn-success" id="btnSalaryPayMonthly" onclick="openPaySalaryModal('', 'SALAIRE')" style="display:none;">
+            <i class="fa-solid fa-money-bill-wave"></i> + Payer un Salaire
+          </button>
+          <button type="button" class="btn btn-sm btn-secondary" onclick="exportSalariesCsv()">
+            <i class="fa-solid fa-file-csv"></i> Export CSV
+          </button>
+        </div>
+      </div>
+
+      <!-- Alerte Écarts Signalés (Visible immédiatement par Partenaires / Super Admin / Direction) -->
+      <div id="salairesDisputesAlertBox" class="card" style="display:none; padding:12px 14px; margin-bottom:12px; background:#fef2f2; border:1px solid #fecaca; border-left:4px solid #dc2626;">
+        <div style="font-size:13px; font-weight:800; color:#991b1b; margin-bottom:6px;">
+          <i class="fa-solid fa-triangle-exclamation"></i> ÉCART(S) DE SALAIRE SIGNALÉ(S) PAR UN EMPLOYÉ
+        </div>
+        <div id="salairesDisputesAlertList" style="font-size:12.5px; color:#7f1d1d; display:flex; flex-direction:column; gap:4px;"></div>
+      </div>
+
+      <!-- Barre de filtres : Année, Mois, Vue Mensuelle / Annuelle -->
+      <div class="card" style="padding:10px 14px; margin-bottom:12px;">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <label style="font-size:12px; font-weight:700; color:#334155;">Année :</label>
+            <select id="salaryYearSelect" class="form-control" style="width:95px; padding:5px 8px; font-size:12.5px; font-weight:700;" onchange="onSalaryPeriodChange()"></select>
+
+            <label id="salaryMonthSelectLabel" style="font-size:12px; font-weight:700; color:#334155; margin-left:6px;">Mois :</label>
+            <select id="salaryMonthSelect" class="form-control" style="width:135px; padding:5px 8px; font-size:12.5px; font-weight:700;" onchange="onSalaryPeriodChange()">
+              <option value="1">Janvier</option>
+              <option value="2">Février</option>
+              <option value="3">Mars</option>
+              <option value="4">Avril</option>
+              <option value="5">Mai</option>
+              <option value="6">Juin</option>
+              <option value="7">Juillet</option>
+              <option value="8">Août</option>
+              <option value="9">Septembre</option>
+              <option value="10">Octobre</option>
+              <option value="11">Novembre</option>
+              <option value="12">Décembre</option>
+            </select>
+          </div>
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+            <button type="button" class="dash-period-pill active" id="btnSalaryViewMonthly" onclick="setSalaryViewMode('monthly')">
+              <i class="fa-regular fa-calendar"></i> Vue Mensuelle
+            </button>
+            <button type="button" class="dash-period-pill" id="btnSalaryViewAnnual" onclick="setSalaryViewMode('annual')">
+              <i class="fa-solid fa-table-cells"></i> Vue Annuelle (12 mois)
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- KPIs Salaires compacts -->
+      <div class="kpi-grid-4" style="margin-bottom:12px;">
+        <div class="kpi-card blue">
+          <div class="kpi-title" id="kpiSalBrutLabel">Total Salaires (Avant retenue)</div>
+          <div class="kpi-value" id="kpiSalBrut">0 FCFA</div>
+          <div class="kpi-sub" id="kpiSalBrutSub">Fixe + Primes</div>
+        </div>
+        <div class="kpi-card amber">
+          <div class="kpi-title">Retenues / Avances Déduites</div>
+          <div class="kpi-value" id="kpiSalRetenues">0 FCFA</div>
+          <div class="kpi-sub" id="kpiSalRetenuesSub">Avances versées : 0 F</div>
+        </div>
+        <div class="kpi-card green">
+          <div class="kpi-title">Total Net Décaissé</div>
+          <div class="kpi-value" id="kpiSalNet" style="color:#0f766e;">0 FCFA</div>
+          <div class="kpi-sub" id="kpiSalNetSub">Enregistré en Sorties</div>
+        </div>
+        <div class="kpi-card" style="border-left:4px solid #475569;">
+          <div class="kpi-title">Confirmations Employés</div>
+          <div class="kpi-value" id="kpiSalStatus">0 / 0</div>
+          <div class="kpi-sub" id="kpiSalStatusSub">0 en attente • 0 écart</div>
+        </div>
+      </div>
+
+      <!-- VUE MENSUELLE -->
+      <div id="salairesMonthlyView">
+        <!-- Tableau Équipe du mois (Directeur+) -->
+        <div class="card" id="salairesStaffRosterCard" style="display:none; margin-bottom:14px;">
+          <div class="card-header">
+            <div class="card-title"><i class="fa-solid fa-users text-primary"></i> Grille de Paie du Mois — <span id="salairesMonthlyTitlePeriod">—</span></div>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Employé &amp; Poste</th>
+                  <th style="text-align:right;">Salaire Fixe</th>
+                  <th style="text-align:right;">Prime / Var.</th>
+                  <th style="text-align:right;">Total Salaire</th>
+                  <th style="text-align:right;">Retenue / Avance</th>
+                  <th style="text-align:right;">Net Payé</th>
+                  <th style="text-align:center;">Confirmation</th>
+                  <th style="text-align:center;">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="tbodySalariesRoster"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Détail des Paiements & Avances enregistrés sur le mois -->
+        <div class="card" id="salairesRecordsCard">
+          <div class="card-header">
+            <div class="card-title"><i class="fa-solid fa-receipt text-success"></i> Historique des Versements (Salaires &amp; Avances)</div>
+            <span style="font-size:11.5px; color:#64748b;" id="salairesRecordsCount">0 versement(s)</span>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Bénéficiaire</th>
+                  <th>Type</th>
+                  <th style="text-align:right;">Fixe</th>
+                  <th style="text-align:right;">Prime</th>
+                  <th style="text-align:right;">Total Salaire</th>
+                  <th style="text-align:right;">Retenue / Avance</th>
+                  <th style="text-align:right;">Net Remis</th>
+                  <th style="text-align:center;">Statut Confirmation</th>
+                  <th style="text-align:center;">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="tbodySalariesRecords"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- VUE ANNUELLE (12 MOIS) -->
+      <div id="salairesAnnualView" style="display:none;">
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title"><i class="fa-solid fa-table-cells text-primary"></i> Suivi Annuel des Salaires — <span id="salairesAnnualTitleYear">—</span></div>
+            <span style="font-size:11px; color:#64748b;">✓ Confirmé &nbsp;•&nbsp; ⏳ En attente &nbsp;•&nbsp; ⚠️ Écart signalé</span>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table" id="tableSalariesAnnual">
+              <thead>
+                <tr>
+                  <th>Employé</th>
+                  <th style="text-align:right;">Fixe/mois</th>
+                  <th style="text-align:center;">Jan</th>
+                  <th style="text-align:center;">Fév</th>
+                  <th style="text-align:center;">Mar</th>
+                  <th style="text-align:center;">Avr</th>
+                  <th style="text-align:center;">Mai</th>
+                  <th style="text-align:center;">Jun</th>
+                  <th style="text-align:center;">Jul</th>
+                  <th style="text-align:center;">Aoû</th>
+                  <th style="text-align:center;">Sep</th>
+                  <th style="text-align:center;">Oct</th>
+                  <th style="text-align:center;">Nov</th>
+                  <th style="text-align:center;">Déc</th>
+                  <th style="text-align:right;">Total Année</th>
+                </tr>
+              </thead>
+              <tbody id="tbodySalariesAnnual"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         ÉCRAN DÉDIÉ : CRÉANCES CLIENTS (IMPAYÉS, AVANCES & MENSUALITÉS)
+         ==================================================================== -->
+    <section id="tab-creances" class="tab-pane">
+      <div class="screen-header">
+        <div>
+          <h2>📋 Créances Clients (Impayés &amp; Reliquats)</h2>
+          <p>Liste consolidée de tous les montants restants à encaisser. Cliquez sur une vente pour ouvrir sa fiche ou encaissez directement.</p>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <button type="button" class="btn btn-sm btn-secondary" onclick="exportCreancesCsv()">
+            <i class="fa-solid fa-file-csv"></i> Export CSV
+          </button>
+          <button type="button" class="btn btn-sm btn-primary" onclick="loadCreancesPage()">
+            <i class="fa-solid fa-arrows-rotate"></i> Actualiser
+          </button>
+        </div>
+      </div>
+
+      <div class="kpi-grid-4" style="margin-bottom:12px;">
+        <div class="kpi-card red">
+          <div class="kpi-title">Total Créances à Encaisser</div>
+          <div class="kpi-value" id="kpiCreancesTotalDue" style="color:#dc2626;">0 FCFA</div>
+          <div class="kpi-sub">Montant non compté dans le résultat net</div>
+        </div>
+        <div class="kpi-card amber">
+          <div class="kpi-title">Dossiers Impayés</div>
+          <div class="kpi-value" id="kpiCreancesCount">0</div>
+          <div class="kpi-sub" id="kpiCreancesClientsSub">0 client(s) concerné(s)</div>
+        </div>
+        <div class="kpi-card blue">
+          <div class="kpi-title">Total Facturé (ces dossiers)</div>
+          <div class="kpi-value" id="kpiCreancesTotalFacture">0 FCFA</div>
+          <div class="kpi-sub">Montant initial vendu</div>
+        </div>
+        <div class="kpi-card green">
+          <div class="kpi-title">Déjà Encaissé (avances)</div>
+          <div class="kpi-value" id="kpiCreancesTotalPaye" style="color:#15803d;">0 FCFA</div>
+          <div class="kpi-sub">Part déjà réglée par les clients</div>
+        </div>
+      </div>
+
+      <div class="table-card">
+        <div class="table-toolbar">
+          <div class="table-search-box">
+            <i class="fa-solid fa-search"></i>
+            <input type="text" id="searchCreancesInput" placeholder="Rechercher par client, téléphone, N° facture..." oninput="renderCreancesTable()">
+          </div>
+          <div class="table-toolbar-right">
+            <select id="creancesKindFilter" class="form-control" style="max-width:190px; padding:5px 10px; font-size:12px;" onchange="renderCreancesTable()">
+              <option value="all">Type : Toutes les créances</option>
+              <option value="sale">Ventes à crédit / Avances</option>
+              <option value="credit">Crédits clients</option>
+              <option value="mensualite">Plans mensualités</option>
+            </select>
+            <select id="creancesSortSelect" class="form-control" style="max-width:190px; padding:5px 10px; font-size:12px;" onchange="renderCreancesTable()">
+              <option value="due_desc">Tri : Reste dû (plus élevé)</option>
+              <option value="date_desc">Tri : Plus récentes</option>
+              <option value="date_asc">Tri : Plus anciennes</option>
+              <option value="client_asc">Tri : Client (A → Z)</option>
+            </select>
+          </div>
+        </div>
+        <div class="table-responsive">
+          <table class="data-table" id="tableCreancesList">
+            <thead>
+              <tr>
+                <th>Référence</th>
+                <th>Date</th>
+                <th>Client &amp; Téléphone</th>
+                <th>Type</th>
+                <th style="text-align:right;">Total Facturé</th>
+                <th style="text-align:right;">Déjà Payé</th>
+                <th style="text-align:right;">Reste Dû</th>
+                <th style="text-align:center;">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="tbodyCreancesList">
+              <tr><td colspan="8" style="text-align:center; padding:18px; color:#64748b;">Chargement...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
     </section>
 
     <!-- ====================================================================
@@ -6352,22 +6737,12 @@
             <div class="detail-meta-value" id="dispatchSumPurchase" style="color:#b45309;">0 FCFA</div>
           </div>
           <div class="detail-meta-card" style="border-left:4px solid #0f766e;">
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
-              <div class="detail-meta-label" style="margin:0;">Marge Potentielle</div>
-              <button type="button" class="revolut-eye-btn" onclick="toggleMarginPrivacy()" title="Afficher / Masquer le gain potentiel devant le client">
-                <i class="fa-solid fa-eye" data-margin-eye-icon></i>
-              </button>
-            </div>
-            <div class="detail-meta-value" id="dispatchSumMargin" style="color:#0f766e;">••••••</div>
+            <div class="detail-meta-label">Marge Potentielle</div>
+            <div class="detail-meta-value" id="dispatchSumMargin" style="color:#0f766e;">0 FCFA</div>
           </div>
           <div class="detail-meta-card" style="border-left:4px solid #16a34a;">
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
-              <div class="detail-meta-label" style="margin:0;">Net Caisse après Avance</div>
-              <button type="button" class="revolut-eye-btn" onclick="toggleMarginPrivacy()" title="Afficher / Masquer">
-                <i class="fa-solid fa-eye" data-margin-eye-icon></i>
-              </button>
-            </div>
-            <div class="detail-meta-value" id="dispatchSumNetCash" style="color:#15803d;">••••••</div>
+            <div class="detail-meta-label">Net Caisse après Avance</div>
+            <div class="detail-meta-value" id="dispatchSumNetCash" style="color:#15803d;">0 FCFA</div>
           </div>
         </div>
       </div>
@@ -7666,6 +8041,216 @@
       <button type="button" class="btn btn-sm btn-outline-danger" style="padding:3px 8px; font-size:11px;" onclick="toggleInteractiveHotspotsPreference(false)">
         Masquer les astuces
       </button>
+    </div>
+  </div>
+
+  <!-- ====================================================================
+       MODALES MODULE SALAIRES (PAIEMENT / AVANCE / FIXE / CONFIRMATION EMPLOYÉ)
+       ==================================================================== -->
+
+  <!-- Modale 1 : Payer un Salaire Mensuel ou une Avance sur Salaire -->
+  <div id="modalPaySalary" class="modal-backdrop" style="display:none; z-index:2400;" onclick="if(event.target===this) closePaySalaryModal()">
+    <div class="modal-content" style="max-width:540px;">
+      <div class="modal-header">
+        <div class="modal-title" id="modalPaySalaryTitle">💰 Enregistrer un Paiement de Salaire</div>
+        <button type="button" class="btn btn-sm btn-secondary" onclick="closePaySalaryModal()" aria-label="Fermer">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <form onsubmit="submitPaySalary(event)">
+        <div class="modal-body" style="display:flex; flex-direction:column; gap:10px;">
+          <input type="hidden" id="paySalaryType" value="SALAIRE">
+
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+            <div class="form-group" style="margin:0;">
+              <label>Employé *</label>
+              <select id="paySalaryUserSelect" class="form-control" required onchange="onPaySalaryEmployeeChange()"></select>
+            </div>
+            <div class="form-group" style="margin:0;">
+              <label>Période concernée *</label>
+              <div style="display:flex; gap:6px;">
+                <select id="paySalaryMonthSelect" class="form-control" onchange="onPaySalaryEmployeeChange()">
+                  <option value="1">Janvier</option><option value="2">Février</option><option value="3">Mars</option>
+                  <option value="4">Avril</option><option value="5">Mai</option><option value="6">Juin</option>
+                  <option value="7">Juillet</option><option value="8">Août</option><option value="9">Septembre</option>
+                  <option value="10">Octobre</option><option value="11">Novembre</option><option value="12">Décembre</option>
+                </select>
+                <input type="number" id="paySalaryYearInput" class="form-control" style="width:86px;" min="2020" max="2100" onchange="onPaySalaryEmployeeChange()">
+              </div>
+            </div>
+          </div>
+
+          <!-- Bloc spécifique SALAIRE MENSUEL -->
+          <div id="paySalaryMonthlyFields" style="display:flex; flex-direction:column; gap:10px;">
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+              <div class="form-group" style="margin:0;">
+                <label>Salaire Fixe (FCFA) *</label>
+                <input type="number" id="paySalaryFixeInput" class="form-control" min="0" step="500" oninput="recalcPaySalaryTotals()">
+              </div>
+              <div class="form-group" style="margin:0;">
+                <label>Prime / Variable (FCFA)</label>
+                <input type="number" id="paySalaryPrimeInput" class="form-control" min="0" step="500" value="0" oninput="recalcPaySalaryTotals()">
+              </div>
+            </div>
+
+            <div class="form-group" style="margin:0;">
+              <label>Motif de la prime (optionnel)</label>
+              <input type="text" id="paySalaryPrimeMotifInput" class="form-control" placeholder="Ex: Prime objectif ventes, transport, ponctualité...">
+            </div>
+
+            <!-- Total Salaire AVANT déduction des retenues / avances -->
+            <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:9px 12px; display:flex; justify-content:space-between; align-items:center;">
+              <span style="font-size:12.5px; font-weight:700; color:#334155;">Total Salaire (Fixe + Prime, avant retenues)</span>
+              <strong id="paySalaryBrutDisplay" style="font-size:15px; color:#0f172a;">0 FCFA</strong>
+            </div>
+
+            <div id="paySalaryAdvancesHint" style="display:none; background:#fffbeb; border:1px solid #fde68a; border-radius:8px; padding:8px 10px; font-size:12px; color:#92400e;"></div>
+
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+              <div class="form-group" style="margin:0;">
+                <label>Retenue / Avance déjà prise (FCFA)</label>
+                <input type="number" id="paySalaryRetenueInput" class="form-control" min="0" step="500" value="0" oninput="recalcPaySalaryTotals()">
+              </div>
+              <div class="form-group" style="margin:0;">
+                <label>Motif retenue / avance (visible employé)</label>
+                <input type="text" id="paySalaryRetenueMotifInput" class="form-control" placeholder="Ex: Avance du 15, retenue absence...">
+              </div>
+            </div>
+
+            <div style="background:#ecfdf5; border:1px solid #6ee7b7; border-radius:8px; padding:10px 12px; display:flex; justify-content:space-between; align-items:center;">
+              <span style="font-size:13px; font-weight:800; color:#065f46;">Net à remettre / verser (Sortie automatique)</span>
+              <strong id="paySalaryNetDisplay" style="font-size:17px; color:#047857;">0 FCFA</strong>
+            </div>
+          </div>
+
+          <!-- Bloc spécifique AVANCE SUR SALAIRE -->
+          <div id="paySalaryAdvanceFields" style="display:none; flex-direction:column; gap:10px;">
+            <div class="form-group" style="margin:0;">
+              <label>Montant de l'avance (FCFA) *</label>
+              <input type="number" id="paySalaryAdvanceAmountInput" class="form-control" min="500" step="500" placeholder="Ex: 25000">
+            </div>
+            <div style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; padding:8px 10px; font-size:12px; color:#1e40af;">
+              <i class="fa-solid fa-circle-info"></i> Cette avance sera immédiatement enregistrée en <strong>Sortie</strong> (Salaires &amp; Avances), devra être confirmée par l'employé, et sera proposée automatiquement en déduction lors du paiement du salaire final de ce mois.
+            </div>
+          </div>
+
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+            <div class="form-group" style="margin:0;">
+              <label>Date de paiement</label>
+              <input type="date" id="paySalaryDateInput" class="form-control">
+            </div>
+            <div class="form-group" style="margin:0;">
+              <label>Mode de paiement (optionnel)</label>
+              <select id="paySalaryModeSelect" class="form-control">
+                <option value="">— Optionnel / Non précisé —</option>
+                <option value="especes">💵 Espèces</option>
+                <option value="momo">📱 MTN MoMo</option>
+                <option value="orange_money">🟠 Orange Money</option>
+                <option value="virement">🏦 Virement Bancaire</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-group" style="margin:0;">
+            <label>Notes (optionnel)</label>
+            <input type="text" id="paySalaryNotesInput" class="form-control" placeholder="Remarque éventuelle...">
+          </div>
+
+          <div class="form-group" style="margin:0;">
+            <label>Justificatif / Photo reçu (optionnel)</label>
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <input type="file" id="paySalaryPhotoFile" accept="image/*" class="form-control" style="flex:1; padding:5px;" onchange="handlePaySalaryPhotoUpload(event)">
+              <input type="hidden" id="paySalaryPhotoDataUrl" value="">
+              <button type="button" class="btn btn-sm btn-outline-danger" id="btnClearPaySalaryPhoto" style="display:none;" onclick="clearPaySalaryPhoto()">Retirer</button>
+            </div>
+            <img id="paySalaryPhotoPreview" src="" alt="Aperçu justificatif" style="display:none; max-height:90px; margin-top:6px; border-radius:6px; border:1px solid #cbd5e1;">
+          </div>
+        </div>
+        <div class="modal-footer" style="display:flex; justify-content:flex-end; gap:8px;">
+          <button type="button" class="btn btn-secondary" onclick="closePaySalaryModal()">Annuler</button>
+          <button type="submit" class="btn btn-success" id="btnSubmitPaySalary">
+            <i class="fa-solid fa-check"></i> Enregistrer le Paiement
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modale 2 : Configurer le Salaire Fixe d'un employé (Directeur+ sauf son propre fixe) -->
+  <div id="modalEditFixedSalary" class="modal-backdrop" style="display:none; z-index:2450;" onclick="if(event.target===this) closeEditFixedSalaryModal()">
+    <div class="modal-content" style="max-width:420px;">
+      <div class="modal-header">
+        <div class="modal-title">⚙️ Configurer le Salaire Fixe</div>
+        <button type="button" class="btn btn-sm btn-secondary" onclick="closeEditFixedSalaryModal()" aria-label="Fermer">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <form onsubmit="submitEditFixedSalary(event)">
+        <div class="modal-body" style="display:flex; flex-direction:column; gap:10px;">
+          <input type="hidden" id="editFixedSalaryUserId">
+          <div style="font-size:13px; color:#334155;">Employé : <strong id="editFixedSalaryUserName">—</strong></div>
+          <div class="form-group" style="margin:0;">
+            <label>Poste / Intitulé (optionnel)</label>
+            <input type="text" id="editFixedSalaryPosteInput" class="form-control" placeholder="Ex: Vendeuse comptoir, Gérant, Magasinier...">
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label>Salaire Fixe Mensuel (FCFA) *</label>
+            <input type="number" id="editFixedSalaryAmountInput" class="form-control" min="0" step="500" required>
+          </div>
+          <div style="font-size:11.5px; color:#64748b;">
+            <i class="fa-solid fa-shield-halved"></i> Toute modification du salaire fixe est enregistrée dans le Journal d'Audit.
+          </div>
+        </div>
+        <div class="modal-footer" style="display:flex; justify-content:flex-end; gap:8px;">
+          <button type="button" class="btn btn-secondary" onclick="closeEditFixedSalaryModal()">Annuler</button>
+          <button type="submit" class="btn btn-primary"><i class="fa-solid fa-floppy-disk"></i> Enregistrer</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modale 3 : Confirmation de Réception / Signalement d'Écart par l'Employé -->
+  <div id="modalConfirmSalary" class="modal-backdrop" style="display:none; z-index:2500;" onclick="if(event.target===this) closeConfirmSalaryModal()">
+    <div class="modal-content" style="max-width:480px;">
+      <div class="modal-header">
+        <div class="modal-title" id="confirmSalaryModalTitle">✅ Confirmation de Réception</div>
+        <button type="button" class="btn btn-sm btn-secondary" onclick="closeConfirmSalaryModal()" aria-label="Fermer">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
+        <input type="hidden" id="confirmSalaryRecordId">
+        <div id="confirmSalaryRecapBox" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:12px; font-size:13px; line-height:1.6;"></div>
+
+        <!-- Formulaire Signalement d'Écart (replié par défaut) -->
+        <div id="confirmSalaryDisputeBox" style="display:none; background:#fef2f2; border:1px solid #fecaca; border-radius:10px; padding:12px;">
+          <div style="font-weight:800; color:#991b1b; font-size:13px; margin-bottom:8px;">
+            <i class="fa-solid fa-triangle-exclamation"></i> Signaler un écart aux Partenaires / Administrateurs
+          </div>
+          <div class="form-group" style="margin-bottom:8px;">
+            <label style="font-size:12px; color:#7f1d1d;">Montant réellement reçu (FCFA) *</label>
+            <input type="number" id="disputeActualAmountInput" class="form-control" min="0" step="500" placeholder="Ex: 75000">
+          </div>
+          <div class="form-group" style="margin-bottom:10px;">
+            <label style="font-size:12px; color:#7f1d1d;">Courte explication de l'écart *</label>
+            <textarea id="disputeCommentInput" class="form-control" rows="2" placeholder="Ex: On m'a remis 75 000 F au lieu des 90 000 F indiqués sans explication..."></textarea>
+          </div>
+          <div style="display:flex; justify-content:flex-end; gap:8px;">
+            <button type="button" class="btn btn-sm btn-secondary" onclick="toggleConfirmSalaryDisputeForm(false)">Annuler</button>
+            <button type="button" class="btn btn-sm btn-danger" onclick="submitDisputeSalary()">
+              <i class="fa-solid fa-paper-plane"></i> Envoyer le signalement
+            </button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer" id="confirmSalaryFooterActions" style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+        <button type="button" class="btn btn-outline-danger" id="btnShowDisputeSalaryForm" onclick="toggleConfirmSalaryDisputeForm(true)">
+          <i class="fa-solid fa-triangle-exclamation"></i> Signaler un écart
+        </button>
+        <button type="button" class="btn btn-success" id="btnConfirmSalaryOk" onclick="submitConfirmSalary()">
+          <i class="fa-solid fa-check-double"></i> Je confirme avoir reçu ce montant
+        </button>
+      </div>
     </div>
   </div>
 

@@ -6680,8 +6680,10 @@ app.get('/api/cash/status', (req, res) => {
   const partCommandesFournisseurs = coutAchatCommandesVendu;
   const coutAchatMaterielVendu = coutAchatStockVendu + coutAchatCommandesVendu;
   const encaisseTotalJour = encaisseVentesJour + encaisseRelancesJour + encaisseMensualitesJour;
-  // Marge nette potentielle sur les ventes du jour (Vendu - Achat matériel stock & usine - Transport - Petites dépenses)
-  const margeNetteVentesJour = ventesJourTtc - coutAchatMaterielVendu - fraisTransportJour - depensesBoutiqueJour;
+  // Marge nette basée sur l'ENCAISSÉ du jour (sans inclure les créances clients impayées)
+  const margeNetteEncaisseeJour = encaisseTotalJour - coutAchatMaterielVendu - fraisTransportJour - depensesBoutiqueJour;
+  // Marge potentielle informative (si tout avait été soldé)
+  const margePotentielleVentesJour = ventesJourTtc - coutAchatMaterielVendu - fraisTransportJour - depensesBoutiqueJour;
   // Reste réel en caisse issu des flux physiques du jour (Encaissé total - Versé fournisseurs - Transport - Petites dépenses)
   const netReelCaisseJour = encaisseTotalJour - verseFournisseursJour - fraisTransportJour - depensesBoutiqueJour;
 
@@ -6708,8 +6710,10 @@ app.get('/api/cash/status', (req, res) => {
     cout_achat_materiel_vendu: coutAchatMaterielVendu,
     frais_transport_jour: fraisTransportJour,
     depenses_boutique_jour: depensesBoutiqueJour,
-    reste_potentiel_caisse: margeNetteVentesJour,
-    marge_nette_ventes_jour: margeNetteVentesJour,
+    reste_potentiel_caisse: margeNetteEncaisseeJour,
+    marge_nette_ventes_jour: margeNetteEncaisseeJour,
+    marge_nette_encaissee_jour: margeNetteEncaisseeJour,
+    marge_potentielle_ventes_jour: margePotentielleVentesJour,
     net_reel_caisse_jour: netReelCaisseJour
   };
 
@@ -7135,7 +7139,8 @@ app.get('/api/dashboard/kpis', (req, res) => {
       montant_paye: montantPaye,
       reste_a_payer: resteClient,
       cout_total: saleTotalCost,
-      marge_fcfa: saleGrossMargin,
+      marge_fcfa: montantPaye - saleTotalCost,
+      marge_potentielle_fcfa: saleGrossMargin,
       commission_fcfa: saleComm,
       statut_paiement: s.statut_paiement || (resteClient <= 0 ? 'PAYE' : (montantPaye > 0 ? 'PARTIEL' : 'IMPAYE'))
     });
@@ -7209,7 +7214,13 @@ app.get('/api/dashboard/kpis', (req, res) => {
   const depenses_hors_commissions_fcfa = Math.max(0, depenses_exploitation_fcfa - commissions_payees_periode_fcfa) + depenses_caisse_fcfa;
   const total_depenses_fcfa = depenses_exploitation_fcfa + depenses_caisse_fcfa;
   const commissions_charge_nette_fcfa = Math.max(commissions_ventes_fcfa, commissions_payees_periode_fcfa);
-  const resultat_net_fcfa = Math.round(marge_brute_fcfa - depenses_hors_commissions_fcfa - commissions_charge_nette_fcfa);
+
+  // Calcul strictement basé sur l'ENCAISSÉ (Cash-Basis) : on retire les créances impayées !
+  // Total Encaissé = Total Vendu − Créances (crédit) de la période
+  const cout_marchandises_fcfa = cout_achat_stock_fcfa + cout_achat_commandes_fcfa;
+  const cout_total_ventes_fcfa = cout_marchandises_fcfa + frais_transport_fcfa;
+  const marge_encaissee_fcfa = Math.round(total_encaisse_ventes_fcfa - cout_total_ventes_fcfa);
+  const resultat_net_fcfa = Math.round(marge_encaissee_fcfa - depenses_hors_commissions_fcfa - commissions_charge_nette_fcfa);
 
   // Valeur actuelle du stock (en tenant compte de m²/carton pour les carreaux !)
   let valeur_stock_achat_fcfa = 0;
@@ -7236,22 +7247,40 @@ app.get('/api/dashboard/kpis', (req, res) => {
     }
   });
 
-  // Créances clients globales & dettes fournisseurs globales (instantané)
-  const saleIdsWithCredit = new Set();
+  // Créances clients globales & dettes fournisseurs globales (instantané sans doublon)
+  const saleIdsWithUnpaid = new Set();
+  const creancesClientIds = new Set();
   let total_creances_clients_fcfa = 0;
-  clientCredits.forEach(c => {
-    if (c.statut !== 'SOLDE' && Number(c.solde_restant_du) > 0) {
-      total_creances_clients_fcfa += Number(c.solde_restant_du);
-      if (c.sale_id) saleIdsWithCredit.add(c.sale_id);
+  let creances_count = 0;
+
+  sales.forEach(s => {
+    const reg = s.reglement || {};
+    const totalV = Number(s.total_ttc) || 0;
+    const paidV = reg.montant_paye !== undefined ? Number(reg.montant_paye) : totalV;
+    const due = reg.montant_credit !== undefined ? Number(reg.montant_credit) : Math.max(0, totalV - paidV);
+    if (due > 0) {
+      total_creances_clients_fcfa += due;
+      creances_count++;
+      saleIdsWithUnpaid.add(s.id);
+      if (s.client && (s.client.id || s.client.name)) creancesClientIds.add(s.client.id || s.client.name);
     }
   });
-  sales.forEach(s => {
-    if (saleIdsWithCredit.has(s.id)) return;
-    const reg = s.reglement || {};
-    const due = reg.montant_credit !== undefined
-      ? Number(reg.montant_credit)
-      : Math.max(0, (Number(s.total_ttc) || 0) - (reg.montant_paye !== undefined ? Number(reg.montant_paye) : (Number(s.total_ttc) || 0)));
-    if (due > 0) total_creances_clients_fcfa += due;
+  clientCredits.forEach(c => {
+    if (c.statut !== 'SOLDE' && Number(c.solde_restant_du) > 0) {
+      if (c.sale_id && saleIdsWithUnpaid.has(c.sale_id)) return;
+      total_creances_clients_fcfa += Number(c.solde_restant_du);
+      creances_count++;
+      if (c.client_id || c.client_name) creancesClientIds.add(c.client_id || c.client_name);
+    }
+  });
+  customerOrders.forEach(ord => {
+    if (!ord || ord.statut === 'LIVRE_ET_SOLDE' || ord.statut === 'ANNULEE') return;
+    const rest = Number(ord.solde_restant) || 0;
+    if (rest > 0) {
+      total_creances_clients_fcfa += rest;
+      creances_count++;
+      if (ord.client && (ord.client.id || ord.client.name)) creancesClientIds.add(ord.client.id || ord.client.name);
+    }
   });
 
   let total_dettes_fournisseurs_fcfa = 0;
@@ -7270,9 +7299,76 @@ app.get('/api/dashboard/kpis', (req, res) => {
     total_acomptes_en_cours += (Number(o.acompte_verse) || 0);
   });
 
-  const cout_marchandises_fcfa = cout_achat_stock_fcfa + cout_achat_commandes_fcfa;
-  const cout_total_ventes_fcfa = cout_marchandises_fcfa + frais_transport_fcfa;
-  const marge_taux_pct = total_vendu_fcfa > 0 ? Math.round((marge_brute_fcfa / total_vendu_fcfa) * 1000) / 10 : 0;
+  const marge_taux_pct = total_encaisse_ventes_fcfa > 0 ? Math.round((marge_encaissee_fcfa / total_encaisse_ventes_fcfa) * 1000) / 10 : 0;
+
+  // 5 dernières ventes DU JOUR (toujours calculées sur aujourd'hui pour l'accueil Directeur+)
+  const recent_sales_today = sales
+    .filter(s => String(s.date || '').slice(0, 10) === todayStr)
+    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))
+    .slice(0, 5)
+    .map(s => {
+      const totalV = Number(s.total_ttc) || 0;
+      const reg = s.reglement || {};
+      const paidV = reg.montant_paye !== undefined ? Number(reg.montant_paye) : totalV;
+      const dueV = reg.montant_credit !== undefined ? Number(reg.montant_credit) : Math.max(0, totalV - paidV);
+      return {
+        id: s.id,
+        invoice_number: s.invoice_number,
+        date: s.date,
+        client_id: s.client ? s.client.id : '',
+        client_name: s.client ? s.client.name : 'Client Comptoir',
+        vendeur_name: s.vendeur_name || '',
+        total_ttc: totalV,
+        montant_paye: paidV,
+        reste_a_payer: dueV
+      };
+    });
+
+  // 5 dernières dépenses DU JOUR (comptabilité SORTIE non-partenaire + petites dépenses caisse)
+  const todayExpensesRaw = [];
+  accountingEntries.forEach(e => {
+    if (!e || e.statut === 'ANNULE' || e.type !== 'SORTIE') return;
+    const isPartner = Boolean(
+      e.partner_id ||
+      e.financement_mode === 'FONDS_PROPRES_ASSOCIE' ||
+      String(e.compte || '').startsWith('cca_') ||
+      ['APPORT_ASSOCIE', 'APPORT_CAPITAL', 'REMBOURSEMENT_ASSOCIE'].includes(e.categorie)
+    );
+    if (isPartner) return;
+    if (String(e.date || '').slice(0, 10) !== todayStr) return;
+    todayExpensesRaw.push({
+      id: e.id,
+      date: e.date,
+      categorie: e.categorie || 'FRAIS_DIVERS',
+      categorie_label: CATEGORY_LABELS[e.categorie] || e.categorie_label || 'Dépense',
+      libelle: e.libelle || 'Dépense d\'exploitation',
+      tiers: e.tiers || '',
+      montant: Math.round(Number(e.montant) || 0),
+      user_name: e.enregistre_par || ''
+    });
+  });
+  const seenTodayCashIds = new Set();
+  cashExpensesAll.forEach(exp => {
+    if (!exp || (exp.id && seenTodayCashIds.has(exp.id))) return;
+    if (exp.id) seenTodayCashIds.add(exp.id);
+    if (String(exp.date || '').slice(0, 10) !== todayStr) return;
+    todayExpensesRaw.push({
+      id: exp.id || `CEXP-${todayExpensesRaw.length}`,
+      date: exp.date,
+      categorie: 'PETITE_CAISSE',
+      categorie_label: exp.categorie || 'Dépense Caisse',
+      libelle: exp.motif || 'Petite dépense caisse',
+      tiers: exp.beneficiaire || '',
+      montant: Math.round(Number(exp.montant) || 0),
+      user_name: exp.user_name || ''
+    });
+  });
+  const recent_expenses_today = todayExpensesRaw
+    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))
+    .slice(0, 5);
+
+  const allSalaries = DB.getSalaries ? (DB.getSalaries() || []) : [];
+  const salary_disputes_count = allSalaries.filter(s => s && s.statut_confirmation === 'CONTESTE').length;
 
   const top_products = Array.from(productPerfMap.values())
     .sort((a, b) => b.ca_fcfa - a.ca_fcfa)
@@ -7302,7 +7398,8 @@ app.get('/api/dashboard/kpis', (req, res) => {
       frais_transport_fcfa: Math.round(frais_transport_fcfa),
       cout_total_ventes_fcfa: Math.round(cout_total_ventes_fcfa),
       marge_brute_estimee_fcfa: Math.round(marge_brute_fcfa),
-      marge_brute_fcfa: Math.round(marge_brute_fcfa),
+      marge_brute_fcfa: marge_encaissee_fcfa,
+      marge_encaissee_fcfa,
       marge_materialisee_fcfa: Math.round(marge_materialisee_fcfa),
       marge_taux_pct,
       commissions_ventes_fcfa: Math.round(commissions_ventes_fcfa),
@@ -7314,6 +7411,8 @@ app.get('/api/dashboard/kpis', (req, res) => {
       valeur_stock_achat_fcfa: Math.round(valeur_stock_achat_fcfa),
       valeur_stock_vente_fcfa: Math.round(valeur_stock_vente_fcfa),
       total_creances_clients_fcfa: Math.round(total_creances_clients_fcfa),
+      creances_count,
+      creances_clients_count: creancesClientIds.size,
       total_dettes_fournisseurs_fcfa: Math.round(total_dettes_fournisseurs_fcfa),
       total_ventes_count: sales.length,
       exits_en_attente_count: exits_en_attente.length,
@@ -7322,10 +7421,13 @@ app.get('/api/dashboard/kpis', (req, res) => {
       total_acomptes_en_cours: Math.round(total_acomptes_en_cours),
       alertes_stock_bas_count: alertes_stock_bas.length,
       alertes_stock_bas,
+      salary_disputes_count,
       encaissements_par_mode,
       depenses_par_categorie,
       top_products,
-      recent_sales: recentSalesPeriod.slice(0, 15)
+      recent_sales: recentSalesPeriod.slice(0, 15),
+      recent_sales_today,
+      recent_expenses_today
     }
   });
 });
@@ -10245,6 +10347,672 @@ app.get('/api/dependencies/:entity/:id', (req, res) => {
   }
 
   res.status(400).json({ success: false, message: "Type d'entité non pris en charge." });
+});
+
+// ==========================================
+// 15. LISTE UNIFIÉE DES CRÉANCES CLIENTS
+// ==========================================
+app.get('/api/creances', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!userHasPermission(authUser, 'credits.collect') && !userHasPermission(authUser, 'caisse.manage') && !userHasPermission(authUser, 'pos.sell') && !userHasPermission(authUser, 'dashboard.view') && !userHasPermission(authUser, 'accounting.view')) {
+    return res.status(403).json({ success: false, message: "Accès non autorisé à la liste des créances." });
+  }
+
+  const sales = DB.getSales() || [];
+  const clientCredits = DB.getClientCredits ? (DB.getClientCredits() || []) : [];
+  const customerOrders = DB.getCustomerOrders ? (DB.getCustomerOrders() || []) : [];
+  const clients = DB.getClients ? (DB.getClients() || []) : [];
+
+  const clientPhoneMap = new Map();
+  clients.forEach(c => {
+    if (c && c.id) clientPhoneMap.set(c.id, c.phone || '');
+  });
+
+  const items = [];
+  const unpaidSaleIds = new Set();
+
+  // 1. Ventes ayant un reste à payer client > 0
+  sales.forEach(s => {
+    const totalV = Number(s.total_ttc) || 0;
+    const reg = s.reglement || {};
+    const paidV = reg.montant_paye !== undefined ? Number(reg.montant_paye) : totalV;
+    const dueV = reg.montant_credit !== undefined ? Number(reg.montant_credit) : Math.max(0, totalV - paidV);
+    if (dueV <= 0) return;
+
+    unpaidSaleIds.add(s.id);
+    const cliId = s.client ? (s.client.id || '') : '';
+    const cliName = s.client ? (s.client.name || 'Client Comptoir') : 'Client Comptoir';
+    const cliPhone = (s.client && s.client.phone) || clientPhoneMap.get(cliId) || '';
+    const linkedCredit = clientCredits.find(c => c && (c.sale_id === s.id || c.invoice_number === s.invoice_number));
+
+    items.push({
+      kind: 'sale',
+      id: s.id,
+      sale_id: s.id,
+      credit_id: linkedCredit ? linkedCredit.id : '',
+      ref: s.invoice_number || s.id,
+      date: s.date,
+      client_id: cliId,
+      client_name: cliName,
+      client_phone: cliPhone,
+      vendeur_name: s.vendeur_name || '',
+      total_ttc: Math.round(totalV),
+      montant_paye: Math.round(paidV),
+      reste_a_payer: Math.round(dueV),
+      echeance: (linkedCredit && linkedCredit.date_echeance) || reg.date_echeance || '',
+      nb_paiements: Array.isArray(s.paiements_client) ? s.paiements_client.length : (paidV > 0 ? 1 : 0)
+    });
+  });
+
+  // 2. Crédits clients hérités non rattachés à une vente impayée déjà listée
+  clientCredits.forEach(c => {
+    if (!c || c.statut === 'SOLDE') return;
+    const due = Math.round(Number(c.solde_restant_du) || 0);
+    if (due <= 0) return;
+    if (c.sale_id && unpaidSaleIds.has(c.sale_id)) return;
+    items.push({
+      kind: 'credit',
+      id: c.id,
+      sale_id: c.sale_id || '',
+      credit_id: c.id,
+      ref: c.invoice_number || c.id,
+      date: c.date_creation || c.date || '',
+      client_id: c.client_id || '',
+      client_name: c.client_name || 'Client',
+      client_phone: c.client_phone || clientPhoneMap.get(c.client_id) || '',
+      vendeur_name: '',
+      total_ttc: Math.round(Number(c.montant_total_vente) || due),
+      montant_paye: Math.round(Number(c.montant_deja_paye) || 0),
+      reste_a_payer: due,
+      echeance: c.date_echeance || '',
+      nb_paiements: Array.isArray(c.paiements) ? c.paiements.length : 0
+    });
+  });
+
+  // 3. Commandes mensualités / layaways en cours avec solde restant > 0
+  customerOrders.forEach(ord => {
+    if (!ord || ord.statut === 'LIVRE_ET_SOLDE' || ord.statut === 'ANNULEE') return;
+    const due = Math.round(Number(ord.solde_restant) || 0);
+    if (due <= 0) return;
+    const cliId = ord.client ? (ord.client.id || '') : '';
+    const cliName = ord.client ? (ord.client.name || 'Client') : 'Client';
+    const cliPhone = (ord.client && ord.client.phone) || clientPhoneMap.get(cliId) || '';
+    items.push({
+      kind: 'mensualite',
+      id: ord.id,
+      sale_id: '',
+      credit_id: '',
+      ref: ord.order_number || ord.id,
+      date: ord.date_commande || '',
+      client_id: cliId,
+      client_name: cliName,
+      client_phone: cliPhone,
+      vendeur_name: ord.vendeur_name || '',
+      total_ttc: Math.round(Number(ord.total_ttc) || due),
+      montant_paye: Math.round(Number(ord.cumul_versements !== undefined ? ord.cumul_versements : ord.acompte_verse) || 0),
+      reste_a_payer: due,
+      echeance: ord.date_livraison_prevue || '',
+      nb_paiements: Array.isArray(ord.versements) ? ord.versements.length : 0
+    });
+  });
+
+  items.sort((a, b) => (b.reste_a_payer - a.reste_a_payer) || String(b.date || '').localeCompare(String(a.date || '')));
+
+  const clientSet = new Set(items.map(it => it.client_id || it.client_name).filter(Boolean));
+  const summary = {
+    total_creances_fcfa: items.reduce((s, it) => s + it.reste_a_payer, 0),
+    total_facture_fcfa: items.reduce((s, it) => s + it.total_ttc, 0),
+    total_encaisse_fcfa: items.reduce((s, it) => s + it.montant_paye, 0),
+    dossiers_count: items.length,
+    clients_count: clientSet.size
+  };
+
+  res.json({ success: true, summary, items });
+});
+
+// ==========================================
+// 16. MODULE SALAIRES, AVANCES & CONFIRMATION ANTI-FRAUDE
+// ==========================================
+const SALARY_MONTH_NAMES_FR = [
+  'Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin',
+  'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'
+];
+
+function mapSalaryModeToAccount(mode) {
+  const m = String(mode || '').toLowerCase().trim();
+  if (m === 'momo') return { compte: 'momo', label: 'MTN Mobile Money' };
+  if (m === 'orange_money') return { compte: 'orange_money', label: 'Orange Money' };
+  if (m === 'virement') return { compte: 'banque_afriland', label: 'Virement Bancaire' };
+  if (m === 'especes') return { compte: 'caisse_especes', label: 'Espèces' };
+  return { compte: 'caisse_especes', label: 'Non précisé' };
+}
+
+function createOrUpdateSalaryAccountingEntry(salaryRec, authUser) {
+  const netAmt = Math.round(Number(salaryRec.net_paye_fcfa) || 0);
+  const entries = DB.getAccountingEntries ? (DB.getAccountingEntries() || []) : [];
+  const company = DB.getCompany() || {};
+  const eurRate = Number(company.eur_rate) || 655.957;
+
+  const existingIdx = salaryRec.accounting_entry_id
+    ? entries.findIndex(e => e.id === salaryRec.accounting_entry_id)
+    : entries.findIndex(e => e.salary_id === salaryRec.id);
+
+  if (netAmt <= 0) {
+    if (existingIdx !== -1) {
+      entries.splice(existingIdx, 1);
+      DB.saveAccountingEntries(entries);
+    }
+    salaryRec.accounting_entry_id = null;
+    return null;
+  }
+
+  const mIdx = Math.max(0, Math.min(11, (Number(salaryRec.month) || 1) - 1));
+  const periodTxt = `${SALARY_MONTH_NAMES_FR[mIdx]} ${salaryRec.year}`;
+  const isAdv = salaryRec.type === 'AVANCE';
+  const libelle = isAdv
+    ? `Avance sur salaire (${periodTxt}) — ${salaryRec.user_name}`
+    : `Salaire ${periodTxt} — ${salaryRec.user_name}`;
+
+  const accInfo = mapSalaryModeToAccount(salaryRec.mode_paiement);
+  const notesParts = [];
+  if (!isAdv) {
+    notesParts.push(`Fixe: ${Number(salaryRec.salaire_fixe_fcfa || 0).toLocaleString()} F`);
+    if (Number(salaryRec.prime_variable_fcfa || 0) > 0) notesParts.push(`Prime: +${Number(salaryRec.prime_variable_fcfa).toLocaleString()} F`);
+    notesParts.push(`Total Brut: ${Number(salaryRec.total_salaire_brut_fcfa || 0).toLocaleString()} F`);
+    if (Number(salaryRec.retenue_avance_fcfa || 0) > 0) notesParts.push(`Retenue/Avance: -${Number(salaryRec.retenue_avance_fcfa).toLocaleString()} F`);
+  }
+  if (salaryRec.notes) notesParts.push(salaryRec.notes);
+
+  if (existingIdx !== -1) {
+    entries[existingIdx] = {
+      ...entries[existingIdx],
+      date: salaryRec.date_paiement || entries[existingIdx].date,
+      libelle,
+      montant: netAmt,
+      montant_eur: Math.round((netAmt / eurRate) * 100) / 100,
+      compte: accInfo.compte,
+      compte_label: accInfo.label,
+      tiers: salaryRec.user_name,
+      receipt_photo_url: salaryRec.preuve_photo_url || '',
+      notes: notesParts.join(' • ')
+    };
+    DB.saveAccountingEntries(entries);
+    salaryRec.accounting_entry_id = entries[existingIdx].id;
+    return entries[existingIdx];
+  }
+
+  const year = new Date().getFullYear();
+  const numEcriture = `ECR-${year}-${String(entries.length + 1).padStart(4, '0')}`;
+  const newEntry = {
+    id: `ACC-SAL-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    numero_ecriture: numEcriture,
+    date: salaryRec.date_paiement || new Date().toISOString(),
+    type: 'SORTIE',
+    libelle,
+    montant: netAmt,
+    montant_eur: Math.round((netAmt / eurRate) * 100) / 100,
+    compte: accInfo.compte,
+    compte_label: accInfo.label,
+    categorie: 'SALAIRES_AVANCES',
+    categorie_label: 'Salaires & Avances',
+    tiers: salaryRec.user_name,
+    reference_piece: salaryRec.id,
+    receipt_photo_url: salaryRec.preuve_photo_url || '',
+    enregistre_par: authUser ? authUser.name : 'Direction',
+    statut: 'VALIDE',
+    financement_mode: 'TRESORERIE_SOCIETE',
+    partner_id: null,
+    salary_id: salaryRec.id,
+    notes: notesParts.join(' • ')
+  };
+  entries.push(newEntry);
+  DB.saveAccountingEntries(entries);
+  salaryRec.accounting_entry_id = newEntry.id;
+  return newEntry;
+}
+
+// Modifier le salaire fixe d'un employé (Directeur+ SAUF son propre salaire fixe -> réservé Partenaires / Super Admin)
+app.put('/api/users/:id/salary-config', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!isDirectorOrHigher(authUser)) {
+    return res.status(403).json({
+      success: false,
+      message: "Configuration du salaire fixe réservée au Directeur, Partenaires ou Administrateur."
+    });
+  }
+
+  const users = DB.getUsers() || [];
+  const idx = users.findIndex(u => u.id === req.params.id);
+  if (idx === -1) {
+    return res.status(404).json({ success: false, message: "Employé introuvable." });
+  }
+
+  const target = users[idx];
+  const isEditingSelf = authUser && authUser.id === target.id;
+  if (isEditingSelf && !isPartnerOrHigher(authUser)) {
+    return res.status(403).json({
+      success: false,
+      message: "Un Directeur ne peut pas modifier son propre salaire fixe. Action réservée aux Partenaires / Super Admin."
+    });
+  }
+
+  const rawFixe = req.body && req.body.salaire_fixe_fcfa !== undefined ? Number(req.body.salaire_fixe_fcfa) : NaN;
+  if (!Number.isFinite(rawFixe) || rawFixe < 0) {
+    return res.status(400).json({ success: false, message: "Veuillez saisir un montant de salaire fixe valide (≥ 0 FCFA)." });
+  }
+
+  const oldFixe = Math.round(Number(target.salaire_fixe_fcfa) || 0);
+  const newFixe = Math.round(rawFixe);
+  users[idx].salaire_fixe_fcfa = newFixe;
+  if (req.body && req.body.poste_intitule !== undefined) {
+    users[idx].poste_intitule = String(req.body.poste_intitule || '').trim();
+  }
+  users[idx].salary_updated_at = new Date().toISOString();
+  users[idx].salary_updated_by = authUser ? authUser.name : 'Direction';
+  DB.saveUsers(users);
+
+  DB.logAudit(
+    authUser,
+    'CONFIG_SALAIRE_FIXE',
+    `Salaire fixe de ${target.name} modifié : ${oldFixe.toLocaleString()} FCFA → ${newFixe.toLocaleString()} FCFA${users[idx].poste_intitule ? ` (Poste: ${users[idx].poste_intitule})` : ''}.`,
+    'FINANCE'
+  );
+
+  res.json({
+    success: true,
+    user: sanitizeUser(users[idx], false),
+    message: `Salaire fixe de ${target.name} mis à jour : ${newFixe.toLocaleString()} FCFA/mois.`
+  });
+});
+
+// Lister les salaires & avances (Directeur+ voit toute l'équipe ; Employé voit uniquement ses propres salaires)
+app.get('/api/salaries', (req, res) => {
+  const realUser = getRealAuthUser(req);
+  const activeUser = getAuthUser(req);
+  if (!activeUser) {
+    return res.status(401).json({ success: false, message: "Authentification requise." });
+  }
+
+  const allUsers = DB.getUsers() || [];
+  const allSalaries = DB.getSalaries ? (DB.getSalaries() || []) : [];
+  const isMgr = isDirectorOrHigher(activeUser);
+  const isPartner = isPartnerOrHigher(activeUser);
+
+  const now = new Date();
+  const yearParam = Number(req.query && req.query.year) || now.getFullYear();
+  const monthParam = req.query && req.query.month ? Number(req.query.month) : 0;
+  const pendingOnly = String((req.query && req.query.pending_only) || '') === '1';
+
+  // Pending confirmations belonging strictly to the real logged-in user (no impersonation)
+  const isImpersonatingNow = Boolean(realUser && activeUser && realUser.id !== activeUser.id);
+  const pendingForMe = !isImpersonatingNow && realUser
+    ? allSalaries
+        .filter(s => s && s.user_id === realUser.id && (s.statut_confirmation === 'EN_ATTENTE_CONFIRMATION' || s.statut_confirmation === 'CONTESTE'))
+        .sort((a, b) => String(b.date_paiement || b.created_at || '').localeCompare(String(a.date_paiement || a.created_at || '')))
+    : [];
+
+  if (pendingOnly) {
+    const disputedCount = isMgr ? allSalaries.filter(s => s && s.statut_confirmation === 'CONTESTE').length : 0;
+    return res.json({
+      success: true,
+      pending_for_me: pendingForMe,
+      disputed_count: disputedCount
+    });
+  }
+
+  // Personnel éligible à la paie (exclure les commerciaux externes purs sans rôle interne)
+  const eligibleStaff = allUsers
+    .filter(u => {
+      if (!u) return false;
+      if (!isMgr) return u.id === activeUser.id;
+      const roles = getUserRoles(u);
+      if (roles.length === 1 && roles[0] === 'commercial') return false;
+      return u.active !== false || allSalaries.some(s => s.user_id === u.id);
+    })
+    .map(u => ({
+      id: u.id,
+      name: u.name,
+      username: u.username,
+      role: u.role,
+      roles: getUserRoles(u),
+      roleLabel: u.roleLabel || buildRoleLabel(getUserRoles(u)),
+      poste_intitule: u.poste_intitule || '',
+      phone: u.phone || '',
+      active: u.active !== false,
+      salaire_fixe_fcfa: Math.round(Number(u.salaire_fixe_fcfa) || 0),
+      can_edit_fixed: isPartner || (isMgr && u.id !== activeUser.id)
+    }));
+
+  const visibleSalaries = allSalaries
+    .filter(s => {
+      if (!s) return false;
+      if (!isMgr && s.user_id !== activeUser.id) return false;
+      if (yearParam && Number(s.year) !== yearParam) return false;
+      if (monthParam && Number(s.month) !== monthParam) return false;
+      return true;
+    })
+    .sort((a, b) => String(b.date_paiement || b.created_at || '').localeCompare(String(a.date_paiement || a.created_at || '')));
+
+  const allDisputed = isMgr
+    ? allSalaries.filter(s => s && s.statut_confirmation === 'CONTESTE')
+    : [];
+
+  // Années disponibles pour le sélecteur
+  const yearsSet = new Set([now.getFullYear(), now.getFullYear() - 1, now.getFullYear() + 1]);
+  allSalaries.forEach(s => { if (s && Number(s.year)) yearsSet.add(Number(s.year)); });
+  const availableYears = Array.from(yearsSet).sort((a, b) => b - a);
+
+  res.json({
+    success: true,
+    year: yearParam,
+    month: monthParam,
+    is_manager: isMgr,
+    is_partner: isPartner,
+    is_impersonating: isImpersonatingNow,
+    available_years: availableYears,
+    staff: eligibleStaff,
+    salaries: visibleSalaries,
+    pending_for_me: pendingForMe,
+    disputed_count: allDisputed.length,
+    disputed_records: isPartner ? allDisputed : []
+  });
+});
+
+// Enregistrer un paiement de salaire mensuel OU une avance sur salaire (Directeur+)
+app.post('/api/salaries/pay', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!isDirectorOrHigher(authUser)) {
+    return res.status(403).json({
+      success: false,
+      message: "Le paiement des salaires et avances est réservé au Directeur, Partenaires ou Administrateur."
+    });
+  }
+
+  const body = req.body || {};
+  const userId = String(body.user_id || '').trim();
+  const year = Number(body.year) || new Date().getFullYear();
+  const month = Number(body.month) || (new Date().getMonth() + 1);
+  const payType = String(body.type || 'SALAIRE').toUpperCase() === 'AVANCE' ? 'AVANCE' : 'SALAIRE';
+
+  if (!userId || month < 1 || month > 12 || year < 2020 || year > 2100) {
+    return res.status(400).json({ success: false, message: "Employé et période (mois / année) valides requis." });
+  }
+
+  const users = DB.getUsers() || [];
+  const targetUser = users.find(u => u.id === userId);
+  if (!targetUser) {
+    return res.status(404).json({ success: false, message: "Employé introuvable." });
+  }
+
+  let cleanPhoto = '';
+  if (body.preuve_photo_url && typeof body.preuve_photo_url === 'string') {
+    const trimmed = body.preuve_photo_url.trim();
+    if (trimmed.startsWith('data:image/') && trimmed.length <= 600000) {
+      cleanPhoto = trimmed;
+    } else if (trimmed.length > 600000) {
+      return res.status(400).json({ success: false, message: "La photo du justificatif est trop lourde." });
+    }
+  }
+
+  const salaries = DB.getSalaries ? (DB.getSalaries() || []) : [];
+
+  let salaireFixe = 0;
+  let primeVariable = 0;
+  let totalSalaireBrut = 0;
+  let retenueAvance = 0;
+  let netPaye = 0;
+
+  if (payType === 'AVANCE') {
+    const advAmt = Math.round(Number(body.montant_avance !== undefined ? body.montant_avance : body.net_paye_fcfa) || 0);
+    if (advAmt <= 0) {
+      return res.status(400).json({ success: false, message: "Le montant de l'avance doit être supérieur à 0 FCFA." });
+    }
+    totalSalaireBrut = advAmt;
+    netPaye = advAmt;
+  } else {
+    // Vérifier s'il existe déjà un salaire mensuel principal pour cet employé ce mois-ci
+    const existingMain = salaries.find(s => s && s.user_id === userId && Number(s.year) === year && Number(s.month) === month && s.type === 'SALAIRE');
+    if (existingMain && !body.allow_additional) {
+      return res.status(400).json({
+        success: false,
+        message: `Un salaire mensuel a déjà été enregistré pour ${targetUser.name} en ${SALARY_MONTH_NAMES_FR[month - 1]} ${year}.`
+      });
+    }
+    salaireFixe = Math.max(0, Math.round(Number(body.salaire_fixe_fcfa !== undefined ? body.salaire_fixe_fcfa : (targetUser.salaire_fixe_fcfa || 0)) || 0));
+    primeVariable = Math.max(0, Math.round(Number(body.prime_variable_fcfa || 0) || 0));
+    totalSalaireBrut = salaireFixe + primeVariable;
+    retenueAvance = Math.max(0, Math.round(Number(body.retenue_avance_fcfa || 0) || 0));
+    if (totalSalaireBrut <= 0) {
+      return res.status(400).json({ success: false, message: "Le Total Salaire (Fixe + Prime) doit être supérieur à 0 FCFA." });
+    }
+    if (retenueAvance > totalSalaireBrut) {
+      return res.status(400).json({ success: false, message: "La retenue / avance ne peut pas dépasser le Total Salaire." });
+    }
+    netPaye = Math.max(0, totalSalaireBrut - retenueAvance);
+  }
+
+  const payDateIso = body.date_paiement
+    ? new Date(String(body.date_paiement).length === 10 ? `${body.date_paiement}T12:00:00.000Z` : body.date_paiement).toISOString()
+    : new Date().toISOString();
+
+  const newRec = {
+    id: `SAL-${year}${String(month).padStart(2, '0')}-${Date.now()}-${Math.floor(Math.random() * 900 + 100)}`,
+    type: payType,
+    user_id: targetUser.id,
+    user_name: targetUser.name,
+    user_role: targetUser.role,
+    poste_intitule: targetUser.poste_intitule || targetUser.roleLabel || '',
+    year,
+    month,
+    salaire_fixe_fcfa: salaireFixe,
+    prime_variable_fcfa: primeVariable,
+    motif_prime: String(body.motif_prime || '').trim(),
+    total_salaire_brut_fcfa: totalSalaireBrut,
+    retenue_avance_fcfa: retenueAvance,
+    motif_retenue: String(body.motif_retenue || '').trim(),
+    net_paye_fcfa: netPaye,
+    mode_paiement: String(body.mode_paiement || '').trim(),
+    date_paiement: payDateIso,
+    preuve_photo_url: cleanPhoto,
+    notes: String(body.notes || '').trim(),
+    paye_par_id: authUser ? authUser.id : 'system',
+    paye_par_name: authUser ? authUser.name : 'Direction',
+    statut_confirmation: 'EN_ATTENTE_CONFIRMATION',
+    confirmed_at: null,
+    confirmed_by: null,
+    disputed_at: null,
+    montant_recu_reel: null,
+    ecart_fcfa: null,
+    commentaire_ecart: '',
+    accounting_entry_id: null,
+    created_at: new Date().toISOString()
+  };
+
+  // Déclencher automatiquement une SORTIE en Comptabilité (SALAIRES_AVANCES)
+  createOrUpdateSalaryAccountingEntry(newRec, authUser);
+
+  salaries.unshift(newRec);
+  DB.saveSalaries(salaries);
+
+  const periodTxt = `${SALARY_MONTH_NAMES_FR[month - 1]} ${year}`;
+  const auditMsg = payType === 'AVANCE'
+    ? `Avance sur salaire (${periodTxt}) versée à ${targetUser.name} : ${netPaye.toLocaleString()} FCFA${newRec.notes ? ` (${newRec.notes})` : ''}. En attente de confirmation par l'employé.`
+    : `Salaire ${periodTxt} enregistré pour ${targetUser.name} : Fixe ${salaireFixe.toLocaleString()} F + Prime ${primeVariable.toLocaleString()} F = Total ${totalSalaireBrut.toLocaleString()} F − Retenue/Avance ${retenueAvance.toLocaleString()} F = Net remis ${netPaye.toLocaleString()} FCFA. Sortie comptable créée automatiquement.`;
+
+  DB.logAudit(authUser, payType === 'AVANCE' ? 'PAIEMENT_AVANCE_SALAIRE' : 'PAIEMENT_SALAIRE', auditMsg, 'FINANCE');
+
+  res.json({
+    success: true,
+    salary: newRec,
+    message: payType === 'AVANCE'
+      ? `Avance de ${netPaye.toLocaleString()} FCFA enregistrée pour ${targetUser.name} (Sortie comptable créée).`
+      : `Salaire de ${targetUser.name} (${netPaye.toLocaleString()} FCFA net remis) enregistré et ajouté aux Sorties.`
+  });
+});
+
+// Confirmation de réception du salaire par l'employé concerné UNIQUEMENT (annule aussi un signalement d'écart en cas d'erreur de clic)
+app.post('/api/salaries/:id/confirm', (req, res) => {
+  const realUser = getRealAuthUser(req);
+  const activeUser = getAuthUser(req);
+  if (!realUser || !activeUser || realUser.id !== activeUser.id) {
+    return res.status(403).json({
+      success: false,
+      message: "Confirmation impossible en mode aperçu / bascule de profil. L'employé doit confirmer depuis sa propre session."
+    });
+  }
+
+  const salaries = DB.getSalaries ? (DB.getSalaries() || []) : [];
+  const idx = salaries.findIndex(s => s && s.id === req.params.id);
+  if (idx === -1) {
+    return res.status(404).json({ success: false, message: "Fiche de salaire introuvable." });
+  }
+
+  const rec = salaries[idx];
+  if (rec.user_id !== realUser.id) {
+    return res.status(403).json({
+      success: false,
+      message: "Seul l'employé bénéficiaire peut confirmer la réception de son propre salaire."
+    });
+  }
+
+  const wasDisputed = rec.statut_confirmation === 'CONTESTE';
+  const nowIso = new Date().toISOString();
+  rec.statut_confirmation = 'CONFIRME';
+  rec.confirmed_at = nowIso;
+  rec.confirmed_by = realUser.name;
+  if (wasDisputed) {
+    rec.previous_dispute_cancelled_at = nowIso;
+    rec.montant_recu_reel = null;
+    rec.ecart_fcfa = null;
+    rec.commentaire_ecart = '';
+  }
+
+  salaries[idx] = rec;
+  DB.saveSalaries(salaries);
+
+  const periodTxt = `${SALARY_MONTH_NAMES_FR[Math.max(0, (Number(rec.month) || 1) - 1)]} ${rec.year}`;
+  DB.logAudit(
+    realUser,
+    wasDisputed ? 'ANNULATION_ECART_ET_CONFIRMATION_SALAIRE' : 'CONFIRMATION_SALAIRE',
+    `${realUser.name} a ${wasDisputed ? 'annulé son signalement d\'écart et ' : ''}confirmé avoir bien reçu ${Number(rec.net_paye_fcfa || 0).toLocaleString()} FCFA (${rec.type === 'AVANCE' ? 'Avance' : 'Salaire'} ${periodTxt}).`,
+    'FINANCE'
+  );
+
+  res.json({
+    success: true,
+    salary: rec,
+    message: wasDisputed
+      ? "Signalement annulé : vous avez confirmé la réception de votre paiement."
+      : `Réception de ${Number(rec.net_paye_fcfa || 0).toLocaleString()} FCFA confirmée avec succès.`
+  });
+});
+
+// Signalement d'écart par l'employé concerné UNIQUEMENT (Alerte rouge Partenaires / Super Admin + Audit inviolable)
+app.post('/api/salaries/:id/dispute', (req, res) => {
+  const realUser = getRealAuthUser(req);
+  const activeUser = getAuthUser(req);
+  if (!realUser || !activeUser || realUser.id !== activeUser.id) {
+    return res.status(403).json({
+      success: false,
+      message: "Signalement impossible en mode aperçu. L'employé doit agir depuis sa propre session."
+    });
+  }
+
+  const salaries = DB.getSalaries ? (DB.getSalaries() || []) : [];
+  const idx = salaries.findIndex(s => s && s.id === req.params.id);
+  if (idx === -1) {
+    return res.status(404).json({ success: false, message: "Fiche de salaire introuvable." });
+  }
+
+  const rec = salaries[idx];
+  if (rec.user_id !== realUser.id) {
+    return res.status(403).json({
+      success: false,
+      message: "Seul l'employé bénéficiaire peut signaler un écart sur son propre salaire."
+    });
+  }
+
+  const montantRecu = req.body && req.body.montant_recu_reel !== undefined ? Number(req.body.montant_recu_reel) : NaN;
+  const commentaire = String((req.body && req.body.commentaire_ecart) || '').trim();
+
+  if (!Number.isFinite(montantRecu) || montantRecu < 0) {
+    return res.status(400).json({ success: false, message: "Veuillez indiquer le montant réellement reçu en FCFA." });
+  }
+  if (!commentaire) {
+    return res.status(400).json({ success: false, message: "Veuillez indiquer une courte explication de l'écart constaté." });
+  }
+
+  const declaredNet = Math.round(Number(rec.net_paye_fcfa) || 0);
+  const actualNet = Math.round(montantRecu);
+  const ecart = declaredNet - actualNet;
+
+  rec.statut_confirmation = 'CONTESTE';
+  rec.montant_recu_reel = actualNet;
+  rec.ecart_fcfa = ecart;
+  rec.commentaire_ecart = commentaire;
+  rec.disputed_at = new Date().toISOString();
+
+  salaries[idx] = rec;
+  DB.saveSalaries(salaries);
+
+  const periodTxt = `${SALARY_MONTH_NAMES_FR[Math.max(0, (Number(rec.month) || 1) - 1)]} ${rec.year}`;
+  DB.logAudit(
+    realUser,
+    'ALERTE_ECART_SALAIRE',
+    `⚠️ ÉCART SIGNALÉ par ${realUser.name} sur ${rec.type === 'AVANCE' ? 'Avance' : 'Salaire'} ${periodTxt} (payé par ${rec.paye_par_name}) : Déclaré ${declaredNet.toLocaleString()} FCFA vs Reçu réel ${actualNet.toLocaleString()} FCFA (Écart: ${ecart.toLocaleString()} FCFA). Explication : "${commentaire}"`,
+    'SECURITY'
+  );
+
+  res.json({
+    success: true,
+    salary: rec,
+    message: "Écart signalé avec succès. Les Partenaires / Administrateurs ont été alertés dans le Journal d'Audit."
+  });
+});
+
+// Supprimer une écriture de salaire (Partenaire+ toujours ; Directeur UNIQUEMENT tant que non confirmé par l'employé)
+app.delete('/api/salaries/:id', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!isDirectorOrHigher(authUser)) {
+    return res.status(403).json({ success: false, message: "Action réservée à la Direction." });
+  }
+
+  const salaries = DB.getSalaries ? (DB.getSalaries() || []) : [];
+  const idx = salaries.findIndex(s => s && s.id === req.params.id);
+  if (idx === -1) {
+    return res.status(404).json({ success: false, message: "Fiche de salaire introuvable." });
+  }
+
+  const rec = salaries[idx];
+  if (rec.statut_confirmation === 'CONFIRME' && !isPartnerOrHigher(authUser)) {
+    return res.status(403).json({
+      success: false,
+      message: "Ce salaire a déjà été confirmé par l'employé et est verrouillé. Seul un Partenaire ou Super Admin peut le supprimer."
+    });
+  }
+
+  salaries.splice(idx, 1);
+  DB.saveSalaries(salaries);
+
+  // Supprimer automatiquement la sortie comptable liée (zéro orphelin dans Sorties)
+  if (rec.accounting_entry_id) {
+    const entries = DB.getAccountingEntries ? (DB.getAccountingEntries() || []) : [];
+    const eIdx = entries.findIndex(e => e.id === rec.accounting_entry_id || e.salary_id === rec.id);
+    if (eIdx !== -1) {
+      entries.splice(eIdx, 1);
+      DB.saveAccountingEntries(entries);
+    }
+  }
+
+  const periodTxt = `${SALARY_MONTH_NAMES_FR[Math.max(0, (Number(rec.month) || 1) - 1)]} ${rec.year}`;
+  DB.logAudit(
+    authUser,
+    'SUPPRESSION_SALAIRE',
+    `Suppression ${rec.type === 'AVANCE' ? 'avance' : 'salaire'} ${periodTxt} de ${rec.user_name} (${Number(rec.net_paye_fcfa || 0).toLocaleString()} FCFA net) + sortie comptable associée.`,
+    'FINANCE'
+  );
+
+  res.json({ success: true, message: "Paiement de salaire et sortie comptable associée supprimés." });
 });
 
 };

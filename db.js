@@ -693,6 +693,9 @@ const DB = {
   getClientCredits: () => loadTable('client_credits.json', []),
   saveClientCredits: (data) => saveTable('client_credits.json', data),
 
+  getSalaries: () => loadTable('salaries.json', []),
+  saveSalaries: (data) => saveTable('salaries.json', data),
+
   // Log an audit event
   logAudit: (user, action, details, category = 'SYSTEM') => {
     const logs = DB.getAuditLogs();
@@ -734,5 +737,6 @@ DB.getAccountingEntries();
 DB.getCommerciaux();
 DB.getSupplierOrders();
 DB.getClientCredits();
+DB.getSalaries();
 
 module.exports = DB;
