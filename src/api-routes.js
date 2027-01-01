@@ -10643,11 +10643,11 @@ app.get('/api/salaries', (req, res) => {
   const monthParam = req.query && req.query.month ? Number(req.query.month) : 0;
   const pendingOnly = String((req.query && req.query.pending_only) || '') === '1';
 
-  // Pending confirmations belonging strictly to the real logged-in user (no impersonation)
+  // Pending confirmations belonging strictly to the real logged-in user (no impersonation, only PAYE records)
   const isImpersonatingNow = Boolean(realUser && activeUser && realUser.id !== activeUser.id);
   const pendingForMe = !isImpersonatingNow && realUser
     ? allSalaries
-        .filter(s => s && s.user_id === realUser.id && (s.statut_confirmation === 'EN_ATTENTE_CONFIRMATION' || s.statut_confirmation === 'CONTESTE'))
+        .filter(s => s && s.user_id === realUser.id && s.statut_paiement !== 'BROUILLON' && (s.statut_confirmation === 'EN_ATTENTE_CONFIRMATION' || s.statut_confirmation === 'CONTESTE'))
         .sort((a, b) => String(b.date_paiement || b.created_at || '').localeCompare(String(a.date_paiement || a.created_at || '')))
     : [];
 
@@ -10686,7 +10686,7 @@ app.get('/api/salaries', (req, res) => {
   const visibleSalaries = allSalaries
     .filter(s => {
       if (!s) return false;
-      if (!isMgr && s.user_id !== activeUser.id) return false;
+      if (!isMgr && (s.user_id !== activeUser.id || s.statut_paiement === 'BROUILLON')) return false;
       if (yearParam && Number(s.year) !== yearParam) return false;
       if (monthParam && Number(s.month) !== monthParam) return false;
       return true;
@@ -10755,12 +10755,14 @@ app.post('/api/salaries/pay', (req, res) => {
   }
 
   const salaries = DB.getSalaries ? (DB.getSalaries() || []) : [];
+  const asDraft = payType === 'SALAIRE' && Boolean(body.as_draft);
 
   let salaireFixe = 0;
   let primeVariable = 0;
   let totalSalaireBrut = 0;
   let retenueAvance = 0;
   let netPaye = 0;
+  let existingDraftIdx = -1;
 
   if (payType === 'AVANCE') {
     const advAmt = Math.round(Number(body.montant_avance !== undefined ? body.montant_avance : body.net_paye_fcfa) || 0);
@@ -10770,83 +10772,141 @@ app.post('/api/salaries/pay', (req, res) => {
     totalSalaireBrut = advAmt;
     netPaye = advAmt;
   } else {
-    // Vérifier s'il existe déjà un salaire mensuel principal pour cet employé ce mois-ci
-    const existingMain = salaries.find(s => s && s.user_id === userId && Number(s.year) === year && Number(s.month) === month && s.type === 'SALAIRE');
-    if (existingMain && !body.allow_additional) {
-      return res.status(400).json({
-        success: false,
-        message: `Un salaire mensuel a déjà été enregistré pour ${targetUser.name} en ${SALARY_MONTH_NAMES_FR[month - 1]} ${year}.`
-      });
+    // Vérifier s'il existe déjà un salaire mensuel (brouillon ou déjà payé) pour cet employé ce mois-ci
+    const existingMainIdx = salaries.findIndex(s => s && s.user_id === userId && Number(s.year) === year && Number(s.month) === month && s.type === 'SALAIRE');
+    if (existingMainIdx !== -1) {
+      const ex = salaries[existingMainIdx];
+      if (ex.statut_paiement === 'BROUILLON') {
+        existingDraftIdx = existingMainIdx;
+      } else if (!body.allow_additional) {
+        return res.status(400).json({
+          success: false,
+          message: `Un salaire mensuel a déjà été payé pour ${targetUser.name} en ${SALARY_MONTH_NAMES_FR[month - 1]} ${year}.`
+        });
+      }
     }
-    salaireFixe = Math.max(0, Math.round(Number(body.salaire_fixe_fcfa !== undefined ? body.salaire_fixe_fcfa : (targetUser.salaire_fixe_fcfa || 0)) || 0));
+    const canEditTargetFixe = isPartnerOrHigher(authUser) || (targetUser.id !== authUser.id);
+    const storedFixe = Math.max(0, Math.round(Number(targetUser.salaire_fixe_fcfa) || 0));
+    salaireFixe = canEditTargetFixe
+      ? Math.max(0, Math.round(Number(body.salaire_fixe_fcfa !== undefined ? body.salaire_fixe_fcfa : storedFixe) || 0))
+      : storedFixe;
     primeVariable = Math.max(0, Math.round(Number(body.prime_variable_fcfa || 0) || 0));
     totalSalaireBrut = salaireFixe + primeVariable;
     retenueAvance = Math.max(0, Math.round(Number(body.retenue_avance_fcfa || 0) || 0));
-    if (totalSalaireBrut <= 0) {
+    if (totalSalaireBrut <= 0 && !asDraft) {
       return res.status(400).json({ success: false, message: "Le Total Salaire (Fixe + Prime) doit être supérieur à 0 FCFA." });
     }
     if (retenueAvance > totalSalaireBrut) {
       return res.status(400).json({ success: false, message: "La retenue / avance ne peut pas dépasser le Total Salaire." });
     }
     netPaye = Math.max(0, totalSalaireBrut - retenueAvance);
+
+    // Si le salaire fixe n'était pas encore configuré sur la fiche employé, l'enregistrer pour les mois suivants
+    if (canEditTargetFixe && storedFixe === 0 && salaireFixe > 0) {
+      const uIdx = users.findIndex(u => u.id === targetUser.id);
+      if (uIdx !== -1) {
+        users[uIdx].salaire_fixe_fcfa = salaireFixe;
+        users[uIdx].salary_updated_at = new Date().toISOString();
+        users[uIdx].salary_updated_by = authUser ? authUser.name : 'Direction';
+        DB.saveUsers(users);
+      }
+    }
   }
 
-  const payDateIso = body.date_paiement
-    ? new Date(String(body.date_paiement).length === 10 ? `${body.date_paiement}T12:00:00.000Z` : body.date_paiement).toISOString()
-    : new Date().toISOString();
+  const payDateIso = asDraft
+    ? null
+    : (body.date_paiement
+        ? new Date(String(body.date_paiement).length === 10 ? `${body.date_paiement}T12:00:00.000Z` : body.date_paiement).toISOString()
+        : new Date().toISOString());
 
-  const newRec = {
-    id: `SAL-${year}${String(month).padStart(2, '0')}-${Date.now()}-${Math.floor(Math.random() * 900 + 100)}`,
-    type: payType,
-    user_id: targetUser.id,
-    user_name: targetUser.name,
-    user_role: targetUser.role,
-    poste_intitule: targetUser.poste_intitule || targetUser.roleLabel || '',
-    year,
-    month,
-    salaire_fixe_fcfa: salaireFixe,
-    prime_variable_fcfa: primeVariable,
-    motif_prime: String(body.motif_prime || '').trim(),
-    total_salaire_brut_fcfa: totalSalaireBrut,
-    retenue_avance_fcfa: retenueAvance,
-    motif_retenue: String(body.motif_retenue || '').trim(),
-    net_paye_fcfa: netPaye,
-    mode_paiement: String(body.mode_paiement || '').trim(),
-    date_paiement: payDateIso,
-    preuve_photo_url: cleanPhoto,
-    notes: String(body.notes || '').trim(),
-    paye_par_id: authUser ? authUser.id : 'system',
-    paye_par_name: authUser ? authUser.name : 'Direction',
-    statut_confirmation: 'EN_ATTENTE_CONFIRMATION',
-    confirmed_at: null,
-    confirmed_by: null,
-    disputed_at: null,
-    montant_recu_reel: null,
-    ecart_fcfa: null,
-    commentaire_ecart: '',
-    accounting_entry_id: null,
-    created_at: new Date().toISOString()
-  };
+  let savedRec;
+  if (existingDraftIdx !== -1) {
+    // Mettre à jour le brouillon existant (ou le passer en PAYE)
+    const prev = salaries[existingDraftIdx];
+    savedRec = {
+      ...prev,
+      salaire_fixe_fcfa: salaireFixe,
+      prime_variable_fcfa: primeVariable,
+      motif_prime: body.motif_prime !== undefined ? String(body.motif_prime || '').trim() : (prev.motif_prime || ''),
+      total_salaire_brut_fcfa: totalSalaireBrut,
+      retenue_avance_fcfa: retenueAvance,
+      motif_retenue: body.motif_retenue !== undefined ? String(body.motif_retenue || '').trim() : (prev.motif_retenue || ''),
+      net_paye_fcfa: netPaye,
+      mode_paiement: body.mode_paiement !== undefined ? String(body.mode_paiement || '').trim() : (prev.mode_paiement || ''),
+      date_paiement: payDateIso,
+      preuve_photo_url: cleanPhoto || prev.preuve_photo_url || '',
+      notes: body.notes !== undefined ? String(body.notes || '').trim() : (prev.notes || ''),
+      paye_par_id: authUser ? authUser.id : 'system',
+      paye_par_name: authUser ? authUser.name : 'Direction',
+      statut_paiement: asDraft ? 'BROUILLON' : 'PAYE',
+      statut_confirmation: asDraft ? 'NON_PAYE' : 'EN_ATTENTE_CONFIRMATION',
+      updated_at: new Date().toISOString()
+    };
+    if (!asDraft) {
+      createOrUpdateSalaryAccountingEntry(savedRec, authUser);
+    }
+    salaries[existingDraftIdx] = savedRec;
+  } else {
+    savedRec = {
+      id: `SAL-${year}${String(month).padStart(2, '0')}-${Date.now()}-${Math.floor(Math.random() * 900 + 100)}`,
+      type: payType,
+      user_id: targetUser.id,
+      user_name: targetUser.name,
+      user_role: targetUser.role,
+      poste_intitule: targetUser.poste_intitule || targetUser.roleLabel || '',
+      year,
+      month,
+      salaire_fixe_fcfa: salaireFixe,
+      prime_variable_fcfa: primeVariable,
+      motif_prime: String(body.motif_prime || '').trim(),
+      total_salaire_brut_fcfa: totalSalaireBrut,
+      retenue_avance_fcfa: retenueAvance,
+      motif_retenue: String(body.motif_retenue || '').trim(),
+      net_paye_fcfa: netPaye,
+      mode_paiement: String(body.mode_paiement || '').trim(),
+      date_paiement: payDateIso,
+      preuve_photo_url: cleanPhoto,
+      notes: String(body.notes || '').trim(),
+      paye_par_id: authUser ? authUser.id : 'system',
+      paye_par_name: authUser ? authUser.name : 'Direction',
+      statut_paiement: asDraft ? 'BROUILLON' : 'PAYE',
+      statut_confirmation: asDraft ? 'NON_PAYE' : 'EN_ATTENTE_CONFIRMATION',
+      confirmed_at: null,
+      confirmed_by: null,
+      disputed_at: null,
+      montant_recu_reel: null,
+      ecart_fcfa: null,
+      commentaire_ecart: '',
+      accounting_entry_id: null,
+      created_at: new Date().toISOString()
+    };
 
-  // Déclencher automatiquement une SORTIE en Comptabilité (SALAIRES_AVANCES)
-  createOrUpdateSalaryAccountingEntry(newRec, authUser);
+    // Déclencher automatiquement une SORTIE en Comptabilité UNIQUEMENT lors du paiement effectif (pas en brouillon)
+    if (!asDraft) {
+      createOrUpdateSalaryAccountingEntry(savedRec, authUser);
+    }
+    salaries.unshift(savedRec);
+  }
 
-  salaries.unshift(newRec);
   DB.saveSalaries(salaries);
 
   const periodTxt = `${SALARY_MONTH_NAMES_FR[month - 1]} ${year}`;
-  const auditMsg = payType === 'AVANCE'
-    ? `Avance sur salaire (${periodTxt}) versée à ${targetUser.name} : ${netPaye.toLocaleString()} FCFA${newRec.notes ? ` (${newRec.notes})` : ''}. En attente de confirmation par l'employé.`
-    : `Salaire ${periodTxt} enregistré pour ${targetUser.name} : Fixe ${salaireFixe.toLocaleString()} F + Prime ${primeVariable.toLocaleString()} F = Total ${totalSalaireBrut.toLocaleString()} F − Retenue/Avance ${retenueAvance.toLocaleString()} F = Net remis ${netPaye.toLocaleString()} FCFA. Sortie comptable créée automatiquement.`;
+  const auditMsg = asDraft
+    ? `Préparation salaire ${periodTxt} pour ${targetUser.name} (non encore payé) : Fixe ${salaireFixe.toLocaleString()} F + Prime ${primeVariable.toLocaleString()} F = Total ${totalSalaireBrut.toLocaleString()} F − Retenue ${retenueAvance.toLocaleString()} F = Net prévu ${netPaye.toLocaleString()} FCFA.`
+    : (payType === 'AVANCE'
+        ? `Avance sur salaire (${periodTxt}) versée à ${targetUser.name} : ${netPaye.toLocaleString()} FCFA${savedRec.notes ? ` (${savedRec.notes})` : ''}. En attente de confirmation par l'employé.`
+        : `Salaire ${periodTxt} PAYÉ à ${targetUser.name} : Fixe ${salaireFixe.toLocaleString()} F + Prime ${primeVariable.toLocaleString()} F = Total ${totalSalaireBrut.toLocaleString()} F − Retenue/Avance ${retenueAvance.toLocaleString()} F = Net remis ${netPaye.toLocaleString()} FCFA. Sortie comptable créée automatiquement.`);
 
-  DB.logAudit(authUser, payType === 'AVANCE' ? 'PAIEMENT_AVANCE_SALAIRE' : 'PAIEMENT_SALAIRE', auditMsg, 'FINANCE');
+  DB.logAudit(authUser, asDraft ? 'PREPARATION_SALAIRE' : (payType === 'AVANCE' ? 'PAIEMENT_AVANCE_SALAIRE' : 'PAIEMENT_SALAIRE'), auditMsg, 'FINANCE');
 
   res.json({
     success: true,
-    salary: newRec,
-    message: payType === 'AVANCE'
-      ? `Avance de ${netPaye.toLocaleString()} FCFA enregistrée pour ${targetUser.name} (Sortie comptable créée).`
-      : `Salaire de ${targetUser.name} (${netPaye.toLocaleString()} FCFA net remis) enregistré et ajouté aux Sorties.`
+    salary: savedRec,
+    message: asDraft
+      ? `Ligne salaire de ${targetUser.name} sauvegardée (${netPaye.toLocaleString()} FCFA net prévu). Aucune sortie créée tant que vous ne cliquez pas sur Payer.`
+      : (payType === 'AVANCE'
+          ? `Avance de ${netPaye.toLocaleString()} FCFA payée à ${targetUser.name} (Sortie enregistrée).`
+          : `Salaire de ${targetUser.name} (${netPaye.toLocaleString()} FCFA net remis) payé et ajouté aux Sorties.`)
   });
 });
 
@@ -10967,6 +11027,104 @@ app.post('/api/salaries/:id/dispute', (req, res) => {
     success: true,
     salary: rec,
     message: "Écart signalé avec succès. Les Partenaires / Administrateurs ont été alertés dans le Journal d'Audit."
+  });
+});
+
+// Modifier un salaire déjà enregistré (Directeur tant que non confirmé, Partenaire/Super Admin toujours)
+app.put('/api/salaries/:id', (req, res) => {
+  const authUser = getAuthUser(req);
+  if (!isDirectorOrHigher(authUser)) {
+    return res.status(403).json({ success: false, message: "Action réservée à la Direction." });
+  }
+
+  const salaries = DB.getSalaries ? (DB.getSalaries() || []) : [];
+  const idx = salaries.findIndex(s => s && s.id === req.params.id);
+  if (idx === -1) {
+    return res.status(404).json({ success: false, message: "Fiche de salaire introuvable." });
+  }
+
+  const rec = salaries[idx];
+  if (rec.statut_confirmation === 'CONFIRME' && !isPartnerOrHigher(authUser)) {
+    return res.status(403).json({
+      success: false,
+      message: "Ce salaire a déjà été confirmé par l'employé et est verrouillé. Seul un Partenaire ou Super Admin peut le modifier."
+    });
+  }
+
+  const body = req.body || {};
+  const canEditTargetFixe = isPartnerOrHigher(authUser) || (rec.user_id !== authUser.id);
+  const oldNet = Math.round(Number(rec.net_paye_fcfa) || 0);
+
+  if (rec.type === 'AVANCE') {
+    const nextAdv = Math.max(0, Math.round(Number(body.montant_avance !== undefined ? body.montant_avance : rec.net_paye_fcfa) || 0));
+    if (nextAdv <= 0) {
+      return res.status(400).json({ success: false, message: "Le montant de l'avance doit être supérieur à 0 FCFA." });
+    }
+    rec.total_salaire_brut_fcfa = nextAdv;
+    rec.net_paye_fcfa = nextAdv;
+  } else {
+    const nextFixe = (canEditTargetFixe && body.salaire_fixe_fcfa !== undefined)
+      ? Math.max(0, Math.round(Number(body.salaire_fixe_fcfa) || 0))
+      : Math.max(0, Math.round(Number(rec.salaire_fixe_fcfa) || 0));
+    const nextPrime = body.prime_variable_fcfa !== undefined
+      ? Math.max(0, Math.round(Number(body.prime_variable_fcfa) || 0))
+      : Math.max(0, Math.round(Number(rec.prime_variable_fcfa) || 0));
+    const nextBrut = nextFixe + nextPrime;
+    const nextRetenue = body.retenue_avance_fcfa !== undefined
+      ? Math.max(0, Math.round(Number(body.retenue_avance_fcfa) || 0))
+      : Math.max(0, Math.round(Number(rec.retenue_avance_fcfa) || 0));
+
+    if (nextBrut <= 0) {
+      return res.status(400).json({ success: false, message: "Le Total Salaire (Fixe + Prime) doit être supérieur à 0 FCFA." });
+    }
+    if (nextRetenue > nextBrut) {
+      return res.status(400).json({ success: false, message: "La retenue / avance ne peut pas dépasser le Total Salaire." });
+    }
+
+    rec.salaire_fixe_fcfa = nextFixe;
+    rec.prime_variable_fcfa = nextPrime;
+    rec.total_salaire_brut_fcfa = nextBrut;
+    rec.retenue_avance_fcfa = nextRetenue;
+    rec.net_paye_fcfa = Math.max(0, nextBrut - nextRetenue);
+    if (body.motif_prime !== undefined) rec.motif_prime = String(body.motif_prime || '').trim();
+    if (body.motif_retenue !== undefined) rec.motif_retenue = String(body.motif_retenue || '').trim();
+  }
+
+  if (body.notes !== undefined) rec.notes = String(body.notes || '').trim();
+  if (body.mode_paiement !== undefined) rec.mode_paiement = String(body.mode_paiement || '').trim();
+
+  const isDraftRec = rec.statut_paiement === 'BROUILLON';
+  // Si le salaire est déjà payé et que le montant net a changé, réinitialiser la confirmation employé
+  if (!isDraftRec && rec.net_paye_fcfa !== oldNet) {
+    rec.statut_confirmation = 'EN_ATTENTE_CONFIRMATION';
+    rec.confirmed_at = null;
+    rec.confirmed_by = null;
+  }
+  rec.updated_at = new Date().toISOString();
+  rec.updated_by = authUser ? authUser.name : 'Direction';
+
+  // Synchroniser automatiquement la sortie comptable UNIQUEMENT si le salaire a déjà été payé
+  if (!isDraftRec) {
+    createOrUpdateSalaryAccountingEntry(rec, authUser);
+  }
+
+  salaries[idx] = rec;
+  DB.saveSalaries(salaries);
+
+  const periodTxt = `${SALARY_MONTH_NAMES_FR[Math.max(0, (Number(rec.month) || 1) - 1)]} ${rec.year}`;
+  DB.logAudit(
+    authUser,
+    isDraftRec ? 'PREPARATION_SALAIRE' : 'MODIFICATION_SALAIRE',
+    `Salaire ${periodTxt} de ${rec.user_name} ${isDraftRec ? 'préparé (non payé)' : 'mis à jour'} : Fixe ${Number(rec.salaire_fixe_fcfa || 0).toLocaleString()} F + Prime ${Number(rec.prime_variable_fcfa || 0).toLocaleString()} F = Total ${Number(rec.total_salaire_brut_fcfa || 0).toLocaleString()} F − Retenue ${Number(rec.retenue_avance_fcfa || 0).toLocaleString()} F = Net ${Number(rec.net_paye_fcfa || 0).toLocaleString()} FCFA${isDraftRec ? '' : ' (Sortie comptable synchronisée)'}.`,
+    'FINANCE'
+  );
+
+  res.json({
+    success: true,
+    salary: rec,
+    message: isDraftRec
+      ? `Ligne de ${rec.user_name} sauvegardée (${Number(rec.net_paye_fcfa || 0).toLocaleString()} FCFA net prévu). Cliquez sur Payer pour enregistrer la sortie.`
+      : `Ligne salaire de ${rec.user_name} sauvegardée (${Number(rec.net_paye_fcfa || 0).toLocaleString()} FCFA net).`
   });
 });
 

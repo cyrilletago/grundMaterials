@@ -22805,15 +22805,17 @@ function getSalaryStatusPillHtml(rec) {
 
 function renderSalariesViews() {
   const isAnnual = salaryState.viewMode === 'annual';
-  const monthRecords = salaryState.salariesYear.filter(s => Number(s.month) === Number(salaryState.month));
-  const scopeRecords = isAnnual ? salaryState.salariesYear : monthRecords;
+  const monthRecordsAll = salaryState.salariesYear.filter(s => Number(s.month) === Number(salaryState.month));
+  const paidYearRecords = salaryState.salariesYear.filter(s => s.statut_paiement !== 'BROUILLON');
+  const monthPaidRecords = monthRecordsAll.filter(s => s.statut_paiement !== 'BROUILLON');
+  const scopeRecords = isAnnual ? paidYearRecords : monthPaidRecords;
 
-  // 1. Alerte rouge des écarts signalés (sur toute l'année / global)
+  // 1. Alerte rouge des écarts signalés (sur toute l'année / global, uniquement payés)
   const alertBox = document.getElementById('salairesDisputesAlertBox');
   const alertList = document.getElementById('salairesDisputesAlertList');
   const disputedToDisplay = salaryState.isManager
-    ? salaryState.salariesYear.filter(s => s.statut_confirmation === 'CONTESTE')
-    : salaryState.salariesYear.filter(s => s.statut_confirmation === 'CONTESTE' && currentUser && s.user_id === currentUser.id);
+    ? paidYearRecords.filter(s => s.statut_confirmation === 'CONTESTE')
+    : paidYearRecords.filter(s => s.statut_confirmation === 'CONTESTE' && currentUser && s.user_id === currentUser.id);
 
   if (alertBox && alertList) {
     if (disputedToDisplay.length > 0) {
@@ -22892,53 +22894,72 @@ function renderSalariesViews() {
         tbodyRoster.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:16px; color:#64748b;">Aucun employé trouvé.</td></tr>';
       } else {
         tbodyRoster.innerHTML = salaryState.staff.map(u => {
-          const uMonthRecs = monthRecords.filter(r => r.user_id === u.id);
+          const uMonthRecs = monthRecordsAll.filter(r => r.user_id === u.id);
           const mainSal = uMonthRecs.find(r => r.type === 'SALAIRE');
-          const advSum = uMonthRecs.filter(r => r.type === 'AVANCE').reduce((s, r) => s + Number(r.net_paye_fcfa || 0), 0);
+          const isPaidMain = Boolean(mainSal && mainSal.statut_paiement !== 'BROUILLON');
+          const isDraftMain = Boolean(mainSal && mainSal.statut_paiement === 'BROUILLON');
+          const advSum = uMonthRecs.filter(r => r.type === 'AVANCE' && r.statut_paiement !== 'BROUILLON').reduce((s, r) => s + Number(r.net_paye_fcfa || 0), 0);
 
+          const safeId = escapeHtmlAttr(u.id);
           const fixeShow = mainSal ? Number(mainSal.salaire_fixe_fcfa || 0) : Number(u.salaire_fixe_fcfa || 0);
           const primeShow = mainSal ? Number(mainSal.prime_variable_fcfa || 0) : 0;
-          const brutShow = mainSal ? Number(mainSal.total_salaire_brut_fcfa || 0) : fixeShow;
+          const brutShow = mainSal ? Number(mainSal.total_salaire_brut_fcfa || 0) : (fixeShow + primeShow);
           const retShow = mainSal ? Number(mainSal.retenue_avance_fcfa || 0) : advSum;
-          const netShow = mainSal ? Number(mainSal.net_paye_fcfa || 0) : 0;
+          const netShow = mainSal ? Number(mainSal.net_paye_fcfa || 0) : Math.max(0, brutShow - retShow);
+
+          const canEditRow = !isPaidMain || salaryState.isPartner || mainSal.statut_confirmation !== 'CONFIRME';
+          const canEditFixe = canEditRow && u.can_edit_fixed;
 
           let statusCell = '<span class="status-pill gray">Non payé</span>';
-          if (mainSal) {
+          if (isPaidMain) {
             statusCell = getSalaryStatusPillHtml(mainSal);
+          } else if (isDraftMain) {
+            statusCell = '<span class="status-pill blue">📝 Préparé</span>';
           } else if (advSum > 0) {
             statusCell = `<span class="status-pill blue">Avance ${advSum.toLocaleString()} F</span>`;
           }
 
           return `
-            <tr>
+            <tr id="salRosterRow_${safeId}">
               <td>
                 <strong>${escapeDialogHtml(u.name)}</strong>
                 <div style="font-size:10.5px; color:#64748b;">${escapeDialogHtml(u.poste_intitule || u.roleLabel || u.role)}</div>
               </td>
-              <td style="text-align:right; font-weight:600;">
-                ${u.can_edit_fixed
-                  ? `<button type="button" class="btn btn-xs" style="background:${fixeShow > 0 ? '#f8fafc' : '#eff6ff'}; border:1px solid ${fixeShow > 0 ? '#e2e8f0' : '#93c5fd'}; color:${fixeShow > 0 ? '#0f172a' : '#1d4ed8'}; padding:2px 7px; border-radius:6px; font-weight:700; font-size:12px; cursor:pointer;" onclick="openEditFixedSalaryModal('${escapeHtmlAttr(u.id)}')" title="Cliquer pour configurer le salaire fixe mensuel (pré-rempli chaque mois)">${fixeShow > 0 ? `${fixeShow.toLocaleString()} F` : 'Définir fixe'} <i class="fa-solid fa-pen" style="font-size:10px; margin-left:3px; opacity:0.75;"></i></button>`
-                  : `${fixeShow.toLocaleString()} F`}
+              <td style="text-align:right; white-space:nowrap;">
+                ${canEditFixe
+                  ? `<div style="display:inline-flex; align-items:center; gap:3px;">
+                       <input type="number" class="sal-inline-input" id="salRowFixe_${safeId}" value="${fixeShow}" min="0" step="500" oninput="onSalaryRosterInput('${safeId}')" title="Salaire fixe mensuel (FCFA)">
+                       ${!isPaidMain ? `<button type="button" class="btn btn-xs btn-outline-secondary" style="padding:3px 5px; font-size:10px;" onclick="saveFixedSalaryQuick('${safeId}')" title="Épingler ce salaire fixe pour les mois suivants"><i class="fa-solid fa-thumbtack"></i></button>` : ''}
+                     </div>`
+                  : `<span style="font-weight:600;">${fixeShow.toLocaleString()} F</span><input type="hidden" id="salRowFixe_${safeId}" value="${fixeShow}">`}
               </td>
-              <td style="text-align:right; color:#0f766e;">${primeShow > 0 ? `+${primeShow.toLocaleString()} F` : '—'}</td>
-              <td style="text-align:right; font-weight:700;">${brutShow.toLocaleString()} F</td>
-              <td style="text-align:right; color:${retShow > 0 ? '#b45309' : '#64748b'};">${retShow > 0 ? `-${retShow.toLocaleString()} F` : '—'}</td>
-              <td style="text-align:right; font-weight:800; color:${mainSal ? '#15803d' : '#94a3b8'};">${mainSal ? `${netShow.toLocaleString()} F` : '—'}</td>
+              <td style="text-align:right; white-space:nowrap;">
+                ${canEditRow
+                  ? `<input type="number" class="sal-inline-input is-prime" id="salRowPrime_${safeId}" value="${primeShow}" min="0" step="500" placeholder="0" oninput="onSalaryRosterInput('${safeId}')" title="Prime / Variable du mois (FCFA)">`
+                  : `<span style="color:#0f766e;">${primeShow > 0 ? `+${primeShow.toLocaleString()} F` : '—'}</span>`}
+              </td>
+              <td style="text-align:right; font-weight:700; white-space:nowrap;" id="salRowBrut_${safeId}" title="Calculé automatiquement : Fixe + Prime">${brutShow.toLocaleString()} F</td>
+              <td style="text-align:right; white-space:nowrap;">
+                ${canEditRow
+                  ? `<input type="number" class="sal-inline-input is-amber" id="salRowRetenue_${safeId}" value="${retShow}" min="0" step="500" placeholder="0" oninput="onSalaryRosterInput('${safeId}')" title="Retenue ou avance déjà prise ce mois (FCFA)">`
+                  : `<span style="color:${retShow > 0 ? '#b45309' : '#64748b'};">${retShow > 0 ? `-${retShow.toLocaleString()} F` : '—'}</span>`}
+              </td>
+              <td style="text-align:right; font-weight:800; white-space:nowrap; color:${isPaidMain ? '#15803d' : (netShow > 0 ? '#0f172a' : '#94a3b8')};" id="salRowNet_${safeId}" title="Calculé automatiquement : Total Salaire − Retenue/Avance">${netShow.toLocaleString()} F</td>
               <td style="text-align:center;">${statusCell}</td>
               <td style="text-align:center; white-space:nowrap;">
-                ${!mainSal ? `
-                  <button type="button" class="btn btn-sm btn-success" style="padding:3px 8px; font-size:11px; margin-right:3px;" onclick="openPaySalaryModal('${escapeHtmlAttr(u.id)}', 'SALAIRE')" title="Payer le salaire de ce mois">
+                ${canEditRow ? `
+                  <button type="button" class="btn btn-sm btn-outline-primary" id="btnSalRowSave_${safeId}" style="padding:3px 7px; font-size:11px; margin-right:3px;" onclick="saveSalaryRosterRow('${safeId}', '${mainSal ? escapeHtmlAttr(mainSal.id) : ''}', ${isPaidMain ? 'false' : 'true'})" title="${isPaidMain ? 'Sauvegarder les modifications de ce salaire payé' : 'Sauvegarder cette ligne (sans payer ni créer de sortie)'}">
+                    <i class="fa-solid fa-floppy-disk"></i> Sauvegarder
+                  </button>
+                ` : `<span style="font-size:11px; color:#059669; font-weight:700; margin-right:4px;" title="Confirmé par l'employé — verrouillé"><i class="fa-solid fa-lock"></i></span>`}
+                ${!isPaidMain ? `
+                  <button type="button" class="btn btn-sm btn-success" style="padding:3px 8px; font-size:11px; margin-right:3px;" onclick="openPaySalaryModalFromRow('${safeId}')" title="Payer ce salaire maintenant (enregistre automatiquement la sortie dans Sorties)">
                     <i class="fa-solid fa-money-bill-wave"></i> Payer
                   </button>
                 ` : ''}
-                <button type="button" class="btn btn-sm btn-outline-primary" style="padding:3px 7px; font-size:11px; margin-right:3px;" onclick="openPaySalaryModal('${escapeHtmlAttr(u.id)}', 'AVANCE')" title="Verser une avance sur salaire">
+                <button type="button" class="btn btn-sm btn-outline-secondary" style="padding:3px 7px; font-size:11px;" onclick="openPaySalaryModal('${safeId}', 'AVANCE')" title="Verser une avance sur salaire (enregistre la sortie immédiatement)">
                   Avance
                 </button>
-                ${u.can_edit_fixed ? `
-                  <button type="button" class="btn btn-sm btn-outline-secondary" style="padding:3px 7px; font-size:11px;" onclick="openEditFixedSalaryModal('${escapeHtmlAttr(u.id)}')" title="Modifier le salaire fixe">
-                    <i class="fa-solid fa-sliders"></i> Fixe
-                  </button>
-                ` : ''}
               </td>
             </tr>
           `;
@@ -22947,15 +22968,15 @@ function renderSalariesViews() {
     }
   }
 
-  // 4. Liste détaillée des paiements & avances du mois
+  // 4. Liste détaillée des paiements & avances EFFECTIVEMENT PAYÉS du mois
   const tbodyRecs = document.getElementById('tbodySalariesRecords');
   const countEl = document.getElementById('salairesRecordsCount');
-  if (countEl) countEl.innerText = `${monthRecords.length} versement(s) en ${SAL_MONTH_NAMES[salaryState.month - 1]} ${salaryState.year}`;
+  if (countEl) countEl.innerText = `${monthPaidRecords.length} versement(s) payé(s) en ${SAL_MONTH_NAMES[salaryState.month - 1]} ${salaryState.year}`;
   if (tbodyRecs) {
-    if (monthRecords.length === 0) {
-      tbodyRecs.innerHTML = '<tr><td colspan="10" style="text-align:center; padding:18px; color:#64748b;">Aucun salaire ni avance enregistré pour ce mois.</td></tr>';
+    if (monthPaidRecords.length === 0) {
+      tbodyRecs.innerHTML = '<tr><td colspan="10" style="text-align:center; padding:18px; color:#64748b;">Aucun salaire ni avance payé pour ce mois.</td></tr>';
     } else {
-      tbodyRecs.innerHTML = monthRecords.map(r => {
+      tbodyRecs.innerHTML = monthPaidRecords.map(r => {
         const isAdv = r.type === 'AVANCE';
         const isOwnRecord = Boolean(realUser && !salaryState.isImpersonating && r.user_id === realUser.id);
         const canDelete = salaryState.isPartner || (salaryState.isManager && r.statut_confirmation !== 'CONFIRME');
@@ -23014,7 +23035,7 @@ function renderSalariesViews() {
         let userTotal = 0;
         const cells = [];
         for (let m = 1; m <= 12; m++) {
-          const recs = salaryState.salariesYear.filter(s => s.user_id === u.id && Number(s.month) === m);
+          const recs = paidYearRecords.filter(s => s.user_id === u.id && Number(s.month) === m);
           const sumNet = recs.reduce((acc, r) => acc + Number(r.net_paye_fcfa || 0), 0);
           userTotal += sumNet;
           monthTotals[m - 1] += sumNet;
@@ -23054,6 +23075,110 @@ function renderSalariesViews() {
 function jumpToSalaryMonth(monthNum) {
   salaryState.month = monthNum;
   setSalaryViewMode('monthly');
+}
+
+function readSalaryRosterRowValues(userId) {
+  const fixe = Math.max(0, Math.round(Number(document.getElementById(`salRowFixe_${userId}`)?.value) || 0));
+  const prime = Math.max(0, Math.round(Number(document.getElementById(`salRowPrime_${userId}`)?.value) || 0));
+  const retenue = Math.max(0, Math.round(Number(document.getElementById(`salRowRetenue_${userId}`)?.value) || 0));
+  const brut = fixe + prime;
+  const net = Math.max(0, brut - retenue);
+  return { fixe, prime, brut, retenue, net };
+}
+
+function onSalaryRosterInput(userId) {
+  const { brut, net } = readSalaryRosterRowValues(userId);
+  const elBrut = document.getElementById(`salRowBrut_${userId}`);
+  const elNet = document.getElementById(`salRowNet_${userId}`);
+  const rowEl = document.getElementById(`salRosterRow_${userId}`);
+  if (elBrut) elBrut.innerText = `${brut.toLocaleString()} F`;
+  if (elNet) {
+    elNet.innerText = `${net.toLocaleString()} F`;
+    elNet.style.color = net > 0 ? '#15803d' : '#94a3b8';
+  }
+  if (rowEl) rowEl.classList.add('sal-row-dirty');
+}
+
+async function saveFixedSalaryQuick(userId) {
+  const u = salaryState.staff.find(x => x.id === userId);
+  if (!u || !u.can_edit_fixed) return;
+  const { fixe } = readSalaryRosterRowValues(userId);
+  const res = await api(`/api/users/${encodeURIComponent(userId)}/salary-config`, 'PUT', {
+    salaire_fixe_fcfa: fixe
+  });
+  if (!res.success) {
+    showAppToast("Erreur", res.message || "Impossible d'enregistrer le salaire fixe.", "error", 4000);
+    return;
+  }
+  await loadSalariesPage();
+  showAppToast("Salaire fixe épinglé", `Salaire fixe de ${u.name} enregistré : ${fixe.toLocaleString()} FCFA/mois (pré-rempli chaque mois).`, "success", 3800);
+}
+
+async function saveSalaryRosterRow(userId, existingSalaryId = '', asDraft = true) {
+  const u = salaryState.staff.find(x => x.id === userId);
+  if (!u) return;
+  const { fixe, prime, brut, retenue, net } = readSalaryRosterRowValues(userId);
+  if (!asDraft && brut <= 0) {
+    showAppToast("Montant requis", `Saisissez un salaire fixe ou une prime pour ${u.name}.`, "warning");
+    return;
+  }
+  if (retenue > brut) {
+    showAppToast("Retenue trop élevée", "La retenue / avance ne peut pas dépasser le Total Salaire.", "warning");
+    return;
+  }
+
+  const btn = document.getElementById(`btnSalRowSave_${userId}`);
+  const prevHtml = btn ? btn.innerHTML : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> ...';
+  }
+
+  try {
+    let res;
+    if (existingSalaryId) {
+      res = await api(`/api/salaries/${encodeURIComponent(existingSalaryId)}`, 'PUT', {
+        salaire_fixe_fcfa: fixe,
+        prime_variable_fcfa: prime,
+        retenue_avance_fcfa: retenue
+      });
+    } else {
+      res = await api('/api/salaries/pay', 'POST', {
+        type: 'SALAIRE',
+        as_draft: Boolean(asDraft),
+        user_id: userId,
+        year: salaryState.year,
+        month: salaryState.month,
+        salaire_fixe_fcfa: fixe,
+        prime_variable_fcfa: prime,
+        retenue_avance_fcfa: retenue,
+        date_paiement: new Date().toISOString().slice(0, 10)
+      });
+    }
+    if (!res.success) {
+      showAppToast("Erreur", res.message || "Sauvegarde impossible.", "error", 4500);
+      return;
+    }
+    await loadSalariesPage();
+    showAppToast(asDraft ? "Ligne sauvegardée" : "Paiement enregistré", res.message || `${u.name} : ${net.toLocaleString()} FCFA net.`, "success", 4000);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = prevHtml;
+    }
+  }
+}
+
+function openPaySalaryModalFromRow(userId) {
+  const { fixe, prime, retenue } = readSalaryRosterRowValues(userId);
+  openPaySalaryModal(userId, 'SALAIRE');
+  const elF = document.getElementById('paySalaryFixeInput');
+  const elP = document.getElementById('paySalaryPrimeInput');
+  const elR = document.getElementById('paySalaryRetenueInput');
+  if (elF) elF.value = String(fixe);
+  if (elP) elP.value = String(prime);
+  if (elR) elR.value = String(retenue);
+  recalcPaySalaryTotals();
 }
 
 function openPaySalaryModal(preselectUserId = '', type = 'SALAIRE') {
@@ -23107,13 +23232,27 @@ function onPaySalaryEmployeeChange() {
   const staffRec = salaryState.staff.find(u => u.id === userId);
   document.getElementById('paySalaryFixeInput').value = staffRec ? Number(staffRec.salaire_fixe_fcfa || 0) : 0;
 
+  // Si un brouillon a déjà été préparé pour cet employé ce mois-ci, le pré-remplir
+  const draftThisMonth = salaryState.salariesYear.find(s =>
+    s.user_id === userId && Number(s.year) === year && Number(s.month) === month && s.type === 'SALAIRE' && s.statut_paiement === 'BROUILLON'
+  );
   // Détecter les avances déjà versées à cet employé sur le même mois
   const advancesThisMonth = salaryState.salariesYear.filter(s =>
-    s.user_id === userId && Number(s.year) === year && Number(s.month) === month && s.type === 'AVANCE'
+    s.user_id === userId && Number(s.year) === year && Number(s.month) === month && s.type === 'AVANCE' && s.statut_paiement !== 'BROUILLON'
   );
   const advTotal = advancesThisMonth.reduce((sum, a) => sum + Number(a.net_paye_fcfa || 0), 0);
   const hintEl = document.getElementById('paySalaryAdvancesHint');
-  if (advTotal > 0) {
+  if (draftThisMonth) {
+    document.getElementById('paySalaryFixeInput').value = String(Number(draftThisMonth.salaire_fixe_fcfa || 0));
+    document.getElementById('paySalaryPrimeInput').value = String(Number(draftThisMonth.prime_variable_fcfa || 0));
+    document.getElementById('paySalaryRetenueInput').value = String(Number(draftThisMonth.retenue_avance_fcfa || advTotal || 0));
+    if (advTotal > 0 && hintEl) {
+      hintEl.style.display = 'block';
+      hintEl.innerHTML = `<i class="fa-solid fa-circle-info"></i> <strong>${advancesThisMonth.length} avance(s)</strong> déjà versée(s) ce mois (${advTotal.toLocaleString()} FCFA).`;
+    } else if (hintEl) {
+      hintEl.style.display = 'none';
+    }
+  } else if (advTotal > 0) {
     if (hintEl) {
       hintEl.style.display = 'block';
       hintEl.innerHTML = `<i class="fa-solid fa-circle-info"></i> <strong>${advancesThisMonth.length} avance(s)</strong> déjà versée(s) ce mois pour un total de <strong>${advTotal.toLocaleString()} FCFA</strong> (pré-rempli en déduction ci-dessous).`;
@@ -23409,9 +23548,10 @@ function deleteSalaryRecord(salaryId) {
 }
 
 function exportSalariesCsv() {
+  const paidOnly = salaryState.salariesYear.filter(s => s.statut_paiement !== 'BROUILLON');
   const list = salaryState.viewMode === 'annual'
-    ? salaryState.salariesYear
-    : salaryState.salariesYear.filter(s => Number(s.month) === Number(salaryState.month));
+    ? paidOnly
+    : paidOnly.filter(s => Number(s.month) === Number(salaryState.month));
   if (list.length === 0) {
     showAppToast("Aucune donnée", "Aucun paiement de salaire à exporter pour cette période.", "info");
     return;
