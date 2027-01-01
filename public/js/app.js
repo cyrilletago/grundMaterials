@@ -10885,31 +10885,44 @@ async function loadDashboard() {
     }
   }
 
-  // Tableau 1 : Encaissements par canal
+  // Tableau 1 : Encaissements par catégorie et % de marge (strictement sur l'encaissé)
   const tbodyPay = document.getElementById('tbodyDashboardPayments');
   if (tbodyPay) {
-    tbodyPay.innerHTML = '';
-    const modes = [
-      { key: 'especes', label: 'Espèces (Caisse boutique)' },
-      { key: 'momo', label: 'MTN Mobile Money' },
-      { key: 'orange_money', label: 'Orange Money' },
-      { key: 'virement', label: 'Virement Bancaire' },
-      { key: 'cheque', label: 'Chèque' },
-      { key: 'credit', label: 'Reste à solder clients (Crédits/Avances)' }
-    ];
-    const totalAll = Object.values(k.encaissements_par_mode || {}).reduce((a, b) => a + (Number(b) || 0), 0) || 1;
-    modes.forEach(m => {
-      const val = Number((k.encaissements_par_mode && k.encaissements_par_mode[m.key]) || 0);
-      if (val === 0 && (m.key === 'cheque' || m.key === 'virement')) return;
-      const part = Math.round((val / totalAll) * 100);
-      const tr = document.createElement('tr');
-      tr.innerHTML = `
-        <td><strong>${m.label}</strong></td>
-        <td style="text-align:right; font-weight:700; color:${m.key === 'credit' && val > 0 ? '#dc2626' : '#0f172a'};">${val.toLocaleString()} FCFA</td>
-        <td style="text-align:right;">${part}%</td>
-      `;
-      tbodyPay.appendChild(tr);
-    });
+    const catRows = Array.isArray(k.encaissements_par_categorie) ? k.encaissements_par_categorie : [];
+    if (catRows.length === 0) {
+      tbodyPay.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:18px; color:#64748b;">Aucun encaissement enregistré sur cette période.</td></tr>';
+    } else {
+      let totEnc = 0;
+      let totMarge = 0;
+      const rowsHtml = catRows.map(c => {
+        const enc = Number(c.encaisse_fcfa || 0);
+        const marge = Number(c.marge_fcfa || 0);
+        const pct = Number(c.marge_pct || 0);
+        totEnc += enc;
+        totMarge += marge;
+        const mColor = marge >= 0 ? '#0f766e' : '#dc2626';
+        const pillCls = pct >= 20 ? 'green' : (pct >= 0 ? 'blue' : 'red');
+        return `
+          <tr title="Vendu : ${Number(c.vendu_fcfa || 0).toLocaleString()} F • Coût : ${Number(c.cout_fcfa || 0).toLocaleString()} F">
+            <td><strong>${escapeDialogHtml(c.category_name || 'Catégorie')}</strong></td>
+            <td style="text-align:right; font-weight:700; color:#0f172a; white-space:nowrap;">${enc.toLocaleString()} F</td>
+            <td style="text-align:right; font-weight:700; color:${mColor}; white-space:nowrap;">${marge >= 0 ? '+' : ''}${marge.toLocaleString()} F</td>
+            <td style="text-align:right; white-space:nowrap;"><span class="status-pill ${pillCls}" style="font-size:10.5px; padding:1px 6px;">${pct >= 0 ? '+' : ''}${pct.toLocaleString('fr-FR')}%</span></td>
+          </tr>
+        `;
+      }).join('');
+      const totPct = totEnc > 0 ? Math.round((totMarge / totEnc) * 1000) / 10 : 0;
+      const totColor = totMarge >= 0 ? '#0f766e' : '#dc2626';
+      const footerHtml = catRows.length > 1 ? `
+        <tr style="background:#f8fafc; font-weight:800; border-top:2px solid #e2e8f0;">
+          <td>TOTAL</td>
+          <td style="text-align:right; white-space:nowrap;">${totEnc.toLocaleString()} F</td>
+          <td style="text-align:right; color:${totColor}; white-space:nowrap;">${totMarge >= 0 ? '+' : ''}${totMarge.toLocaleString()} F</td>
+          <td style="text-align:right; color:${totColor}; white-space:nowrap;">${totPct >= 0 ? '+' : ''}${totPct.toLocaleString('fr-FR')}%</td>
+        </tr>
+      ` : '';
+      tbodyPay.innerHTML = rowsHtml + footerHtml;
+    }
   }
 
   // Tableau 2 : Dépenses par catégorie

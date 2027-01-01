@@ -3318,8 +3318,6 @@
           <span style="font-size:11px; color:#64748b; font-weight:600;">Navigation :</span>
           <button type="button" class="btn btn-sm btn-outline-secondary" onclick="switchTab('tab-caisse')"><i class="fa-solid fa-wallet"></i> Caisse du Jour</button>
           <button type="button" class="btn btn-sm btn-outline-secondary" onclick="switchTab('tab-sales-history')"><i class="fa-solid fa-receipt"></i> Historique Ventes</button>
-          <button type="button" class="btn btn-sm btn-outline-secondary" onclick="switchTab('tab-comptabilite')"><i class="fa-solid fa-book-bookmark"></i> Comptabilité</button>
-          <button type="button" class="btn btn-sm btn-outline-secondary" onclick="switchTab('tab-actionnariat')"><i class="fa-solid fa-handshake"></i> Actionnariat</button>
         </div>
       </div>
 
@@ -3424,19 +3422,20 @@
 
       <!-- 4 Tableaux d'analyse détaillée (2x2 responsive) -->
       <div class="dash-analytics-grid">
-        <!-- 1. Encaissements par Canal -->
+        <!-- 1. Encaissements par Catégorie & % de Marge -->
         <div class="card">
           <div class="card-header">
-            <div class="card-title"><i class="fa-solid fa-building-columns text-primary"></i> Encaissements &amp; Créances par Canal</div>
+            <div class="card-title"><i class="fa-solid fa-layer-group text-primary"></i> Encaissements par Catégorie &amp; % de Marge</div>
             <span class="status-pill blue" id="dashPeriodBadge">Cumul Global</span>
           </div>
-          <div class="table-responsive">
+          <div class="table-responsive" style="max-height:260px; overflow-y:auto;">
             <table class="data-table">
               <thead>
                 <tr>
-                  <th>Canal</th>
-                  <th style="text-align:right;">Montant (FCFA)</th>
-                  <th style="text-align:right;">Part %</th>
+                  <th>Catégorie</th>
+                  <th style="text-align:right;">Encaissé</th>
+                  <th style="text-align:right;">Marge</th>
+                  <th style="text-align:right;">% Marge</th>
                 </tr>
               </thead>
               <tbody id="tbodyDashboardPayments"></tbody>

@@ -7027,6 +7027,11 @@ app.get('/api/dashboard/kpis', (req, res) => {
   };
 
   const productPerfMap = new Map();
+  const categoryNameMap = new Map();
+  categories.forEach(c => {
+    if (c && c.id) categoryNameMap.set(c.id, c.name || c.id);
+  });
+  const catPerfMap = new Map();
   const recentSalesPeriod = [];
 
   sales.forEach(s => {
@@ -7053,17 +7058,25 @@ app.get('/api/dashboard/kpis', (req, res) => {
     const saleComm = (s.commercial && Number(s.commercial.montant_commission_fcfa)) || 0;
     commissions_ventes_fcfa += saleComm;
 
-    (s.items || []).forEach(it => {
-      if (!it) return;
+    const saleItemsList = Array.isArray(s.items) ? s.items.filter(Boolean) : [];
+    const saleItemsSellSum = saleItemsList.reduce((acc, it) => {
+      const q = Number(it.quantite) || 0;
+      const m2 = getStoredItemM2FactorBackend(it);
+      return acc + (Number(it.total_ttc) || Math.round((Number(it.prix_unitaire_ttc) || 0) * q * m2));
+    }, 0);
+    const salePaidRatio = totalVente > 0 ? Math.min(1, Math.max(0, montantPaye / totalVente)) : 0;
+    const saleDiscountRatio = (saleItemsSellSum > 0 && totalVente > 0) ? (totalVente / saleItemsSellSum) : 1;
+
+    saleItemsList.forEach(it => {
       const qty = Number(it.quantite) || 0;
       const m2F = getStoredItemM2FactorBackend(it);
       const lineSell = Number(it.total_ttc) || Math.round((Number(it.prix_unitaire_ttc) || 0) * qty * m2F);
+      const prod = products.find(p => p.id === it.product_id);
       let lineCost = 0;
       if (!it.is_prestation) {
         if (it.cout_achat_total !== undefined && Number(it.cout_achat_total) > 0) {
           lineCost = Math.round(Number(it.cout_achat_total));
         } else {
-          const prod = products.find(p => p.id === it.product_id);
           const unitBuy = Number(it.prix_achat_unitaire) || Number(it.prix_achat_ht) || (prod ? (Number(prod.prix_achat_ht) || Number(prod.pump) || 0) : 0);
           lineCost = Math.round(unitBuy * qty * m2F);
         }
@@ -7077,6 +7090,31 @@ app.get('/api/dashboard/kpis', (req, res) => {
         if (isSupItem) saleCostOrders += lineCost;
         else saleCostStock += lineCost;
       }
+
+      // Encaissements & Marge par catégorie (strictement sur l'encaissé, transport proratisé)
+      const catId = it.is_prestation
+        ? 'prestations'
+        : ((prod && prod.category_id) || it.category_id || 'autres');
+      const catName = it.is_prestation
+        ? 'Prestations & Services'
+        : (categoryNameMap.get(catId) || it.category_name || 'Autres articles');
+      const lineShare = saleItemsSellSum > 0 ? (lineSell / saleItemsSellSum) : (1 / Math.max(1, saleItemsList.length));
+      const lineNetSell = lineSell * saleDiscountRatio;
+      const lineEncaisse = lineNetSell * salePaidRatio;
+      const lineTransportShare = saleTransport * lineShare;
+      if (!catPerfMap.has(catId)) {
+        catPerfMap.set(catId, {
+          category_id: catId,
+          category_name: catName,
+          vendu_fcfa: 0,
+          encaisse_fcfa: 0,
+          cout_fcfa: 0
+        });
+      }
+      const cPerf = catPerfMap.get(catId);
+      cPerf.vendu_fcfa += lineNetSell;
+      cPerf.encaisse_fcfa += lineEncaisse;
+      cPerf.cout_fcfa += (lineCost + lineTransportShare);
 
       const key = it.product_id || it.name || 'AUTRE';
       if (!productPerfMap.has(key)) {
@@ -7374,6 +7412,25 @@ app.get('/api/dashboard/kpis', (req, res) => {
     .sort((a, b) => b.ca_fcfa - a.ca_fcfa)
     .slice(0, 10);
 
+  const encaissements_par_categorie = Array.from(catPerfMap.values())
+    .map(c => {
+      const enc = Math.round(c.encaisse_fcfa || 0);
+      const vendu = Math.round(c.vendu_fcfa || 0);
+      const cout = Math.round(c.cout_fcfa || 0);
+      const marge = enc - cout;
+      const margePct = enc > 0 ? Math.round((marge / enc) * 1000) / 10 : 0;
+      return {
+        category_id: c.category_id,
+        category_name: c.category_name,
+        vendu_fcfa: vendu,
+        encaisse_fcfa: enc,
+        cout_fcfa: cout,
+        marge_fcfa: marge,
+        marge_pct: margePct
+      };
+    })
+    .sort((a, b) => b.encaisse_fcfa - a.encaisse_fcfa);
+
   const depenses_par_categorie = Array.from(expCatMap.values())
     .sort((a, b) => b.montant - a.montant);
 
@@ -7423,6 +7480,7 @@ app.get('/api/dashboard/kpis', (req, res) => {
       alertes_stock_bas,
       salary_disputes_count,
       encaissements_par_mode,
+      encaissements_par_categorie,
       depenses_par_categorie,
       top_products,
       recent_sales: recentSalesPeriod.slice(0, 15),
